@@ -249,9 +249,10 @@ export function migrateV8Snapshot(serialized: V8SceneSnapshot): SceneSnapshot {
 function stripLegacyNodeMotion(nodes: SceneSnapshot["nodes"]): SceneSnapshot["nodes"] {
   if (!isPlainRecord(nodes)) return nodes;
   return Object.fromEntries(Object.entries(nodes).map(([id, node]) => {
-    if (!isPlainRecord(node) || !("motion" in node)) return [id, node];
+    if (!isPlainRecord(node) || (!("motion" in node) && !("motions" in node))) return [id, node];
     const next = { ...node };
     delete next.motion;
+    delete next.motions;
     return [id, next];
   }));
 }

@@ -38,6 +38,7 @@ export type SingleCommand =
   | ReparentNodeCommand
   | SetNodeTransformCommand
   | SetNodeMotionCommand
+  | SetNodeMotionsCommand
   | SelectObjectCommand
   | SelectObjectsCommand
   | DeleteObjectsCommand
@@ -100,6 +101,12 @@ export interface SetNodeMotionCommand {
   type: "set-node-motion";
   nodeId: NodeId;
   motion: NodeMotion | null;
+}
+
+export interface SetNodeMotionsCommand {
+  type: "set-node-motions";
+  nodeId: NodeId;
+  motions: readonly NodeMotion[];
 }
 
 export interface SelectNodeCommand {

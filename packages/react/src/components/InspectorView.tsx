@@ -1,5 +1,5 @@
 import { useEffect, useState, useSyncExternalStore } from "react";
-import { getSelectedNodeForMotion, type Editor, type EditorRuntime, type InspectorModel, type NodeMotionPreviewState, type SceneSnapshot } from "@ek-aiot/3d-editor-core";
+import { getNodeMotions, getSelectedNodeForMotion, type Editor, type EditorRuntime, type InspectorModel, type NodeMotionPreviewState, type SceneSnapshot } from "@ek-aiot/3d-editor-core";
 import type { ResolvedWorkbenchContext, WorkbenchCameraContext } from "../hooks/use-workbench";
 import { resolveDataDisplayMessage } from "../i18n/data-display-i18n";
 import { CameraInspector } from "./CameraInspector";
@@ -38,6 +38,7 @@ export function InspectorView({ editor, snapshot, inspector, setActiveLightId, s
   const [objectTab, setObjectTab] = useState("transform");
   const selection = inspector.selection;
   const motionNode = getSelectedNodeForMotion(snapshot);
+  const motionList = motionNode ? getNodeMotions(motionNode) : [];
   const motionState = useSyncExternalStore<NodeMotionPreviewState>(
     (subscribe) => runtime?.subscribeNodeMotionPreview?.(subscribe) ?? (() => {}),
     () => (motionNode && runtime?.getNodeMotionPreviewState?.(motionNode.id)) || "unavailable",
@@ -75,16 +76,16 @@ export function InspectorView({ editor, snapshot, inspector, setActiveLightId, s
       {
         id: "material",
         label: renderSectionTitle(i18n, inspector.material),
-        content: <MaterialInspector key={selection.nodeId} editor={editor} snapshot={snapshot} section={inspector.material} locked={dataContext?.dataState.preview.enabled} i18n={i18n} />
+        content: <MaterialInspector key={selection.nodeId} editor={editor} snapshot={snapshot} section={inspector.material} locked={dataContext?.dataState.preview.enabled || motionState === "playing"} i18n={i18n} />
       }
     ];
-  if (motionNode && (motionNode.motion || motionState !== "target-not-transformable")) {
+  if (motionNode && (motionList.length > 0 || motionState !== "target-not-transformable")) {
     objectTabs.push({
       id: "motion",
       label: i18n.t("inspector.motion.tab"),
       content: visible && activeGroup === "object" && objectTab === "motion" &&
         <NodeMotionInspector key={motionNode.id} editor={editor} snapshot={snapshot} runtime={runtime} nodeId={motionNode.id}
-          motion={motionNode.motion} state={motionState} i18n={i18n} />
+          motions={motionList} state={motionState} i18n={i18n} />
     });
   }
   if (dataContext) {

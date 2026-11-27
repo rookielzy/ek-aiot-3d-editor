@@ -1,4 +1,4 @@
-import { PerspectiveCamera, Scene, Vector3, WebGLRenderer, type Object3D, type Quaternion, type WebGLRenderer as ThreeWebGLRenderer } from "three";
+import { PerspectiveCamera, Quaternion, Scene, Vector3, WebGLRenderer, type Object3D, type WebGLRenderer as ThreeWebGLRenderer } from "three";
 import { AssetResolverBridge } from "../assets/resolver";
 import type { Problem } from "../assets/problems";
 import type { CommandDispatcher } from "../commands/dispatcher";
@@ -10,12 +10,16 @@ import { isDataDisplayAnchor } from "../snapshot/nodes";
 import {
   cloneNodeMotion,
   evaluateBoundedMotionFrame,
+  getNodeMotionPropertyChannel,
+  getNodeMotions,
   resolveNodeMotionPlayback,
   resolveNodeMotionTrigger,
   supportsNodeMotion,
   supportsNodeMotionPlayback,
-  type NodeMotion
+  type NodeMotion,
+  type NodeMotionAxis
 } from "../snapshot/node-motion";
+import { NodeMotionMaterialController, type ActiveMaterialMotionTrack } from "./node-motion-material";
 import type { AuthoredCameraView, AuthoredCameraViewInput } from "../cameras/types";
 import type { GltfLoaderAdapter } from "./gltf-loader-adapter";
 import type { RuntimePmremAdapter } from "./pmrem-adapter";
@@ -117,14 +121,15 @@ export interface EditorRuntime {
   setDataDisplayValues?(values: ReadonlyMap<string, string>, problems?: readonly Problem[]): void;
   startDataDisplayAnchorPick?(onComplete: (nodeId: string | null) => void): (() => void) | null;
   subscribeProjection?(subscriber: RuntimeProjectionSubscriber): Unsubscribe;
-  getNodeMotionPreviewState?(nodeId: string): NodeMotionPreviewState;
+  getNodeMotionPreviewState?(nodeId: string, motionIndex?: number): NodeMotionPreviewState;
+  getActiveNodeMotionPreview?(): ActiveNodeMotionPreviewRef | null;
   subscribeNodeMotionPreview?(subscriber: RuntimeProjectionSubscriber): Unsubscribe;
-  startNodeMotionPreview?(nodeId: string): boolean;
+  startNodeMotionPreview?(nodeId: string, motionIndex?: number): boolean;
   stopNodeMotionPreview?(): void;
   isPresentationMode?(): boolean;
   setPresentationMode?(enabled: boolean): void;
   subscribePresentationMode?(subscriber: RuntimeProjectionSubscriber): Unsubscribe;
-  triggerPresentationNode?(nodeId: string): boolean;
+  triggerPresentationNode?(nodeId: string, motionIndexOrId?: number | string): boolean;
   triggerPresentationClickFromPointer?(input: Pick<RuntimePointerSelectionInput, "clientX" | "clientY">): string | null;
   setTransformEnabled?(enabled: boolean, allowDataDisplays?: boolean): void;
   dispose(): void;
@@ -133,21 +138,44 @@ export interface EditorRuntime {
 
 export type RuntimeProjectionSubscriber = () => void;
 export type NodeMotionPreviewState = "unavailable" | "loading" | "asset-unavailable" |
-  "target-unresolved" | "target-not-transformable" | "ready" | "playing";
+  "target-unresolved" | "target-not-transformable" | "material-unsupported" | "ready" | "playing";
 
-const MOTION_AXES = { x: new Vector3(1, 0, 0), y: new Vector3(0, 1, 0), z: new Vector3(0, 0, 1) };
-
-interface ActiveNodeMotionPreview {
+export interface ActiveNodeMotionPreviewRef {
   nodeId: string;
-  object: Object3D;
-  motion: NodeMotion;
-  basePosition: Vector3;
-  baseQuaternion: Quaternion;
-  firstFrame: number | null;
+  motionIndex: number | null;
 }
 
-interface ActivePresentationMotion extends ActiveNodeMotionPreview {
+const MOTION_AXES = { x: new Vector3(1, 0, 0), y: new Vector3(0, 1, 0), z: new Vector3(0, 0, 1) };
+const DEG_TO_RAD = Math.PI / 180;
+
+interface RuntimeNodeMotionBase {
+  nodeId: string;
+  object: Object3D;
+  basePosition: Vector3;
+  baseQuaternion: Quaternion;
+  currentAxisRotation: { axis: NodeMotionAxis; degrees: number } | null;
+}
+
+interface RuntimeMotionTrack {
+  nodeId: string;
+  motionIndex: number;
+  base: RuntimeNodeMotionBase;
+  motion: NodeMotion;
+  startPosition: Vector3;
+  targetPosition: Vector3;
+  startQuaternion: Quaternion;
+  targetQuaternion: Quaternion;
+  sameAxisStartDegrees: number | null;
+  materialTrack: ActiveMaterialMotionTrack | null;
+  firstFrame: number | null;
   active: boolean;
+}
+
+interface ActiveNodeMotionPreviewSession {
+  nodeId: string;
+  motionIndex: number | null;
+  base: RuntimeNodeMotionBase;
+  tracks: RuntimeMotionTrack[];
 }
 
 const PRESENTATION_HIDDEN_HELPERS: ViewportHelperStateSnapshot = {
@@ -188,6 +216,7 @@ export class ThreeEditorRuntime implements EditorRuntime {
   readonly projector: SceneProjector;
   readonly picker: ObjectPicker;
   #dataColors: DataColorProjector;
+  #activeDataColorObjectIds = new Set<string>();
   #projectionSubscribers = new Set<RuntimeProjectionSubscriber>();
   #container: HTMLElement;
   #store: EditorStore;
@@ -215,11 +244,14 @@ export class ThreeEditorRuntime implements EditorRuntime {
   #scheduleFrame: RuntimeAnimationFrameScheduler;
   #cancelFrame: RuntimeAnimationFrameCancel;
   #pendingFrame: number | null = null;
-  #motionPreview: ActiveNodeMotionPreview | null = null;
+  #motionPreview: ActiveNodeMotionPreviewSession | null = null;
+  #previewMaterials: NodeMotionMaterialController;
   #motionPreviewSubscribers = new Set<RuntimeProjectionSubscriber>();
   #presentationMode = false;
   #presentationPointerListenersMounted = false;
-  #presentationMotions = new Map<string, ActivePresentationMotion>();
+  #presentationNodeBases = new Map<string, RuntimeNodeMotionBase>();
+  #presentationTracks = new Map<string, RuntimeMotionTrack>();
+  #presentationMaterials: NodeMotionMaterialController;
   #presentationModeSubscribers = new Set<RuntimeProjectionSubscriber>();
   #projectedSnapshot: SceneSnapshot | null = null;
   #unsubscribe: (() => void) | null = null;
@@ -369,6 +401,8 @@ export class ThreeEditorRuntime implements EditorRuntime {
     });
     this.picker = new ObjectPicker(this.camera, this.projector.objects, options.dispatcher);
     this.#dataColors = new DataColorProjector({ objects: this.projector.objects });
+    this.#previewMaterials = new NodeMotionMaterialController(this.projector.objects);
+    this.#presentationMaterials = new NodeMotionMaterialController(this.projector.objects);
     this.#transformController = new TransformController(this.projector.objects, options.dispatcher);
     this.camera.position.set(0, 2, 5);
     this.camera.lookAt(0, 0, 0);
@@ -423,9 +457,62 @@ export class ThreeEditorRuntime implements EditorRuntime {
 
   setDataColors(assignments: readonly DataColorAssignment[]): readonly DataColorObjectCapability[] {
     this.#assertActive();
+    // Restore transient motion materials before DataColorProjector inspects or
+    // replaces authored materials, then re-attach non-conflicting motion tracks.
+    this.#previewMaterials.restoreAll();
+    this.#presentationMaterials.restoreAll();
+    this.#activeDataColorObjectIds = new Set(
+      assignments.filter((assignment) => assignment.color !== null).map((assignment) => assignment.objectNodeId)
+    );
     const capabilities = this.#dataColors.set(assignments);
+    this.#resyncMotionMaterialTracks();
     this.invalidateRender();
     return capabilities;
+  }
+
+  #hasActiveDataColor(nodeId: string): boolean {
+    if (this.#activeDataColorObjectIds.size === 0) return false;
+    if (this.#activeDataColorObjectIds.has(nodeId)) return true;
+    const node = this.#projectedSnapshot?.nodes[nodeId] ?? this.#store.getSnapshot().nodes[nodeId];
+    if (node?.kind !== "imported") return false;
+    for (const activeObjectNodeId of this.#activeDataColorObjectIds) {
+      const activeNode = this.#projectedSnapshot?.nodes[activeObjectNodeId] ?? this.#store.getSnapshot().nodes[activeObjectNodeId];
+      if (activeNode?.kind === "object" && activeNode.objectId === node.ownerObjectId) {
+        return true;
+      }
+    }
+    return false;
+  }
+
+  #resyncMotionMaterialTracks(): void {
+    const syncTrackList = (tracks: RuntimeMotionTrack[], materials: NodeMotionMaterialController, dropBlocked: boolean) => {
+      for (const track of tracks) {
+        if (track.motion.kind !== "material-transition") continue;
+        if (track.motion.property === "color" && this.#hasActiveDataColor(track.nodeId)) {
+          track.materialTrack = null;
+          if (dropBlocked) track.active = false;
+          continue;
+        }
+        const rebuilt = materials.beginTrack(track.nodeId, track.base.object, track.motion);
+        track.materialTrack = rebuilt;
+        if (rebuilt && !track.active) {
+          const playback = resolveNodeMotionPlayback(track.motion);
+          const resetToBase = playback.mode === "once" && playback.endBehavior === "reset";
+          materials.applyTrack(rebuilt, resetToBase ? 0 : 1, { resetToBase, useBaseAsStart: true });
+        }
+      }
+    };
+    if (this.#motionPreview) {
+      syncTrackList(this.#motionPreview.tracks, this.#previewMaterials, false);
+    }
+    if (this.#presentationTracks.size > 0) {
+      for (const [key, track] of [...this.#presentationTracks]) {
+        if (track.motion.kind === "material-transition" && track.motion.property === "color" && this.#hasActiveDataColor(track.nodeId)) {
+          this.#presentationTracks.delete(key);
+        }
+      }
+      syncTrackList([...this.#presentationTracks.values()], this.#presentationMaterials, true);
+    }
   }
 
   subscribeProjection(subscriber: RuntimeProjectionSubscriber): Unsubscribe {
@@ -436,13 +523,42 @@ export class ThreeEditorRuntime implements EditorRuntime {
     };
   }
 
-  getNodeMotionPreviewState(nodeId: string): NodeMotionPreviewState {
+  getNodeMotionPreviewState(nodeId: string, motionIndex?: number): NodeMotionPreviewState {
     if (this.#disposed || this.#presentationMode) return "unavailable";
-    if (this.#motionPreview?.nodeId === nodeId) return "playing";
+    if (this.#motionPreview?.nodeId === nodeId) {
+      if (motionIndex === undefined || this.#motionPreview.motionIndex === null || this.#motionPreview.motionIndex === motionIndex) {
+        return "playing";
+      }
+    }
+    const motion = motionIndex !== undefined && this.#projectedSnapshot
+      ? getNodeMotions(this.#projectedSnapshot.nodes[nodeId])[motionIndex]
+      : undefined;
+    if (motion) {
+      return this.#getNodeMotionTargetState(nodeId, motion);
+    }
+    if (this.#projectedSnapshot) {
+      const motions = getNodeMotions(this.#projectedSnapshot.nodes[nodeId]);
+      if (motions.length === 1) {
+        return this.#getNodeMotionTargetState(nodeId, motions[0]!);
+      }
+      if (motions.length > 1) {
+        const states = motions.map((entry) => this.#getNodeMotionTargetState(nodeId, entry));
+        if (states.includes("ready")) return "ready";
+        return states[0] ?? "unavailable";
+      }
+    }
     return this.#getNodeMotionTargetState(nodeId);
   }
 
-  #getNodeMotionTargetState(nodeId: string): Exclude<NodeMotionPreviewState, "playing"> {
+  getActiveNodeMotionPreview(): ActiveNodeMotionPreviewRef | null {
+    if (!this.#motionPreview) return null;
+    return { nodeId: this.#motionPreview.nodeId, motionIndex: this.#motionPreview.motionIndex };
+  }
+
+  #getNodeMotionTargetState(
+    nodeId: string,
+    motion?: NodeMotion
+  ): Exclude<NodeMotionPreviewState, "playing"> {
     if (this.#disposed) return "unavailable";
     if (!this.#projectedSnapshot) return "loading";
     const node = this.#projectedSnapshot.nodes[nodeId];
@@ -451,6 +567,11 @@ export class ThreeEditorRuntime implements EditorRuntime {
     const owner = node.kind === "object" ? target?.object : this.projector.objects.getObject(node.ownerObjectId);
     if (!owner || owner.userData.problem || owner.userData.runtimePlaceholder) return "asset-unavailable";
     if (!target || (node.kind === "imported" && node.remap?.status === "unresolved")) return "target-unresolved";
+    if (motion?.kind === "material-transition") {
+      return this.#previewMaterials.supportsProperty(nodeId, target.object, motion.property)
+        ? "ready"
+        : "material-unsupported";
+    }
     return target.transformable ? "ready" : "target-not-transformable";
   }
 
@@ -459,20 +580,57 @@ export class ThreeEditorRuntime implements EditorRuntime {
     return () => { this.#motionPreviewSubscribers.delete(subscriber); };
   }
 
-  startNodeMotionPreview(nodeId: string): boolean {
+  startNodeMotionPreview(nodeId: string, motionIndex?: number): boolean {
     const snapshot = this.#store.getSnapshot();
     if (this.#presentationMode || snapshot.selection.nodeId !== nodeId || snapshot.selection.nodeIds.length !== 1 ||
-      this.#transformControls?.dragging || this.getNodeMotionPreviewState(nodeId) !== "ready") return false;
+      this.#transformControls?.dragging || this.#motionPreview) return false;
     const node = snapshot.nodes[nodeId];
     const object = this.getNodeTarget(nodeId);
-    if (!supportsNodeMotion(node) || !node.motion || !object) return false;
-    this.#motionPreview = {
+    if (!supportsNodeMotion(node) || !object) return false;
+    const motions = getNodeMotions(node);
+    if (motions.length === 0) return false;
+
+    const selectedEntries: { index: number; motion: NodeMotion }[] = motionIndex !== undefined
+      ? (motions[motionIndex] ? [{ index: motionIndex, motion: motions[motionIndex]! }] : [])
+      : motions.map((motion, index) => ({ index, motion }));
+    if (selectedEntries.length === 0) return false;
+
+    const base: RuntimeNodeMotionBase = {
       nodeId,
       object,
-      motion: cloneNodeMotion(node.motion),
       basePosition: object.position.clone(),
       baseQuaternion: object.quaternion.clone(),
-      firstFrame: null
+      currentAxisRotation: null
+    };
+    const channelTracks = new Map<string, RuntimeMotionTrack>();
+    for (const entry of selectedEntries) {
+      if (this.#getNodeMotionTargetState(nodeId, entry.motion) !== "ready") {
+        if (motionIndex !== undefined) {
+          this.#previewMaterials.restoreAll();
+          return false;
+        }
+        continue;
+      }
+      const track = createRuntimeMotionTrack(nodeId, entry.index, base, entry.motion, this.#previewMaterials);
+      if (!track) {
+        if (motionIndex !== undefined) {
+          this.#previewMaterials.restoreAll();
+          return false;
+        }
+        continue;
+      }
+      channelTracks.set(getNodeMotionPropertyChannel(entry.motion), track);
+    }
+    if (channelTracks.size === 0) {
+      this.#previewMaterials.restoreAll();
+      return false;
+    }
+
+    this.#motionPreview = {
+      nodeId,
+      motionIndex: motionIndex ?? null,
+      base,
+      tracks: [...channelTracks.values()]
     };
     this.setTransformEnabled(this.#transformEnabled, this.#allowDataDisplays);
     this.invalidateRender();
@@ -484,10 +642,11 @@ export class ThreeEditorRuntime implements EditorRuntime {
     const preview = this.#motionPreview;
     if (!preview) return;
     this.#motionPreview = null;
-    preview.object.position.copy(preview.basePosition);
-    preview.object.quaternion.copy(preview.baseQuaternion);
-    preview.object.updateMatrix();
-    preview.object.updateWorldMatrix(true, true);
+    preview.base.object.position.copy(preview.base.basePosition);
+    preview.base.object.quaternion.copy(preview.base.baseQuaternion);
+    preview.base.object.updateMatrix();
+    preview.base.object.updateWorldMatrix(true, true);
+    this.#previewMaterials.restoreAll();
     this.#syncSelectionVisuals();
     this.#syncRendererShadowMap();
     this.setTransformEnabled(this.#transformEnabled, this.#allowDataDisplays);
@@ -568,33 +727,74 @@ export class ThreeEditorRuntime implements EditorRuntime {
     return () => { this.#presentationModeSubscribers.delete(subscriber); };
   }
 
-  triggerPresentationNode(nodeId: string): boolean {
+  triggerPresentationNode(nodeId: string, motionIndexOrId?: number | string): boolean {
     if (this.#disposed || !this.#presentationMode || !this.#projectedSnapshot) return false;
-    if (this.#getNodeMotionTargetState(nodeId) !== "ready") return false;
     const node = this.#projectedSnapshot.nodes[nodeId];
+    if (!supportsNodeMotion(node)) return false;
+    const motions = getNodeMotions(node);
+    if (motions.length === 0) return false;
+
+    if (motionIndexOrId !== undefined) {
+      const index = typeof motionIndexOrId === "number"
+        ? motionIndexOrId
+        : motions.findIndex((entry) => entry.id === motionIndexOrId);
+      if (index < 0 || index >= motions.length) return false;
+      return this.#triggerPresentationMotion(nodeId, index, motions[index]!);
+    }
+
+    let triggeredAny = false;
+    for (let index = 0; index < motions.length; index += 1) {
+      if (this.#triggerPresentationMotion(nodeId, index, motions[index]!)) {
+        triggeredAny = true;
+      }
+    }
+    return triggeredAny;
+  }
+
+  #triggerPresentationMotion(nodeId: string, motionIndex: number, motion: NodeMotion): boolean {
+    if (this.#getNodeMotionTargetState(nodeId, motion) !== "ready") return false;
     const object = this.getNodeTarget(nodeId);
-    if (!supportsNodeMotion(node) || !node.motion || !object) return false;
-    const existing = this.#presentationMotions.get(nodeId);
-    if (existing) {
-      if (!existing.active && supportsNodeMotionPlayback(existing.motion)) {
+    if (!object) return false;
+
+    let base = this.#presentationNodeBases.get(nodeId);
+    if (!base) {
+      base = {
+        nodeId,
+        object,
+        basePosition: object.position.clone(),
+        baseQuaternion: object.quaternion.clone(),
+        currentAxisRotation: null
+      };
+      this.#presentationNodeBases.set(nodeId, base);
+    }
+
+    const channel = getNodeMotionPropertyChannel(motion);
+    const trackKey = `${nodeId}\0${channel}`;
+    // Per ADR 0002, real-time data color holds control of material.color.
+    if (motion.kind === "material-transition" && motion.property === "color" && this.#hasActiveDataColor(nodeId)) {
+      this.#presentationTracks.delete(trackKey);
+      return false;
+    }
+    const existing = this.#presentationTracks.get(trackKey);
+    if (existing && existing.motionIndex === motionIndex) {
+      if (existing.active) {
+        return true;
+      }
+      if (supportsNodeMotionPlayback(existing.motion)) {
         const playback = resolveNodeMotionPlayback(existing.motion);
         if (playback.mode === "once" && playback.endBehavior === "reset") {
-          existing.firstFrame = null;
-          existing.active = true;
+          const restarted = createRuntimeMotionTrack(nodeId, motionIndex, base, motion, this.#presentationMaterials);
+          if (!restarted) return false;
+          this.#presentationTracks.set(trackKey, restarted);
           this.invalidateRender();
         }
       }
       return true;
     }
-    this.#presentationMotions.set(nodeId, {
-      nodeId,
-      object,
-      motion: cloneNodeMotion(node.motion),
-      basePosition: object.position.clone(),
-      baseQuaternion: object.quaternion.clone(),
-      firstFrame: null,
-      active: true
-    });
+
+    const nextTrack = createRuntimeMotionTrack(nodeId, motionIndex, base, motion, this.#presentationMaterials);
+    if (!nextTrack) return false;
+    this.#presentationTracks.set(trackKey, nextTrack);
     this.invalidateRender();
     return true;
   }
@@ -613,20 +813,24 @@ export class ThreeEditorRuntime implements EditorRuntime {
         }
       }
       if (candidateSet.size === 0) return null;
-      const matchingIds: string[] = [];
+      const matches: { nodeId: string; motionIndex: number; motion: NodeMotion }[] = [];
       for (const candidate of Object.values(this.#projectedSnapshot!.nodes)) {
-        if (!supportsNodeMotion(candidate) || !candidate.motion) continue;
-        const trigger = resolveNodeMotionTrigger(candidate.motion);
-        if (trigger.kind !== "click") continue;
-        if (candidateSet.has(trigger.targetNodeId ?? candidate.id)) {
-          matchingIds.push(candidate.id);
+        if (!supportsNodeMotion(candidate)) continue;
+        const motions = getNodeMotions(candidate);
+        for (let motionIndex = 0; motionIndex < motions.length; motionIndex += 1) {
+          const motion = motions[motionIndex]!;
+          const trigger = resolveNodeMotionTrigger(motion);
+          if (trigger.kind !== "click") continue;
+          if (candidateSet.has(trigger.targetNodeId ?? candidate.id)) {
+            matches.push({ nodeId: candidate.id, motionIndex, motion });
+          }
         }
       }
-      if (matchingIds.length === 0) return null;
+      if (matches.length === 0) return null;
       let firstTriggered: string | null = null;
-      for (const targetId of matchingIds) {
-        if (this.triggerPresentationNode(targetId) && firstTriggered === null) {
-          firstTriggered = targetId;
+      for (const match of matches) {
+        if (this.#triggerPresentationMotion(match.nodeId, match.motionIndex, match.motion) && firstTriggered === null) {
+          firstTriggered = match.nodeId;
         }
       }
       return firstTriggered;
@@ -655,21 +859,27 @@ export class ThreeEditorRuntime implements EditorRuntime {
   #triggerPresentationSceneLoadMotions(): void {
     if (this.#disposed || !this.#presentationMode || !this.#projectedSnapshot) return;
     for (const node of Object.values(this.#projectedSnapshot.nodes)) {
-      if (supportsNodeMotion(node) && node.motion && resolveNodeMotionTrigger(node.motion).kind === "scene-load") {
-        this.triggerPresentationNode(node.id);
+      if (!supportsNodeMotion(node)) continue;
+      const motions = getNodeMotions(node);
+      for (let motionIndex = 0; motionIndex < motions.length; motionIndex += 1) {
+        const motion = motions[motionIndex]!;
+        if (resolveNodeMotionTrigger(motion).kind === "scene-load") {
+          this.#triggerPresentationMotion(node.id, motionIndex, motion);
+        }
       }
     }
   }
 
   #restorePresentationMotions(): void {
-    if (this.#presentationMotions.size === 0) return;
-    for (const track of this.#presentationMotions.values()) {
-      track.object.position.copy(track.basePosition);
-      track.object.quaternion.copy(track.baseQuaternion);
-      track.object.updateMatrix();
-      track.object.updateWorldMatrix(true, true);
+    for (const base of this.#presentationNodeBases.values()) {
+      base.object.position.copy(base.basePosition);
+      base.object.quaternion.copy(base.baseQuaternion);
+      base.object.updateMatrix();
+      base.object.updateWorldMatrix(true, true);
     }
-    this.#presentationMotions.clear();
+    this.#presentationMaterials.restoreAll();
+    this.#presentationNodeBases.clear();
+    this.#presentationTracks.clear();
   }
 
   #notifyMotionPreview(): void {
@@ -802,24 +1012,18 @@ export class ThreeEditorRuntime implements EditorRuntime {
       const preview = this.#motionPreview;
       let continueMotion = false;
       if (preview) {
-        preview.firstFrame ??= time;
-        continueMotion = applyNodeMotionFrame(preview, time);
-        preview.object.updateMatrix();
-        preview.object.updateWorldMatrix(true, true);
-        this.#syncSelectionVisuals();
-        this.#syncRendererShadowMap();
-      } else if (this.#presentationMotions.size > 0) {
-        let updated = false;
-        for (const track of this.#presentationMotions.values()) {
-          if (!track.active) continue;
-          track.firstFrame ??= time;
-          track.active = applyNodeMotionFrame(track, time);
-          track.object.updateMatrix();
-          track.object.updateWorldMatrix(true, true);
-          updated = true;
-          if (track.active) continueMotion = true;
+        const stepped = stepMotionTracks(preview.tracks, time, this.#previewMaterials);
+        continueMotion = stepped.continueMotion;
+        if (stepped.updatedObjects.size > 0) {
+          this.#syncSelectionVisuals();
+          this.#syncRendererShadowMap();
         }
-        if (updated) this.#syncRendererShadowMap();
+      } else if (this.#presentationTracks.size > 0) {
+        const stepped = stepMotionTracks(this.#presentationTracks.values(), time, this.#presentationMaterials);
+        continueMotion = stepped.continueMotion;
+        if (stepped.updatedObjects.size > 0) {
+          this.#syncRendererShadowMap();
+        }
       }
       // A non-attenuated perspective sprite is sized in view-space at unit depth.
       this.projector.resizeDataDisplays(2 / ((this.#container.clientHeight || 1) * this.camera.projectionMatrix.elements[5]));
@@ -1339,32 +1543,151 @@ function clamp(value: number, min: number, max: number): number {
 
 const LEGACY_PING_PONG_PLAYBACK = { mode: "ping-pong", delaySeconds: 0, endBehavior: "hold" } as const;
 
+function normalizeAngleDegrees(degrees: number): number {
+  const wrapped = ((degrees + 180) % 360 + 360) % 360 - 180;
+  return wrapped === -180 ? 180 : wrapped;
+}
+
+function resolveSameAxisStartDegrees(
+  base: RuntimeNodeMotionBase,
+  startQuaternion: Quaternion,
+  axis: NodeMotionAxis
+): number | null {
+  if (startQuaternion.equals(base.baseQuaternion)) {
+    return 0;
+  }
+  return base.currentAxisRotation?.axis === axis ? base.currentAxisRotation.degrees : null;
+}
+
+function stepMotionTracks(
+  tracks: Iterable<RuntimeMotionTrack>,
+  time: number,
+  materials: NodeMotionMaterialController
+): { continueMotion: boolean; updatedObjects: Set<Object3D> } {
+  let continueMotion = false;
+  const updatedObjects = new Set<Object3D>();
+  for (const track of tracks) {
+    if (!track.active) continue;
+    track.firstFrame ??= time;
+    track.active = applyNodeMotionFrame(track, time, materials);
+    if (track.motion.kind !== "material-transition") {
+      updatedObjects.add(track.base.object);
+    }
+    if (track.active) continueMotion = true;
+  }
+  for (const object of updatedObjects) {
+    object.updateMatrix();
+    object.updateWorldMatrix(true, true);
+  }
+  return { continueMotion, updatedObjects };
+}
+
+function createRuntimeMotionTrack(
+  nodeId: string,
+  motionIndex: number,
+  base: RuntimeNodeMotionBase,
+  motion: NodeMotion,
+  materials: NodeMotionMaterialController
+): RuntimeMotionTrack | null {
+  const cloned = cloneNodeMotion(motion);
+  const startPosition = base.object.position.clone();
+  const targetPosition = base.basePosition.clone();
+  const startQuaternion = base.object.quaternion.clone();
+  const targetQuaternion = base.baseQuaternion.clone();
+  let sameAxisStartDegrees: number | null = null;
+  let materialTrack: ActiveMaterialMotionTrack | null = null;
+
+  if (cloned.kind === "material-transition") {
+    materialTrack = materials.beginTrack(nodeId, base.object, cloned);
+    if (!materialTrack) return null;
+  } else if (cloned.kind === "fixed-rotation") {
+    const axis = MOTION_AXES[cloned.axis];
+    targetQuaternion.multiply(new Quaternion().setFromAxisAngle(axis, cloned.degrees * DEG_TO_RAD));
+    sameAxisStartDegrees = resolveSameAxisStartDegrees(base, startQuaternion, cloned.axis);
+  } else if (cloned.kind === "continuous-spin") {
+    sameAxisStartDegrees = resolveSameAxisStartDegrees(base, startQuaternion, cloned.axis);
+  } else {
+    targetPosition.addScaledVector(MOTION_AXES[cloned.axis], cloned.distance);
+  }
+
+  return {
+    nodeId,
+    motionIndex,
+    base,
+    motion: cloned,
+    startPosition,
+    targetPosition,
+    startQuaternion,
+    targetQuaternion,
+    sameAxisStartDegrees,
+    materialTrack,
+    firstFrame: null,
+    active: true
+  };
+}
+
 /** Applies a single motion frame and returns whether further frames must be scheduled. */
-function applyNodeMotionFrame(track: ActiveNodeMotionPreview, time: number): boolean {
+function applyNodeMotionFrame(
+  track: RuntimeMotionTrack,
+  time: number,
+  materials: NodeMotionMaterialController
+): boolean {
   const start = track.firstFrame ?? time;
   const elapsedMs = Math.max(0, time - start);
   if (track.motion.kind === "continuous-spin") {
     const period = 360_000 / Math.abs(track.motion.degreesPerSecond);
     const elapsed = elapsedMs % period;
-    const radians = elapsed * (track.motion.degreesPerSecond / 1000) * (Math.PI / 180);
-    track.object.quaternion.copy(track.baseQuaternion);
-    track.object.rotateOnAxis(MOTION_AXES[track.motion.axis], radians);
+    const deltaDegrees = elapsed * (track.motion.degreesPerSecond / 1000);
+    track.base.object.quaternion.copy(track.startQuaternion);
+    track.base.object.rotateOnAxis(MOTION_AXES[track.motion.axis], deltaDegrees * DEG_TO_RAD);
+    track.base.currentAxisRotation = track.sameAxisStartDegrees !== null
+      ? { axis: track.motion.axis, degrees: normalizeAngleDegrees(track.sameAxisStartDegrees + deltaDegrees) }
+      : null;
     return true;
   }
   const playback = supportsNodeMotionPlayback(track.motion)
     ? resolveNodeMotionPlayback(track.motion)
     : LEGACY_PING_PONG_PLAYBACK;
   const easing = supportsNodeMotionPlayback(track.motion) ? track.motion.easing : "ease-in-out";
-  const { progress, active } = evaluateBoundedMotionFrame(elapsedMs, track.motion.durationSeconds, easing, playback);
-  if (track.motion.kind === "fixed-rotation") {
-    const radians = track.motion.degrees * progress * (Math.PI / 180);
-    track.object.quaternion.copy(track.baseQuaternion);
-    track.object.rotateOnAxis(MOTION_AXES[track.motion.axis], radians);
+  const { progress, active, inFirstLeg } = evaluateBoundedMotionFrame(elapsedMs, track.motion.durationSeconds, easing, playback);
+  const resetToBase = !active && playback.mode === "once" && playback.endBehavior === "reset";
+  const useBaseAsStart = !inFirstLeg;
+
+  if (track.motion.kind === "material-transition") {
+    if (track.materialTrack) {
+      materials.applyTrack(track.materialTrack, progress, { resetToBase, useBaseAsStart });
+    }
     return active;
   }
-  track.object.position.copy(track.basePosition).addScaledVector(
-    MOTION_AXES[track.motion.axis],
-    track.motion.distance * progress
-  );
+  if (track.motion.kind === "fixed-rotation") {
+    if (resetToBase) {
+      track.base.object.quaternion.copy(track.base.baseQuaternion);
+      track.base.currentAxisRotation = { axis: track.motion.axis, degrees: 0 };
+      return active;
+    }
+    if (useBaseAsStart) {
+      const degrees = track.motion.degrees * progress;
+      track.base.object.quaternion.copy(track.base.baseQuaternion);
+      track.base.object.rotateOnAxis(MOTION_AXES[track.motion.axis], degrees * DEG_TO_RAD);
+      track.base.currentAxisRotation = { axis: track.motion.axis, degrees };
+    } else if (track.sameAxisStartDegrees !== null) {
+      const degrees = track.sameAxisStartDegrees + (track.motion.degrees - track.sameAxisStartDegrees) * progress;
+      track.base.object.quaternion.copy(track.base.baseQuaternion);
+      track.base.object.rotateOnAxis(MOTION_AXES[track.motion.axis], degrees * DEG_TO_RAD);
+      track.base.currentAxisRotation = { axis: track.motion.axis, degrees };
+    } else {
+      track.base.object.quaternion.copy(track.startQuaternion).slerp(track.targetQuaternion, progress);
+      track.base.currentAxisRotation = progress >= 1
+        ? { axis: track.motion.axis, degrees: track.motion.degrees }
+        : null;
+    }
+    return active;
+  }
+  if (resetToBase) {
+    track.base.object.position.copy(track.base.basePosition);
+    return active;
+  }
+  const fromPosition = useBaseAsStart ? track.base.basePosition : track.startPosition;
+  track.base.object.position.copy(fromPosition).lerp(track.targetPosition, progress);
   return active;
 }

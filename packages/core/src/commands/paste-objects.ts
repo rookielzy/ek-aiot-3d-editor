@@ -1,6 +1,6 @@
 import { createId } from "../snapshot/defaults";
 import { remapImportedGlbOwnerKey } from "../imported-targets/keys";
-import { remapNodeMotionTriggerTarget } from "../snapshot/node-motion";
+import { remapNodeMotionFields } from "../snapshot/node-motion";
 import { cloneTransform } from "../snapshot/transforms";
 import { applyClipboardDataSources } from "../data-sources/clipboard";
 import type { LightDefinition } from "../lights/types";
@@ -61,7 +61,7 @@ function applyPasteObjectClipboard(snapshot: SceneSnapshot, command: PasteObject
       parentId,
       children,
       transform: cloneTransform(sourceObject.transform),
-      ...(sourceObject.motion ? { motion: remapNodeMotionTriggerTarget(sourceObject.motion, idMap) } : {}),
+      ...remapNodeMotionFields(sourceObject, idMap),
       ...(sourceObject.metadata ? { metadata: { ...sourceObject.metadata } } : {})
     };
   }
@@ -381,7 +381,7 @@ function cloneNodePayload(
         parentId,
         children,
         transform: cloneTransform(sourceNode.transform),
-        ...(sourceNode.motion ? { motion: remapNodeMotionTriggerTarget(sourceNode.motion, nodeIdMap) } : {}),
+        ...remapNodeMotionFields(sourceNode, nodeIdMap),
         ...(sourceNode.metadata ? { metadata: { ...sourceNode.metadata } } : {})
       };
     case "group":
@@ -423,7 +423,7 @@ function cloneNodePayload(
           ...(sourceNode.source.metadata ? { metadata: { ...sourceNode.source.metadata } } : {})
         },
         ...(sourceNode.transform ? { transform: cloneTransform(sourceNode.transform) } : {}),
-        ...(sourceNode.motion ? { motion: remapNodeMotionTriggerTarget(sourceNode.motion, nodeIdMap) } : {}),
+        ...remapNodeMotionFields(sourceNode, nodeIdMap),
         ...(sourceNode.materialSlots ? {
           materialSlots: sourceNode.materialSlots.map((slot) => ({
             ...slot,

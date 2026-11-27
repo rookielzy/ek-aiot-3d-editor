@@ -77,6 +77,7 @@ export interface SceneObjectNode extends BaseSceneNode {
   objectId: string;
   transform: Transform;
   motion?: NodeMotion;
+  motions?: NodeMotion[];
 }
 
 export interface SceneGroupNode extends BaseSceneNode {
@@ -129,6 +130,7 @@ export interface SceneImportedGlbNode extends BaseSceneNode {
   source: ImportedGlbSourceDescriptor;
   transform?: Transform;
   motion?: NodeMotion;
+  motions?: NodeMotion[];
   materialSlots?: ImportedGlbMaterialSlotDescriptor[];
   remap?: ImportedGlbRemapMetadata;
 }

@@ -92,6 +92,7 @@ export type {
   SetMaterialCommand,
   SetNodeTransformCommand,
   SetNodeMotionCommand,
+  SetNodeMotionsCommand,
   SetTransformCommand,
   UngroupNodesCommand,
   UngroupObjectsCommand,
@@ -521,6 +522,7 @@ export type {
   WorkbenchToolbarModel
 } from "./workbench/workbench-model";
 export type {
+  ActiveNodeMotionPreviewRef,
   EditorRuntime,
   EditorRuntimeOptions,
   NodeMotionPreviewState,
@@ -800,14 +802,17 @@ export type {
   BoundedNodeMotion,
   ContinuousSpinMotion,
   FixedRotationMotion,
+  MaterialTransitionMotion,
   NodeMotion,
   NodeMotionAxis,
   NodeMotionClickTrigger,
   NodeMotionEasing,
   NodeMotionEndBehavior,
   NodeMotionKind,
+  NodeMotionMaterialProperty,
   NodeMotionPlayback,
   NodeMotionPlaybackMode,
+  NodeMotionPropertyChannel,
   NodeMotionSceneLoadTrigger,
   NodeMotionTrigger,
   NodeMotionTriggerKind,
@@ -815,28 +820,37 @@ export type {
   PingPongTranslationMotion
 } from "./snapshot/node-motion";
 export {
+  createDefaultMaterialTransitionMotion,
   createDefaultNodeMotion,
   DEFAULT_FIXED_ROTATION_MOTION,
+  DEFAULT_MATERIAL_TRANSITION_MOTION,
   DEFAULT_NODE_MOTION,
   DEFAULT_NODE_MOTION_PLAYBACK,
   DEFAULT_ONE_WAY_TRANSLATION_MOTION,
+  getNodeMotionPropertyChannel,
+  getNodeMotions,
+  hasNodeMotions,
   NODE_MOTION_EASINGS,
   NODE_MOTION_END_BEHAVIORS,
   NODE_MOTION_KINDS,
+  NODE_MOTION_MATERIAL_PROPERTIES,
   NODE_MOTION_PLAYBACK_MODES,
   NODE_MOTION_TRIGGER_KINDS,
   resolveNodeMotionPlayback,
-  resolveNodeMotionTrigger
+  resolveNodeMotionTrigger,
+  supportsNodeMaterialMotion
 } from "./snapshot/node-motion";
-export type { BuildNodeMotionFieldsOptions, NodeMotionFieldId } from "./inspector/node-motion";
+export type { BuildNodeMotionFieldsOptions, NodeMotionFieldId, ResolvedNodeMotionPreviewState } from "./inspector/node-motion";
 export {
   buildNodeMotionFields,
+  getAvailableNodeMotionKindActions,
   getNodeMotionFieldProblemKey,
   getNodeMotionTitleKey,
   getSelectedNodeForMotion,
   isNodeMotionTriggerTargetMissing,
   NODE_MOTION_INSPECTOR_MESSAGES,
   NODE_MOTION_KIND_ACTIONS,
+  resolveNodeMotionPreviewStates,
   updateNodeMotionField
 } from "./inspector/node-motion";
 export { getSelectedNodeIds, getSelectedObjectIds, getTopLevelSelectedObjectIds, normalizeNodeSelection, normalizeSelection } from "./selection/selection";

@@ -613,3 +613,15 @@
 }
 
 .ek-scene-field-row { display: contents; }
+
+.ek-motion-list {
+  display: grid;
+  gap: 0.75rem;
+}
+
+.ek-motion-item {
+  display: grid;
+  gap: 0.625rem;
+  padding-bottom: 0.75rem;
+  border-bottom: 1px solid var(--ek-panel-border);
+}

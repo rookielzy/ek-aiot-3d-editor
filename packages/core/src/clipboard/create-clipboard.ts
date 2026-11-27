@@ -2,7 +2,7 @@ import { getSelectedNodeIds, getSelectedObjectIds, getTopLevelSelectedObjectIds 
 import { cloneImportedGlbNode } from "../imported-targets/create";
 import { collectNodeSubtreeIds, collectObjectSubtreeIds, getTopLevelNodeIds } from "../snapshot/hierarchy";
 import { findObjectNodeId } from "../snapshot/nodes";
-import { cloneNodeMotion } from "../snapshot/node-motion";
+import { cloneNodeMotionFields } from "../snapshot/node-motion";
 import { cloneTransform } from "../snapshot/transforms";
 import { collectClipboardDataSources } from "../data-sources/clipboard";
 import type { LightDefinition } from "../lights/types";
@@ -29,8 +29,8 @@ export function createClipboardPayload(snapshot: SceneSnapshot, objectIds = getS
   const objects: EditorObjectClipboardPayload["objects"] = {};
   const assetIds = new Set<string>();
   const motions = new Map(Object.values(snapshot.nodes).flatMap((node) =>
-    node.kind === "object" && node.motion && copiedObjectIds.has(node.objectId)
-      ? [[node.objectId, node.motion] as const] : []
+    node.kind === "object" && (node.motion || node.motions) && copiedObjectIds.has(node.objectId)
+      ? [[node.objectId, { motion: node.motion, motions: node.motions }] as const] : []
   ));
 
   for (const objectId of copiedObjectIds) {
@@ -39,9 +39,9 @@ export function createClipboardPayload(snapshot: SceneSnapshot, objectIds = getS
     objects[objectId] = cloneClipboardObject(object, object.parentId && copiedObjectIds.has(object.parentId)
       ? object.parentId
       : null, object.children.filter((childId) => copiedObjectIds.has(childId)));
-    const motion = motions.get(objectId);
-    if (motion) {
-      objects[objectId].motion = cloneNodeMotion(motion);
+    const entry = motions.get(objectId);
+    if (entry) {
+      Object.assign(objects[objectId], cloneNodeMotionFields(entry));
     }
   }
 
@@ -157,7 +157,7 @@ function cloneClipboardNode(
         parentId,
         children: [...children],
         transform: cloneTransform(node.transform),
-        ...(node.motion ? { motion: cloneNodeMotion(node.motion) } : {}),
+        ...cloneNodeMotionFields(node),
         ...(node.metadata ? { metadata: { ...node.metadata } } : {})
       };
     case "group":

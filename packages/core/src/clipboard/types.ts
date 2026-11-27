@@ -7,6 +7,7 @@ import type { SceneDataSources } from "../data-sources/types";
 export interface ClipboardSceneObject extends SceneObject {
   originalId: string;
   motion?: NodeMotion;
+  motions?: NodeMotion[];
 }
 
 export type ClipboardSceneNode = SceneNode & {

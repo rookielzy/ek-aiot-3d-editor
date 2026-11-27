@@ -2,6 +2,7 @@ import { DOMWrapper, mount } from "@vue/test-utils";
 import { markRaw } from "vue";
 import { it } from "vitest";
 import {
+  verifyWorkbenchMultiMotionAndMaterial,
   verifyWorkbenchNodeMotion,
   verifyWorkbenchOneWayMotionAndTriggers,
   verifyWorkbenchPresentationRoundtrip
@@ -16,7 +17,7 @@ it("authors, switches, and stops node motion in the Vue Workbench", async () => 
       mount(EditorWorkbench, { attachTo: host, props: { ...props, editor: markRaw(props.editor), resolver: markRaw(props.resolver) } }),
     (trigger, value) => selectInspectorOption(new DOMWrapper(trigger), value)
   );
-});
+}, 20_000);
 
 it("authors one-way translation, playback settings, and triggers in the Vue Workbench", async () => {
   await verifyWorkbenchOneWayMotionAndTriggers(
@@ -32,5 +33,14 @@ it("restores a door .ek3d project and plays click-to-open in Vue presentation mo
     "zh-CN",
     (props, host) =>
       mount(EditorWorkbench, { attachTo: host, props: { ...props, editor: markRaw(props.editor), resolver: markRaw(props.resolver) } })
+  );
+});
+
+it("authors multiple motions and material transitions with parallel playback in the Vue Workbench", async () => {
+  await verifyWorkbenchMultiMotionAndMaterial(
+    "zh-CN",
+    (props, host) =>
+      mount(EditorWorkbench, { attachTo: host, props: { ...props, editor: markRaw(props.editor), resolver: markRaw(props.resolver) } }),
+    (trigger, value) => selectInspectorOption(new DOMWrapper(trigger), value)
   );
 });

@@ -1,8 +1,8 @@
 import { act, fireEvent, waitFor, within } from "@testing-library/react";
-import { BoxGeometry, Group, Mesh, MeshBasicMaterial, Vector3 } from "three";
+import { BoxGeometry, Group, Mesh, MeshBasicMaterial, MeshStandardMaterial, Vector3 } from "three";
 import { expect } from "vitest";
 import {
-  AssetResolverBridge, attachGlbImportManifestMetadata, createEditor, createGlbImportManifest,
+  AssetResolverBridge, attachGlbImportManifestMetadata, createEditor, createGlbImportManifest, getNodeMotions,
   type Editor, type GltfLoaderAdapter, type NodeMotion, type RendererLike, type SupportedLocale
 } from "@ek-aiot/3d-editor-core";
 
@@ -78,7 +78,7 @@ export async function verifyWorkbenchNodeMotion(
       endBehavior: "End behavior",
       trigger: "Trigger",
       triggerTarget: "Trigger object",
-      invalidDegrees: "Enter a finite, nonzero target angle. Use a negative value to rotate in the opposite direction.",
+      invalidDegrees: "Enter a finite target angle. Use 0 to return to the edit pose or a negative value to rotate in the opposite direction.",
       invalidDistance: "Enter a finite, nonzero distance. Use a negative value to move in the opposite direction.",
       invalidDuration: "Enter a finite duration greater than zero.",
       invalidDelay: "Enter a finite delay of zero or greater.",
@@ -111,7 +111,7 @@ export async function verifyWorkbenchNodeMotion(
       endBehavior: "末帧行为",
       trigger: "触发方式",
       triggerTarget: "触发对象",
-      invalidDegrees: "请输入有限的非零目标角度。负值表示反方向旋转。",
+      invalidDegrees: "请输入有限的目标角度。0 表示回到编辑姿态，负值表示反方向旋转。",
       invalidDistance: "请输入有限的非零位移。负值表示沿该轴反方向移动。",
       invalidDuration: "请输入有限且大于零的时长。",
       invalidDelay: "请输入有限且大于等于零的延迟时间。",
@@ -247,10 +247,13 @@ export async function verifyWorkbenchNodeMotion(
       durationSeconds: 1,
       easing: "ease-in-out"
     });
-    fireEvent.input(degrees(), { target: { value: "0" } });
+    fireEvent.input(degrees(), { target: { value: "" } });
     fireEvent.keyDown(degrees(), { key: "Enter" });
     expect((await motion.findByRole("alert")).textContent).toBe(labels.invalidDegrees);
     expect(editor.getSnapshot().nodes[bladeId]).toHaveProperty("motion.degrees", 90);
+    fireEvent.input(degrees(), { target: { value: "0" } });
+    fireEvent.keyDown(degrees(), { key: "Enter" });
+    await waitFor(() => expect(editor.getSnapshot().nodes[bladeId]).toHaveProperty("motion.degrees", 0));
     fireEvent.input(degrees(), { target: { value: "-90" } });
     fireEvent.keyDown(degrees(), { key: "Enter" });
     await waitFor(() => expect(editor.getSnapshot().nodes[bladeId]).toHaveProperty("motion.degrees", -90));
@@ -787,6 +790,228 @@ export async function verifyWorkbenchOneWayMotionAndTriggers(
   } finally {
     view.unmount();
     editor.dispose();
+    host.remove();
+  }
+}
+
+export async function verifyWorkbenchMultiMotionAndMaterial(
+  locale: SupportedLocale,
+  mountWorkbench: (props: {
+    editor: Editor;
+    resolver: AssetResolverBridge;
+    loader: GltfLoaderAdapter;
+    rendererFactory(container: HTMLElement): RendererLike;
+    defaultLocale: SupportedLocale;
+  }, host: HTMLElement) => { unmount(): void },
+  selectOption: (trigger: HTMLElement, value: string) => void | Promise<void>
+) {
+  window.localStorage.removeItem("ek-aiot.workbench.locale");
+  const editor = createEditor();
+  const glbBytes = new Uint8Array([103, 108, 84, 70]);
+  editor.dispatch({
+    type: "import-glb", objectId: "unit", name: "Unit", expandImportedTargets: true,
+    asset: { id: "unit-asset", source: glbBytes, metadata: glbMetadata(["Blade", "AlarmButton", "Indicator"]) }
+  });
+  const nodes = Object.values(editor.getSnapshot().nodes);
+  const bladeId = nodes.find((node) => node.name === "Blade")!.id;
+  const alarmBtnId = nodes.find((node) => node.name === "AlarmButton")!.id;
+  const indicatorId = nodes.find((node) => node.name === "Indicator")!.id;
+  const host = document.createElement("div");
+  document.body.append(host);
+  const bladeMat = new MeshStandardMaterial({ color: "#ffffff", emissive: "#000000", emissiveIntensity: 1, opacity: 1, transparent: false });
+  const view = mountWorkbench({
+    editor,
+    resolver: new AssetResolverBridge((asset) => ({ uri: `/${asset.id}.glb` })),
+    loader: {
+      load: async () => {
+        const model = new Group();
+        const blade = new Mesh(new BoxGeometry(1, 1, 1), bladeMat);
+        blade.name = "Blade";
+        blade.position.set(-2, 0, 0);
+        const alarmBtn = new Mesh(new BoxGeometry(1.5, 1.5, 0.2), new MeshStandardMaterial());
+        alarmBtn.name = "AlarmButton";
+        const indicator = new Mesh(new BoxGeometry(1, 1, 1), new MeshStandardMaterial());
+        indicator.name = "Indicator";
+        indicator.position.set(2, 0, 0);
+        model.add(blade, alarmBtn, indicator);
+        return model;
+      }
+    },
+    rendererFactory: (container) => {
+      container.getBoundingClientRect = () => new DOMRect(0, 0, 240, 240);
+      Object.defineProperty(container, "clientWidth", { configurable: true, value: 240 });
+      Object.defineProperty(container, "clientHeight", { configurable: true, value: 240 });
+      const canvas = container.ownerDocument.createElement("canvas");
+      Object.defineProperty(canvas, "clientWidth", { configurable: true, value: 240 });
+      Object.defineProperty(canvas, "clientHeight", { configurable: true, value: 240 });
+      canvas.setPointerCapture = () => {};
+      canvas.releasePointerCapture = () => {};
+      return { domElement: canvas, setSize() {}, render() {}, dispose() {} };
+    },
+    defaultLocale: locale
+  }, host);
+  const labels = locale === "en"
+    ? {
+      inspector: "Scene inspector",
+      tab: "Motion",
+      addSpin: "Add continuous spin",
+      addMaterial: "Add material transition",
+      speed: "Speed (°/s)",
+      materialProperty: "Material property",
+      emissiveIntensity: "Highlight intensity",
+      opacity: "Target opacity",
+      duration: "Duration (s)",
+      easing: "Easing",
+      trigger: "Trigger",
+      triggerTarget: "Trigger object",
+      preview: "Preview",
+      previewAll: "Preview all",
+      stop: "Stop",
+      remove: "Remove",
+      invalidOpacity: "Enter a finite opacity between 0 and 1.",
+      enterPresentation: "Presentation mode",
+      exitPresentation: "Exit presentation"
+    }
+    : {
+      inspector: "场景检查器",
+      tab: "动效",
+      addSpin: "添加持续自转",
+      addMaterial: "添加材质过渡",
+      speed: "转速 (°/秒)",
+      materialProperty: "材质属性",
+      emissiveIntensity: "高亮强度",
+      opacity: "目标不透明度",
+      duration: "时长 (秒)",
+      easing: "缓动",
+      trigger: "触发方式",
+      triggerTarget: "触发对象",
+      preview: "预览",
+      previewAll: "预览全部",
+      stop: "停止",
+      remove: "移除",
+      invalidOpacity: "请输入 0 到 1 之间的有限不透明度。",
+      enterPresentation: "展示模式",
+      exitPresentation: "退出展示"
+    };
+
+  try {
+    const ui = within(host);
+    const inspector = within(ui.getByRole("complementary", { name: labels.inspector, exact: true }));
+    const tree = within(ui.getByRole("tree"));
+    await waitFor(() => expect(editor.getRuntime()?.getNodeMotionPreviewState?.(bladeId)).toBe("ready"));
+    fireEvent.click(tree.getByRole("treeitem", { name: "Blade" }));
+    fireEvent.click(await inspector.findByRole("tab", { name: labels.tab, exact: true }));
+    const motionPanel = await inspector.findByRole("tabpanel", { name: labels.tab, exact: true });
+    const motion = within(motionPanel);
+
+    // Add continuous spin + material transition to the same Blade node.
+    fireEvent.click(motion.getByRole("button", { name: labels.addSpin, exact: true }));
+    await waitFor(() => expect(getNodeMotions(editor.getSnapshot().nodes[bladeId])).toHaveLength(1));
+    fireEvent.click(motion.getByRole("button", { name: labels.addMaterial, exact: true }));
+    await waitFor(() => expect(getNodeMotions(editor.getSnapshot().nodes[bladeId])).toHaveLength(2));
+
+    const cards = () => [...motionPanel.querySelectorAll<HTMLElement>("[data-motion-index]")];
+    expect(cards()).toHaveLength(2);
+
+    // Edit motion 0 (spin) independently: speed 180, scene-load trigger.
+    const card0 = within(cards()[0]!);
+    fireEvent.input(card0.getByRole("spinbutton", { name: labels.speed, exact: true }), { target: { value: "180" } });
+    fireEvent.keyDown(card0.getByRole("spinbutton", { name: labels.speed, exact: true }), { key: "Enter" });
+    await waitFor(() => expect(getNodeMotions(editor.getSnapshot().nodes[bladeId])[0]).toMatchObject({ degreesPerSecond: 180 }));
+    await selectOption(card0.getByRole("combobox", { name: labels.trigger, exact: true }), "scene-load");
+    await waitFor(() => expect(getNodeMotions(editor.getSnapshot().nodes[bladeId])[0]).toMatchObject({ trigger: { kind: "scene-load" } }));
+
+    // Edit motion 1 (material transition) independently: test highlight & opacity validation, then set color + trigger target.
+    const card1 = () => within(cards()[1]!);
+    await selectOption(card1().getByRole("combobox", { name: labels.materialProperty, exact: true }), "highlight");
+    await waitFor(() => expect(card1().getByRole<HTMLInputElement>("spinbutton", { name: labels.emissiveIntensity, exact: true }).value).toBe("1"));
+    await selectOption(card1().getByRole("combobox", { name: labels.materialProperty, exact: true }), "opacity");
+    const opacityInput = card1().getByRole<HTMLInputElement>("spinbutton", { name: labels.opacity, exact: true });
+    expect(opacityInput.value).toBe("0.35");
+    fireEvent.input(opacityInput, { target: { value: "1.5" } });
+    fireEvent.keyDown(opacityInput, { key: "Enter" });
+    expect((await card1().findByRole("alert")).textContent).toBe(labels.invalidOpacity);
+    await selectOption(card1().getByRole("combobox", { name: labels.materialProperty, exact: true }), "color");
+    await waitFor(() => expect(getNodeMotions(editor.getSnapshot().nodes[bladeId])[1]).toMatchObject({
+      kind: "material-transition",
+      property: "color",
+      color: "#ef4444"
+    }));
+    const durInput = card1().getByRole<HTMLInputElement>("spinbutton", { name: labels.duration, exact: true });
+    fireEvent.input(durInput, { target: { value: "0.15" } });
+    fireEvent.keyDown(durInput, { key: "Enter" });
+    await waitFor(() => expect(getNodeMotions(editor.getSnapshot().nodes[bladeId])[1]).toMatchObject({ durationSeconds: 0.15 }));
+    await selectOption(card1().getByRole("combobox", { name: labels.easing, exact: true }), "linear");
+    await selectOption(card1().getByRole("combobox", { name: labels.triggerTarget, exact: true }), alarmBtnId);
+    await waitFor(() => expect(getNodeMotions(editor.getSnapshot().nodes[bladeId])[1]).toMatchObject({
+      trigger: { kind: "click", targetNodeId: alarmBtnId }
+    }));
+
+    // Preview motion 1 (material color) independently, verify Stop restores edit material.
+    await waitFor(() => expect(card1().getByRole<HTMLButtonElement>("button", { name: labels.preview, exact: true }).disabled).toBe(false));
+    fireEvent.click(card1().getByRole("button", { name: labels.preview, exact: true }));
+    await waitFor(() => expect(card1().getByRole<HTMLButtonElement>("button", { name: labels.stop, exact: true }).disabled).toBe(false));
+    expect(card0.getByRole<HTMLButtonElement>("button", { name: labels.preview, exact: true }).disabled).toBe(true);
+    const bladeMesh = editor.getRuntime()!.getNodeTarget(bladeId) as Mesh;
+    await waitFor(() => expect((bladeMesh.material as MeshStandardMaterial).color.getHex()).toBe(0xef4444), { timeout: 3000 });
+    fireEvent.click(card1().getByRole("button", { name: labels.stop, exact: true }));
+    await waitFor(() => expect(bladeMesh.material).toBe(bladeMat));
+    expect(bladeMat.color.getHex()).toBe(0xffffff);
+
+    // Add a 3rd motion, remove it independently, and verify undo/redo.
+    fireEvent.click(motion.getByRole("button", { name: labels.addMaterial, exact: true }));
+    await waitFor(() => expect(cards()).toHaveLength(3));
+    fireEvent.click(within(cards()[2]!).getByRole("button", { name: labels.remove, exact: true }));
+    await waitFor(() => expect(cards()).toHaveLength(2));
+    act(() => { editor.undo(); });
+    await waitFor(() => expect(cards()).toHaveLength(3));
+    act(() => { editor.redo(); });
+    await waitFor(() => expect(cards()).toHaveLength(2));
+
+    // Also add an independent motion on Indicator and export/reopen .ek3d.
+    act(() => {
+      expect(editor.dispatch({
+        type: "set-node-motion",
+        nodeId: indicatorId,
+        motion: { kind: "one-way-translation", axis: "y", distance: 1, durationSeconds: 0.15, easing: "linear", trigger: { kind: "scene-load" } }
+      }).ok).toBe(true);
+    });
+    const exported = editor.exportProject();
+    expect(exported.ok).toBe(true);
+    const reopened = createEditor();
+    expect(reopened.importProject(exported.packageBytes!).ok).toBe(true);
+    expect(getNodeMotions(reopened.getSnapshot().nodes[bladeId])).toHaveLength(2);
+    expect(getNodeMotions(reopened.getSnapshot().nodes[indicatorId])).toHaveLength(1);
+    reopened.dispose();
+
+    // Enter presentation mode: Blade spins & Indicator moves in parallel, AlarmButton click turns Blade red while spinning!
+    const runtime = editor.getRuntime()!;
+    const bladeObj = runtime.getNodeTarget(bladeId) as Mesh;
+    const indicatorObj = runtime.getNodeTarget(indicatorId)!;
+    const bladeBaseQuat = bladeObj.quaternion.clone();
+    const indicatorBasePos = indicatorObj.position.clone();
+    const canvas = host.querySelector("canvas")!;
+
+    fireEvent.click(ui.getByRole("button", { name: labels.enterPresentation, exact: true }));
+    await waitFor(() => expect(runtime.isPresentationMode?.()).toBe(true));
+    await waitFor(() => expect(bladeObj.quaternion.angleTo(bladeBaseQuat)).toBeGreaterThan(0.05), { timeout: 3000 });
+    await waitFor(() => expect(indicatorObj.position.y).toBeCloseTo(indicatorBasePos.y + 1, 1), { timeout: 3000 });
+
+    // Click AlarmButton at canvas center -> Blade turns red while continuing to spin.
+    fireEvent.pointerDown(canvas, { clientX: 120, clientY: 120, button: 0, pointerId: 21 });
+    fireEvent.pointerUp(canvas, { clientX: 120, clientY: 120, button: 0, pointerId: 21 });
+    await waitFor(() => expect((bladeObj.material as MeshStandardMaterial).color.getHex()).toBe(0xef4444), { timeout: 3000 });
+
+    // Exit presentation mode restores transforms and edit material cleanly.
+    fireEvent.click(ui.getByRole("button", { name: labels.exitPresentation, exact: true }));
+    await waitFor(() => expect(runtime.isPresentationMode?.()).toBe(false));
+    expect(bladeObj.quaternion.equals(bladeBaseQuat)).toBe(true);
+    expect(bladeObj.material).toBe(bladeMat);
+    expect(indicatorObj.position.equals(indicatorBasePos)).toBe(true);
+  } finally {
+    view.unmount();
+    editor.dispose();
+    bladeMat.dispose();
     host.remove();
   }
 }

@@ -698,6 +698,7 @@ const DATA_PREVIEW_COMMANDS = new Set<Command["type"]>([
   "select-object",
   "select-objects",
   "set-node-motion",
+  "set-node-motions",
   "create-data-connection",
   "update-data-connection",
   "duplicate-data-connection",
@@ -719,7 +720,11 @@ function isCommandLockedByNodeMotion(command: Command, node: SceneNode): boolean
       return command.commands.some((entry) => isCommandLockedByNodeMotion(entry, node));
     case "set-node-transform":
     case "set-node-motion":
+    case "set-node-motions":
       return command.nodeId === node.id;
+    case "set-material":
+      return (node.kind === "object" && node.objectId === command.target.objectId) ||
+        (node.kind === "imported" && node.ownerObjectId === command.target.objectId);
     case "reparent-node":
       return command.nodeId === node.id && Boolean(command.transform || command.preserveWorldTransform);
     case "set-transform":

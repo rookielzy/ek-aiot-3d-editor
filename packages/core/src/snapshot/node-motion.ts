@@ -1,4 +1,5 @@
 import { isPlainRecord } from "./json";
+import { isColorString, isFiniteNumber, isFiniteRange } from "./primitives";
 import type { SceneImportedGlbNode, SceneNode, SceneObjectNode } from "./types";
 
 export const NODE_MOTION_AXES = ["x", "y", "z"] as const;
@@ -38,16 +39,29 @@ export interface NodeMotionSceneLoadTrigger {
 
 export type NodeMotionTrigger = NodeMotionClickTrigger | NodeMotionSceneLoadTrigger;
 
+export const NODE_MOTION_MATERIAL_PROPERTIES = ["color", "highlight", "opacity"] as const;
+
+export type NodeMotionMaterialProperty = (typeof NODE_MOTION_MATERIAL_PROPERTIES)[number];
+
 export const NODE_MOTION_KINDS = [
   "continuous-spin",
   "ping-pong-translation",
   "fixed-rotation",
-  "one-way-translation"
+  "one-way-translation",
+  "material-transition"
 ] as const;
 
 export type NodeMotionKind = (typeof NODE_MOTION_KINDS)[number];
 
+export type NodeMotionPropertyChannel =
+  | "rotation"
+  | "position"
+  | "material.color"
+  | "material.highlight"
+  | "material.opacity";
+
 export interface ContinuousSpinMotion {
+  id?: string;
   kind: "continuous-spin";
   axis: NodeMotionAxis;
   degreesPerSecond: number;
@@ -55,6 +69,7 @@ export interface ContinuousSpinMotion {
 }
 
 export interface PingPongTranslationMotion {
+  id?: string;
   kind: "ping-pong-translation";
   axis: NodeMotionAxis;
   distance: number;
@@ -63,6 +78,7 @@ export interface PingPongTranslationMotion {
 }
 
 export interface FixedRotationMotion {
+  id?: string;
   kind: "fixed-rotation";
   axis: NodeMotionAxis;
   degrees: number;
@@ -73,6 +89,7 @@ export interface FixedRotationMotion {
 }
 
 export interface OneWayTranslationMotion {
+  id?: string;
   kind: "one-way-translation";
   axis: NodeMotionAxis;
   distance: number;
@@ -82,13 +99,30 @@ export interface OneWayTranslationMotion {
   trigger?: NodeMotionTrigger;
 }
 
-export type BoundedNodeMotion = FixedRotationMotion | OneWayTranslationMotion;
+export interface MaterialTransitionMotion {
+  id?: string;
+  kind: "material-transition";
+  property: NodeMotionMaterialProperty;
+  color?: string;
+  emissiveIntensity?: number;
+  opacity?: number;
+  durationSeconds: number;
+  easing: NodeMotionEasing;
+  playback?: NodeMotionPlayback;
+  trigger?: NodeMotionTrigger;
+}
+
+export type BoundedNodeMotion =
+  | FixedRotationMotion
+  | OneWayTranslationMotion
+  | MaterialTransitionMotion;
 
 export type NodeMotion =
   | ContinuousSpinMotion
   | PingPongTranslationMotion
   | FixedRotationMotion
-  | OneWayTranslationMotion;
+  | OneWayTranslationMotion
+  | MaterialTransitionMotion;
 
 export const DEFAULT_NODE_MOTION_PLAYBACK: Readonly<NodeMotionPlayback> = Object.freeze({
   mode: "once",
@@ -129,12 +163,46 @@ export const DEFAULT_ONE_WAY_TRANSLATION_MOTION: Readonly<OneWayTranslationMotio
   easing: "ease-in-out"
 });
 
+export const DEFAULT_MATERIAL_TRANSITION_MOTION: Readonly<MaterialTransitionMotion> = Object.freeze({
+  kind: "material-transition",
+  property: "color",
+  color: "#ef4444",
+  durationSeconds: 1,
+  easing: "ease-in-out"
+});
+
 export const DEFAULT_NODE_MOTION: Readonly<NodeMotion> = DEFAULT_CONTINUOUS_SPIN_MOTION;
+
+export function createDefaultMaterialTransitionMotion(
+  property: NodeMotionMaterialProperty = "color"
+): MaterialTransitionMotion {
+  if (property === "highlight") {
+    return {
+      kind: "material-transition",
+      property: "highlight",
+      color: "#f59e0b",
+      emissiveIntensity: 1,
+      durationSeconds: 1,
+      easing: "ease-in-out"
+    };
+  }
+  if (property === "opacity") {
+    return {
+      kind: "material-transition",
+      property: "opacity",
+      opacity: 0.35,
+      durationSeconds: 1,
+      easing: "ease-in-out"
+    };
+  }
+  return { ...DEFAULT_MATERIAL_TRANSITION_MOTION };
+}
 
 export function createDefaultNodeMotion(kind: NodeMotionKind): NodeMotion {
   if (kind === "ping-pong-translation") return { ...DEFAULT_PING_PONG_TRANSLATION_MOTION };
   if (kind === "fixed-rotation") return { ...DEFAULT_FIXED_ROTATION_MOTION };
   if (kind === "one-way-translation") return { ...DEFAULT_ONE_WAY_TRANSLATION_MOTION };
+  if (kind === "material-transition") return createDefaultMaterialTransitionMotion("color");
   return { ...DEFAULT_CONTINUOUS_SPIN_MOTION };
 }
 
@@ -143,13 +211,43 @@ export function supportsNodeMotion(node: SceneNode | undefined): node is SceneOb
     (node.source?.kind === "node" || node.source?.kind === "mesh" || node.source?.kind === "camera"));
 }
 
+export function supportsNodeMaterialMotion(node: SceneNode | undefined): boolean {
+  return node?.kind === "object" || (node?.kind === "imported" &&
+    (node.source?.kind === "node" || node.source?.kind === "mesh"));
+}
+
 export function supportsNodeMotionTriggerTarget(node: SceneNode | undefined): boolean {
   return node?.kind === "object" || node?.kind === "group" || (node?.kind === "imported" &&
     (node.source?.kind === "node" || node.source?.kind === "mesh"));
 }
 
 export function supportsNodeMotionPlayback(motion: NodeMotion): motion is BoundedNodeMotion {
-  return motion.kind === "fixed-rotation" || motion.kind === "one-way-translation";
+  return motion.kind === "fixed-rotation" ||
+    motion.kind === "one-way-translation" ||
+    motion.kind === "material-transition";
+}
+
+export function getNodeMotionPropertyChannel(motion: NodeMotion): NodeMotionPropertyChannel {
+  switch (motion.kind) {
+    case "continuous-spin":
+    case "fixed-rotation":
+      return "rotation";
+    case "ping-pong-translation":
+    case "one-way-translation":
+      return "position";
+    case "material-transition":
+      return `material.${motion.property}`;
+  }
+}
+
+export function getNodeMotions(node: SceneNode | undefined): readonly NodeMotion[] {
+  if (!supportsNodeMotion(node)) return [];
+  if (node.motions && node.motions.length > 0) return node.motions;
+  return node.motion ? [node.motion] : [];
+}
+
+export function hasNodeMotions(node: SceneNode | undefined): boolean {
+  return getNodeMotions(node).length > 0;
 }
 
 export function resolveNodeMotionPlayback(motion: BoundedNodeMotion): NodeMotionPlayback {
@@ -183,6 +281,20 @@ export function cloneNodeMotion(motion: NodeMotion): NodeMotion {
   };
 }
 
+export function cloneNodeMotions(motions: readonly NodeMotion[]): NodeMotion[] {
+  return motions.map(cloneNodeMotion);
+}
+
+export function cloneNodeMotionFields(node: { motion?: NodeMotion; motions?: readonly NodeMotion[] }): {
+  motion?: NodeMotion;
+  motions?: NodeMotion[];
+} {
+  return {
+    ...(node.motion ? { motion: cloneNodeMotion(node.motion) } : {}),
+    ...(node.motions ? { motions: cloneNodeMotions(node.motions) } : {})
+  };
+}
+
 export function remapNodeMotionTriggerTarget(
   motion: NodeMotion,
   idMap: Readonly<Record<string, string>>
@@ -195,6 +307,26 @@ export function remapNodeMotionTriggerTarget(
     };
   }
   return cloned;
+}
+
+export function remapNodeMotionsTriggerTargets(
+  motions: readonly NodeMotion[],
+  idMap: Readonly<Record<string, string>>
+): NodeMotion[] {
+  return motions.map((motion) => remapNodeMotionTriggerTarget(motion, idMap));
+}
+
+export function remapNodeMotionFields(
+  node: { motion?: NodeMotion; motions?: readonly NodeMotion[] },
+  idMap: Readonly<Record<string, string>>
+): {
+  motion?: NodeMotion;
+  motions?: NodeMotion[];
+} {
+  return {
+    ...(node.motion ? { motion: remapNodeMotionTriggerTarget(node.motion, idMap) } : {}),
+    ...(node.motions ? { motions: remapNodeMotionsTriggerTargets(node.motions, idMap) } : {})
+  };
 }
 
 export function isNodeMotionKind(value: unknown): value is NodeMotionKind {
@@ -221,8 +353,16 @@ export function isNodeMotionTriggerKind(value: unknown): value is NodeMotionTrig
   return NODE_MOTION_TRIGGER_KINDS.some((kind) => kind === value);
 }
 
+export function isNodeMotionMaterialProperty(value: unknown): value is NodeMotionMaterialProperty {
+  return NODE_MOTION_MATERIAL_PROPERTIES.some((property) => property === value);
+}
+
 function isFiniteNonZeroNumber(value: unknown): value is number {
   return typeof value === "number" && Number.isFinite(value) && value !== 0;
+}
+
+export function isNodeMotionId(value: unknown): value is string {
+  return typeof value === "string" && value.trim().length > 0;
 }
 
 export function isNodeMotionSpeed(value: unknown): value is number {
@@ -230,11 +370,15 @@ export function isNodeMotionSpeed(value: unknown): value is number {
 }
 
 export function isNodeMotionDegrees(value: unknown): value is number {
-  return isFiniteNonZeroNumber(value);
+  return isFiniteNumber(value);
 }
 
 export function isNodeMotionDistance(value: unknown): value is number {
   return isFiniteNonZeroNumber(value);
+}
+
+export function isNodeMotionOneWayDistance(value: unknown): value is number {
+  return isFiniteNumber(value);
 }
 
 export function isNodeMotionDuration(value: unknown): value is number {
@@ -243,6 +387,14 @@ export function isNodeMotionDuration(value: unknown): value is number {
 
 export function isNodeMotionDelay(value: unknown): value is number {
   return typeof value === "number" && Number.isFinite(value) && value >= 0;
+}
+
+export function isNodeMotionOpacity(value: unknown): value is number {
+  return isFiniteRange(value, 0, 1);
+}
+
+export function isNodeMotionEmissiveIntensity(value: unknown): value is number {
+  return isFiniteRange(value, 0, Number.POSITIVE_INFINITY);
 }
 
 export function isNodeMotionPlayback(value: unknown): value is NodeMotionPlayback {
@@ -283,11 +435,11 @@ export function evaluateBoundedMotionFrame(
   durationSeconds: number,
   easing: NodeMotionEasing,
   playback: NodeMotionPlayback
-): { progress: number; active: boolean } {
+): { progress: number; active: boolean; inFirstLeg: boolean } {
   const elapsed = Math.max(0, elapsedMs);
   const delayMs = playback.delaySeconds * 1000;
   if (delayMs > 0 && elapsed < delayMs) {
-    return { progress: 0, active: true };
+    return { progress: 0, active: true, inFirstLeg: true };
   }
   const activeElapsed = Math.max(0, elapsed - delayMs);
   const durationMs = durationSeconds * 1000;
@@ -295,19 +447,22 @@ export function evaluateBoundedMotionFrame(
     if (activeElapsed >= durationMs) {
       return {
         progress: playback.endBehavior === "reset" ? 0 : 1,
-        active: false
+        active: false,
+        inFirstLeg: true
       };
     }
     return {
       progress: evaluateNodeMotionEasing(easing, activeElapsed / durationMs),
-      active: true
+      active: true,
+      inFirstLeg: true
     };
   }
   if (playback.mode === "loop") {
     const cycleElapsed = activeElapsed % durationMs;
     return {
       progress: evaluateNodeMotionEasing(easing, cycleElapsed / durationMs),
-      active: true
+      active: true,
+      inFirstLeg: activeElapsed < durationMs
     };
   }
   const cycleElapsed = activeElapsed % (durationMs * 2);
@@ -316,7 +471,8 @@ export function evaluateBoundedMotionFrame(
     : 2 - cycleElapsed / durationMs;
   return {
     progress: evaluateNodeMotionEasing(easing, legProgress),
-    active: true
+    active: true,
+    inFirstLeg: activeElapsed < durationMs
   };
 }
 
@@ -325,31 +481,64 @@ function hasOnlyKeys(value: Record<string, unknown>, allowed: readonly string[])
 }
 
 export function isNodeMotion(value: unknown): value is NodeMotion {
-  if (!isPlainRecord(value) || !isNodeMotionAxis(value.axis)) return false;
+  if (!isPlainRecord(value)) return false;
+  if ("id" in value && !isNodeMotionId(value.id)) return false;
   if ("trigger" in value && !isNodeMotionTrigger(value.trigger)) return false;
+  if (value.kind === "material-transition") {
+    if ("playback" in value && !isNodeMotionPlayback(value.playback)) return false;
+    if (!isNodeMotionDuration(value.durationSeconds) || !isNodeMotionEasing(value.easing)) return false;
+    if (value.property === "color") {
+      return isColorString(value.color) &&
+        hasOnlyKeys(value, ["id", "kind", "property", "color", "durationSeconds", "easing", "playback", "trigger"]);
+    }
+    if (value.property === "highlight") {
+      return isColorString(value.color) &&
+        isNodeMotionEmissiveIntensity(value.emissiveIntensity) &&
+        hasOnlyKeys(value, ["id", "kind", "property", "color", "emissiveIntensity", "durationSeconds", "easing", "playback", "trigger"]);
+    }
+    if (value.property === "opacity") {
+      return isNodeMotionOpacity(value.opacity) &&
+        hasOnlyKeys(value, ["id", "kind", "property", "opacity", "durationSeconds", "easing", "playback", "trigger"]);
+    }
+    return false;
+  }
+  if (!isNodeMotionAxis(value.axis)) return false;
   if (value.kind === "continuous-spin") {
     return isNodeMotionSpeed(value.degreesPerSecond) &&
-      hasOnlyKeys(value, ["kind", "axis", "degreesPerSecond", "trigger"]);
+      hasOnlyKeys(value, ["id", "kind", "axis", "degreesPerSecond", "trigger"]);
   }
   if (value.kind === "ping-pong-translation") {
     return isNodeMotionDistance(value.distance) &&
       isNodeMotionDuration(value.durationSeconds) &&
-      hasOnlyKeys(value, ["kind", "axis", "distance", "durationSeconds", "trigger"]);
+      hasOnlyKeys(value, ["id", "kind", "axis", "distance", "durationSeconds", "trigger"]);
   }
   if ("playback" in value && !isNodeMotionPlayback(value.playback)) return false;
   if (value.kind === "fixed-rotation") {
     return isNodeMotionDegrees(value.degrees) &&
       isNodeMotionDuration(value.durationSeconds) &&
       isNodeMotionEasing(value.easing) &&
-      hasOnlyKeys(value, ["kind", "axis", "degrees", "durationSeconds", "easing", "playback", "trigger"]);
+      hasOnlyKeys(value, ["id", "kind", "axis", "degrees", "durationSeconds", "easing", "playback", "trigger"]);
   }
   if (value.kind === "one-way-translation") {
-    return isNodeMotionDistance(value.distance) &&
+    return isNodeMotionOneWayDistance(value.distance) &&
       isNodeMotionDuration(value.durationSeconds) &&
       isNodeMotionEasing(value.easing) &&
-      hasOnlyKeys(value, ["kind", "axis", "distance", "durationSeconds", "easing", "playback", "trigger"]);
+      hasOnlyKeys(value, ["id", "kind", "axis", "distance", "durationSeconds", "easing", "playback", "trigger"]);
   }
   return false;
+}
+
+export function isNodeMotionList(value: unknown): value is NodeMotion[] {
+  if (!Array.isArray(value) || value.length === 0) return false;
+  const ids = new Set<string>();
+  for (const entry of value) {
+    if (!isNodeMotion(entry)) return false;
+    if (entry.id !== undefined) {
+      if (ids.has(entry.id)) return false;
+      ids.add(entry.id);
+    }
+  }
+  return true;
 }
 
 function areNodeMotionPlaybacksEqual(
@@ -373,8 +562,19 @@ function areNodeMotionTriggersEqual(
 }
 
 export function areNodeMotionsEqual(left: NodeMotion | undefined, right: NodeMotion | undefined): boolean {
-  if (!left || !right || left.kind !== right.kind || left.axis !== right.axis) return false;
+  if (!left || !right || left.kind !== right.kind || left.id !== right.id) return false;
   if (!areNodeMotionTriggersEqual(left.trigger, right.trigger)) return false;
+  if (left.kind === "material-transition") {
+    return right.kind === "material-transition" &&
+      left.property === right.property &&
+      left.color === right.color &&
+      left.emissiveIntensity === right.emissiveIntensity &&
+      left.opacity === right.opacity &&
+      left.durationSeconds === right.durationSeconds &&
+      left.easing === right.easing &&
+      areNodeMotionPlaybacksEqual(left.playback, right.playback);
+  }
+  if (right.kind === "material-transition" || left.axis !== right.axis) return false;
   if (left.kind === "continuous-spin") {
     return right.kind === "continuous-spin" && left.degreesPerSecond === right.degreesPerSecond;
   }
@@ -393,4 +593,12 @@ export function areNodeMotionsEqual(left: NodeMotion | undefined, right: NodeMot
     left.durationSeconds === right.durationSeconds &&
     left.easing === right.easing &&
     areNodeMotionPlaybacksEqual(left.playback, right.playback);
+}
+
+export function areNodeMotionListsEqual(
+  left: readonly NodeMotion[],
+  right: readonly NodeMotion[]
+): boolean {
+  if (left.length !== right.length) return false;
+  return left.every((motion, index) => areNodeMotionsEqual(motion, right[index]));
 }

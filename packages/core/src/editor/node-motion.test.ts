@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
-import { BoxGeometry, Mesh, MeshBasicMaterial, Vector3 } from "three";
+import { BoxGeometry, Color, Mesh, MeshBasicMaterial, MeshStandardMaterial, Vector3 } from "three";
 import { GLTFLoader } from "three/examples/jsm/loaders/GLTFLoader.js";
-import { AssetResolverBridge, attachGlbImportManifestMetadata, createEditor, createGlbImportManifest, isNodeMotionTriggerTargetMissing, updateNodeMotionField, type Editor, type NodeMotion } from "../index";
+import { AssetResolverBridge, attachGlbImportManifestMetadata, createEditor, createGlbImportManifest, getNodeMotions, isNodeMotionTriggerTargetMissing, updateNodeMotionField, validateSceneSnapshot, type Editor, type NodeMotion } from "../index";
 
 describe("node motion authoring", () => {
   it("commits, validates, copies, removes, and restores motion through Editor", () => {
@@ -99,11 +99,12 @@ describe("node motion authoring", () => {
     expect(updateNodeMotionField(doorReverse, "motion.degrees", "90")).toEqual({ ...doorReverse, degrees: 90 });
     expect(updateNodeMotionField(doorReverse, "motion.duration", "1.5")).toEqual({ ...doorReverse, durationSeconds: 1.5 });
     expect(updateNodeMotionField(doorReverse, "motion.easing", "linear")).toEqual({ ...doorReverse, easing: "linear" });
-    expect(updateNodeMotionField(doorReverse, "motion.degrees", "0")).toBeNull();
+    expect(updateNodeMotionField(doorReverse, "motion.degrees", "0")).toEqual({ ...doorReverse, degrees: 0 });
+    expect(updateNodeMotionField(doorReverse, "motion.degrees", "")).toBeNull();
     expect(updateNodeMotionField(doorReverse, "motion.easing", "bounce")).toBeNull();
 
     const committed = editor.getSnapshot();
-    for (const degrees of [0, NaN, Infinity, -Infinity]) {
+    for (const degrees of [NaN, Infinity, -Infinity]) {
       expect(editor.dispatch({
         type: "set-node-motion", nodeId: "door", motion: { ...doorReverse, degrees }
       }).ok).toBe(false);
@@ -162,7 +163,7 @@ describe("node motion authoring", () => {
 
     const committed = editor.getSnapshot();
     // Invalid distance, duration, easing, delay, playback mode, endBehavior, trigger target.
-    for (const distance of [0, NaN, Infinity, -Infinity]) {
+    for (const distance of [NaN, Infinity, -Infinity]) {
       expect(editor.dispatch({ type: "set-node-motion", nodeId: "cylinder", motion: { ...oneWay, distance } }).ok).toBe(false);
     }
     for (const durationSeconds of [0, -1, NaN, Infinity]) {
@@ -237,6 +238,133 @@ describe("node motion authoring", () => {
     expect(editor.dispatch({ type: "set-node-motion", nodeId: "cylinder", motion: { ...oneWay, distance: 2.5 } }).ok).toBe(true);
     expect(createEditor({ snapshot: JSON.parse(JSON.stringify(editor.serialize())) }).getSnapshot().nodes.cylinder)
       .toHaveProperty("motion", { ...oneWay, distance: 2.5 });
+    editor.dispose();
+  });
+
+  it("authors multiple motions and material transitions on one node with undo/redo, duplicate, validation, and .ek3d roundtrip", () => {
+    const editor = createEditor();
+    const payload = new Uint8Array([103, 108, 84, 70]);
+    editor.dispatch({ type: "import-glb", objectId: "alarmBtn", name: "Alarm Button", asset: { id: "btn-asset", source: payload } });
+    editor.dispatch({ type: "import-glb", objectId: "fan", name: "Fan", asset: { id: "fan-asset", source: payload } });
+
+    const spin: NodeMotion = { kind: "continuous-spin", axis: "y", degreesPerSecond: 180, trigger: { kind: "scene-load" } };
+    const colorAlert: NodeMotion = {
+      kind: "material-transition",
+      property: "color",
+      color: "#ef4444",
+      durationSeconds: 0.5,
+      easing: "ease-out",
+      trigger: { kind: "click", targetNodeId: "alarmBtn" }
+    };
+    const highlightAlert: NodeMotion = {
+      kind: "material-transition",
+      property: "highlight",
+      color: "#f59e0b",
+      emissiveIntensity: 1.5,
+      durationSeconds: 0.4,
+      easing: "ease-in-out",
+      playback: { mode: "ping-pong", delaySeconds: 0, endBehavior: "hold" }
+    };
+    const fadeOut: NodeMotion = {
+      kind: "material-transition",
+      property: "opacity",
+      opacity: 0.25,
+      durationSeconds: 0.6,
+      easing: "linear",
+      playback: { mode: "once", delaySeconds: 0.1, endBehavior: "reset" }
+    };
+
+    // Single motion via set-node-motions normalizes to legacy node.motion for backwards compatibility.
+    expect(editor.dispatch({ type: "set-node-motions", nodeId: "fan", motions: [spin] }).ok).toBe(true);
+    expect(editor.getSnapshot().nodes.fan).toHaveProperty("motion", spin);
+    expect(editor.getSnapshot().nodes.fan).not.toHaveProperty("motions");
+    expect(getNodeMotions(editor.getSnapshot().nodes.fan)).toEqual([spin]);
+
+    // Adding a second motion stores node.motions without node.motion; single undo restores single motion.
+    expect(editor.dispatch({ type: "set-node-motions", nodeId: "fan", motions: [spin, colorAlert] }).ok).toBe(true);
+    expect(editor.getSnapshot().nodes.fan).not.toHaveProperty("motion");
+    expect(editor.getSnapshot().nodes.fan).toHaveProperty("motions", [spin, colorAlert]);
+    expect(getNodeMotions(editor.getSnapshot().nodes.fan)).toEqual([spin, colorAlert]);
+    expect(editor.undo().snapshot.nodes.fan).toHaveProperty("motion", spin);
+    expect(editor.redo().snapshot.nodes.fan).toHaveProperty("motions", [spin, colorAlert]);
+
+    // Adding highlight & opacity transitions and editing one independently preserves the others.
+    expect(editor.dispatch({ type: "set-node-motions", nodeId: "fan", motions: [spin, colorAlert, highlightAlert, fadeOut] }).ok).toBe(true);
+    const editedColor = updateNodeMotionField(colorAlert, "motion.color", "#22c55e")!;
+    expect(editedColor).toEqual({ ...colorAlert, color: "#22c55e" });
+    expect(updateNodeMotionField(highlightAlert, "motion.emissiveIntensity", "2.2")).toEqual({ ...highlightAlert, emissiveIntensity: 2.2 });
+    expect(updateNodeMotionField(fadeOut, "motion.opacity", "0.5")).toEqual({ ...fadeOut, opacity: 0.5 });
+    expect(updateNodeMotionField(fadeOut, "motion.opacity", "1.5")).toBeNull();
+    expect(updateNodeMotionField(fadeOut, "motion.opacity", "-0.1")).toBeNull();
+    expect(updateNodeMotionField(highlightAlert, "motion.emissiveIntensity", "-1")).toBeNull();
+    expect(updateNodeMotionField(colorAlert, "motion.color", "not-a-color")).toBeNull();
+    expect(updateNodeMotionField(colorAlert, "motion.materialProperty", "opacity")).toMatchObject({
+      kind: "material-transition",
+      property: "opacity",
+      opacity: 0.35
+    });
+
+    // Validation rejects invalid material transition parameters and invalid snapshot shapes.
+    const committed = editor.getSnapshot();
+    expect(editor.dispatch({
+      type: "set-node-motions",
+      nodeId: "fan",
+      motions: [{ ...colorAlert, color: "red" }]
+    }).ok).toBe(false);
+    expect(editor.dispatch({
+      type: "set-node-motions",
+      nodeId: "fan",
+      motions: [{ ...fadeOut, opacity: 1.2 }]
+    }).ok).toBe(false);
+    expect(editor.dispatch({
+      type: "set-node-motions",
+      nodeId: "fan",
+      motions: [{ ...highlightAlert, emissiveIntensity: -0.5 }]
+    }).ok).toBe(false);
+    expect(editor.dispatch({
+      type: "set-node-motions",
+      nodeId: "fan",
+      motions: [
+        { ...spin, id: "dup" },
+        { ...colorAlert, id: "dup" }
+      ]
+    }).ok).toBe(false);
+    expect(editor.getSnapshot()).toBe(committed);
+
+    const bothMotionFields = JSON.parse(JSON.stringify(editor.serialize()));
+    bothMotionFields.nodes.fan.motion = spin;
+    expect(validateSceneSnapshot(bothMotionFields).ok).toBe(false);
+
+    // Duplicating alarmBtn + fan together remaps trigger targets inside motions[].
+    const duplicated = editor.dispatch({
+      type: "duplicate-objects",
+      objectIds: ["alarmBtn", "fan"],
+      objectIdMap: { alarmBtn: "alarmBtn-copy", fan: "fan-copy" }
+    });
+    expect(duplicated.ok).toBe(true);
+    expect(getNodeMotions(duplicated.snapshot.nodes["fan-copy"])[1]).toEqual({
+      ...colorAlert,
+      trigger: { kind: "click", targetNodeId: "alarmBtn-copy" }
+    });
+    editor.undo();
+
+    // .ek3d export & reopen preserves all motions on the node.
+    const exported = editor.exportProject();
+    expect(exported.ok).toBe(true);
+    const reopened = createEditor();
+    expect(reopened.importProject(exported.packageBytes!).ok).toBe(true);
+    expect(getNodeMotions(reopened.getSnapshot().nodes.fan)).toEqual([spin, colorAlert, highlightAlert, fadeOut]);
+
+    // Removing motions one by one down to 1 normalizes to node.motion, and down to 0 clears both.
+    expect(editor.dispatch({ type: "set-node-motions", nodeId: "fan", motions: [colorAlert] }).ok).toBe(true);
+    expect(editor.getSnapshot().nodes.fan).toHaveProperty("motion", colorAlert);
+    expect(editor.getSnapshot().nodes.fan).not.toHaveProperty("motions");
+    expect(editor.dispatch({ type: "set-node-motions", nodeId: "fan", motions: [] }).ok).toBe(true);
+    expect(editor.getSnapshot().nodes.fan).not.toHaveProperty("motion");
+    expect(editor.getSnapshot().nodes.fan).not.toHaveProperty("motions");
+    expect(editor.undo().snapshot.nodes.fan).toHaveProperty("motion", colorAlert);
+
+    reopened.dispose();
     editor.dispose();
   });
 
@@ -1102,6 +1230,525 @@ describe("node motion authoring", () => {
     } finally {
       editor.dispose();
       reopened.dispose();
+    }
+  });
+
+  it("previews material color, highlight, and opacity transitions independently without mutating shared materials and restores edit materials on stop", async () => {
+    const gltf = {
+      asset: { version: "2.0" },
+      scenes: [{ nodes: [0, 1, 2] }],
+      nodes: [
+        { name: "Housing" },
+        { name: "Sibling" },
+        { name: "BasicPart" }
+      ]
+    };
+    const glb = encodeGlb(gltf);
+    const manifest = createGlbImportManifest({ gltf: { parser: { json: gltf } } });
+    const editor = createEditor();
+    const frames = new Map<number, FrameRequestCallback>();
+    let handle = 0;
+    const frame = (time: number) => {
+      expect(frames.size).toBe(1);
+      const pending = [...frames.values()][0];
+      frames.clear();
+      pending(time);
+    };
+    const sharedStandard = new MeshStandardMaterial({ color: "#ffffff", emissive: "#000000", emissiveIntensity: 1, opacity: 1, transparent: false });
+    const basicMat = new MeshBasicMaterial({ color: "#ffffff" });
+    try {
+      editor.dispatch({
+        type: "import-glb", objectId: "device", expandImportedTargets: true,
+        asset: { id: "device-asset", source: glb, metadata: attachGlbImportManifestMetadata(undefined, manifest) }
+      });
+      const nodes = Object.values(editor.getSnapshot().nodes);
+      const housingId = nodes.find((node) => node.name === "Housing")!.id;
+      const siblingId = nodes.find((node) => node.name === "Sibling")!.id;
+      const basicId = nodes.find((node) => node.name === "BasicPart")!.id;
+
+      const runtime = editor.mountRuntime({
+        container: document.createElement("div"),
+        resolver: new AssetResolverBridge(() => ({ uri: "/device.glb" })),
+        loader: {
+          load: async () => {
+            const scene = (await new GLTFLoader().parseAsync(glb.buffer, "")).scene;
+            for (const [name, mat] of [["Housing", sharedStandard], ["Sibling", sharedStandard], ["BasicPart", basicMat]] as const) {
+              const target = scene.getObjectByName(name)!;
+              const mesh = new Mesh(new BoxGeometry(1, 1, 1), mat);
+              mesh.name = target.name;
+              target.parent!.add(mesh);
+              target.parent!.remove(target);
+            }
+            return scene;
+          }
+        },
+        rendererFactory: (container) => ({
+          domElement: container.ownerDocument.createElement("canvas"),
+          setSize() {}, render() {}, dispose() {}
+        }),
+        scheduleFrame: (callback) => {
+          frames.set(++handle, callback);
+          return handle;
+        },
+        cancelFrame: (id) => { frames.delete(id); }
+      });
+
+      const motions: NodeMotion[] = [
+        { kind: "material-transition", property: "color", color: "#ff0000", durationSeconds: 1, easing: "linear" },
+        { kind: "material-transition", property: "highlight", color: "#00ff00", emissiveIntensity: 2, durationSeconds: 1, easing: "linear" },
+        { kind: "material-transition", property: "opacity", opacity: 0.2, durationSeconds: 1, easing: "linear" }
+      ];
+      expect(editor.dispatch({ type: "set-node-motions", nodeId: housingId, motions }).ok).toBe(true);
+      expect(editor.dispatch({
+        type: "set-node-motion",
+        nodeId: basicId,
+        motion: { kind: "material-transition", property: "highlight", color: "#ff9900", emissiveIntensity: 1, durationSeconds: 1, easing: "linear" }
+      }).ok).toBe(true);
+      runtime.pickNode(housingId);
+      await runtime.project();
+      frame(100);
+
+      const housingMesh = runtime.getNodeTarget(housingId) as Mesh;
+      const siblingMesh = runtime.getNodeTarget(siblingId) as Mesh;
+      expect(housingMesh.material).toBe(sharedStandard);
+      expect(siblingMesh.material).toBe(sharedStandard);
+      // MeshBasicMaterial does not support emissive highlight transitions.
+      expect(runtime.getNodeMotionPreviewState?.(basicId, 0)).toBe("material-unsupported");
+
+      // 1. Preview color transition (index 0) independently.
+      expect(runtime.startNodeMotionPreview?.(housingId, 0)).toBe(true);
+      expect(runtime.getNodeMotionPreviewState?.(housingId, 0)).toBe("playing");
+      expect(runtime.getActiveNodeMotionPreview?.()).toEqual({ nodeId: housingId, motionIndex: 0 });
+      frame(1000);
+      frame(1500);
+      const midColorMat = housingMesh.material as MeshStandardMaterial;
+      expect(midColorMat).not.toBe(sharedStandard);
+      expect(midColorMat.color.r).toBeCloseTo(1, 3);
+      expect(midColorMat.color.g).toBeCloseTo(0.5, 2);
+      expect(midColorMat.color.b).toBeCloseTo(0.5, 2);
+      // Sibling sharing the same original material is untouched.
+      expect((siblingMesh.material as MeshStandardMaterial).color.getHex()).toBe(0xffffff);
+      frame(2000);
+      expect((housingMesh.material as MeshStandardMaterial).color.getHex()).toBe(0xff0000);
+      expect(frames.size).toBe(0);
+      runtime.stopNodeMotionPreview?.();
+      expect(housingMesh.material).toBe(sharedStandard);
+      expect(sharedStandard.color.getHex()).toBe(0xffffff);
+      frame(2100);
+
+      // 2. Preview highlight transition (index 1) independently.
+      expect(runtime.startNodeMotionPreview?.(housingId, 1)).toBe(true);
+      frame(3000);
+      frame(3500);
+      const midHighlightMat = housingMesh.material as MeshStandardMaterial;
+      expect(midHighlightMat.emissive.g).toBeCloseTo(0.5, 2);
+      expect(midHighlightMat.emissiveIntensity).toBeCloseTo(1.5, 2);
+      frame(4000);
+      expect((housingMesh.material as MeshStandardMaterial).emissive.getHex()).toBe(0x00ff00);
+      expect((housingMesh.material as MeshStandardMaterial).emissiveIntensity).toBeCloseTo(2, 3);
+      runtime.stopNodeMotionPreview?.();
+      expect(housingMesh.material).toBe(sharedStandard);
+      expect(sharedStandard.emissive.getHex()).toBe(0x000000);
+      expect(sharedStandard.emissiveIntensity).toBe(1);
+      frame(4100);
+
+      // 3. Preview opacity transition (index 2) independently and restore transparent=false on stop.
+      expect(runtime.startNodeMotionPreview?.(housingId, 2)).toBe(true);
+      frame(5000);
+      frame(5500);
+      const midOpacityMat = housingMesh.material as MeshStandardMaterial;
+      expect(midOpacityMat.opacity).toBeCloseTo(0.6, 3);
+      expect(midOpacityMat.transparent).toBe(true);
+      frame(6000);
+      expect((housingMesh.material as MeshStandardMaterial).opacity).toBeCloseTo(0.2, 3);
+      runtime.stopNodeMotionPreview?.();
+      expect(housingMesh.material).toBe(sharedStandard);
+      expect(sharedStandard.opacity).toBe(1);
+      expect(sharedStandard.transparent).toBe(false);
+      frame(6100);
+      expect(frames.size).toBe(0);
+    } finally {
+      sharedStandard.dispose();
+      basicMat.dispose();
+      editor.dispose();
+    }
+  });
+
+  it("plays fan blade spin and color change in parallel alongside another node's motion in presentation mode", async () => {
+    const gltf = {
+      asset: { version: "2.0" },
+      scenes: [{ nodes: [0, 1, 2] }],
+      nodes: [
+        { name: "Blade" },
+        { name: "AlarmButton", translation: [-2, 0, 0] },
+        { name: "Indicator", translation: [2, 0, 0] }
+      ]
+    };
+    const glb = encodeGlb(gltf);
+    const manifest = createGlbImportManifest({ gltf: { parser: { json: gltf } } });
+    const editor = createEditor();
+    const frames = new Map<number, FrameRequestCallback>();
+    let handle = 0;
+    const frame = (time: number) => {
+      expect(frames.size).toBe(1);
+      const pending = [...frames.values()][0];
+      frames.clear();
+      pending(time);
+    };
+    try {
+      editor.dispatch({
+        type: "import-glb", objectId: "fan-unit", expandImportedTargets: true,
+        asset: { id: "fan-unit-asset", source: glb, metadata: attachGlbImportManifestMetadata(undefined, manifest) }
+      });
+      const nodes = Object.values(editor.getSnapshot().nodes);
+      const bladeId = nodes.find((node) => node.name === "Blade")!.id;
+      const alarmBtnId = nodes.find((node) => node.name === "AlarmButton")!.id;
+      const indicatorId = nodes.find((node) => node.name === "Indicator")!.id;
+
+      // Blade spins on scene-load AND changes color on AlarmButton click; Indicator slides on scene-load.
+      expect(editor.dispatch({
+        type: "set-node-motions",
+        nodeId: bladeId,
+        motions: [
+          { kind: "continuous-spin", axis: "y", degreesPerSecond: 180, trigger: { kind: "scene-load" } },
+          { kind: "material-transition", property: "color", color: "#ef4444", durationSeconds: 1, easing: "linear", trigger: { kind: "click", targetNodeId: alarmBtnId } }
+        ]
+      }).ok).toBe(true);
+      expect(editor.dispatch({
+        type: "set-node-motion",
+        nodeId: indicatorId,
+        motion: { kind: "one-way-translation", axis: "y", distance: 1, durationSeconds: 1, easing: "linear", trigger: { kind: "scene-load" } }
+      }).ok).toBe(true);
+
+      const bladeBaseMat = new MeshStandardMaterial({ color: "#ffffff" });
+      const indicatorBaseMat = new MeshStandardMaterial({ color: "#cccccc" });
+      const runtime = editor.mountRuntime({
+        container: document.createElement("div"),
+        resolver: new AssetResolverBridge(() => ({ uri: "/fan-unit.glb" })),
+        loader: {
+          load: async () => {
+            const scene = (await new GLTFLoader().parseAsync(glb.buffer, "")).scene;
+            for (const [name, mat] of [["Blade", bladeBaseMat], ["AlarmButton", new MeshStandardMaterial()], ["Indicator", indicatorBaseMat]] as const) {
+              const target = scene.getObjectByName(name)!;
+              const mesh = new Mesh(new BoxGeometry(1, 1, 1), mat);
+              mesh.name = target.name;
+              mesh.position.copy(target.position);
+              target.parent!.add(mesh);
+              target.parent!.remove(target);
+            }
+            return scene;
+          }
+        },
+        rendererFactory: (container) => ({
+          domElement: container.ownerDocument.createElement("canvas"),
+          setSize() {}, render() {}, dispose() {}
+        }),
+        scheduleFrame: (callback) => {
+          frames.set(++handle, callback);
+          return handle;
+        },
+        cancelFrame: (id) => { frames.delete(id); }
+      });
+      await runtime.project();
+      frame(100);
+
+      const blade = runtime.getNodeTarget(bladeId) as Mesh;
+      const indicator = runtime.getNodeTarget(indicatorId) as Mesh;
+      const bladeBaseQuat = blade.quaternion.clone();
+      const indicatorBasePos = indicator.position.clone();
+
+      // Enter presentation mode: Blade spins and Indicator translates simultaneously.
+      runtime.setPresentationMode?.(true);
+      frame(1000);
+      frame(1250); // 0.25s: blade at 45 deg, indicator at +0.25 Y
+      expect(blade.quaternion.angleTo(bladeBaseQuat) * (180 / Math.PI)).toBeCloseTo(45, 2);
+      expect(indicator.position.y).toBeCloseTo(indicatorBasePos.y + 0.25, 3);
+      expect((blade.material as MeshStandardMaterial).color.getHex()).toBe(0xffffff);
+
+      // Trigger color transition on Blade while it is spinning!
+      expect(runtime.triggerPresentationNode?.(bladeId, 1)).toBe(true);
+      frame(1500); // Blade at 90 deg, indicator at +0.5 Y, color starts (progress 0)
+      expect(blade.quaternion.angleTo(bladeBaseQuat) * (180 / Math.PI)).toBeCloseTo(90, 2);
+      expect(indicator.position.y).toBeCloseTo(indicatorBasePos.y + 0.5, 3);
+
+      frame(2000); // Blade at 180 deg, indicator finished at +1 Y, color halfway to #ef4444
+      const expectedMid = new Color("#ffffff").lerp(new Color("#ef4444"), 0.5);
+      expect(blade.quaternion.angleTo(bladeBaseQuat) * (180 / Math.PI)).toBeCloseTo(180, 2);
+      expect(indicator.position.y).toBeCloseTo(indicatorBasePos.y + 1, 3);
+      expect((blade.material as MeshStandardMaterial).color.r).toBeCloseTo(expectedMid.r, 2);
+      expect((blade.material as MeshStandardMaterial).color.g).toBeCloseTo(expectedMid.g, 2);
+      expect((blade.material as MeshStandardMaterial).color.b).toBeCloseTo(expectedMid.b, 2);
+
+      frame(2500); // Color finished at #ef4444 while blade keeps spinning!
+      expect((blade.material as MeshStandardMaterial).color.getHex()).toBe(0xef4444);
+      expect(blade.quaternion.angleTo(bladeBaseQuat) * (180 / Math.PI)).toBeCloseTo(90, 2); // 270 deg -> 90 deg shortest angle
+      expect(frames.size).toBe(1); // continuous-spin keeps running
+
+      // Exiting presentation mode restores blade rotation, blade material, and indicator position.
+      runtime.setPresentationMode?.(false);
+      expect(blade.quaternion.equals(bladeBaseQuat)).toBe(true);
+      expect(blade.material).toBe(bladeBaseMat);
+      expect(indicator.position.equals(indicatorBasePos)).toBe(true);
+      frame(2600);
+      expect(frames.size).toBe(0);
+      bladeBaseMat.dispose();
+      indicatorBaseMat.dispose();
+    } finally {
+      editor.dispose();
+    }
+  });
+
+  it("hands off same-property rotation smoothly when closing a door mid-open and cancels the interrupted motion", async () => {
+    const gltf = {
+      asset: { version: "2.0" },
+      scenes: [{ nodes: [0, 1, 2] }],
+      nodes: [
+        { name: "DoorLeaf" },
+        { name: "OpenButton", translation: [-2, 0, 0] },
+        { name: "CloseButton", translation: [2, 0, 0] }
+      ]
+    };
+    const glb = encodeGlb(gltf);
+    const manifest = createGlbImportManifest({ gltf: { parser: { json: gltf } } });
+    const editor = createEditor();
+    const frames = new Map<number, FrameRequestCallback>();
+    let handle = 0;
+    const frame = (time: number) => {
+      expect(frames.size).toBe(1);
+      const pending = [...frames.values()][0];
+      frames.clear();
+      pending(time);
+    };
+    try {
+      editor.dispatch({
+        type: "import-glb", objectId: "door", expandImportedTargets: true,
+        asset: { id: "door-asset", source: glb, metadata: attachGlbImportManifestMetadata(undefined, manifest) }
+      });
+      const nodes = Object.values(editor.getSnapshot().nodes);
+      const leafId = nodes.find((node) => node.name === "DoorLeaf")!.id;
+      const openBtnId = nodes.find((node) => node.name === "OpenButton")!.id;
+      const closeBtnId = nodes.find((node) => node.name === "CloseButton")!.id;
+
+      // Two rotation motions on DoorLeaf: Open (+90°) and Close (0°), plus two color motions to test material handoff.
+      expect(editor.dispatch({
+        type: "set-node-motions",
+        nodeId: leafId,
+        motions: [
+          { id: "open", kind: "fixed-rotation", axis: "y", degrees: 90, durationSeconds: 1, easing: "linear", trigger: { kind: "click", targetNodeId: openBtnId } },
+          { id: "close", kind: "fixed-rotation", axis: "y", degrees: 0, durationSeconds: 1, easing: "linear", trigger: { kind: "click", targetNodeId: closeBtnId } },
+          { id: "red", kind: "material-transition", property: "color", color: "#ff0000", durationSeconds: 1, easing: "linear" },
+          { id: "blue", kind: "material-transition", property: "color", color: "#0000ff", durationSeconds: 1, easing: "linear" }
+        ]
+      }).ok).toBe(true);
+
+      const leafMat = new MeshStandardMaterial({ color: "#ffffff" });
+      const runtime = editor.mountRuntime({
+        container: document.createElement("div"),
+        resolver: new AssetResolverBridge(() => ({ uri: "/door.glb" })),
+        loader: {
+          load: async () => {
+            const scene = (await new GLTFLoader().parseAsync(glb.buffer, "")).scene;
+            for (const name of ["DoorLeaf", "OpenButton", "CloseButton"]) {
+              const target = scene.getObjectByName(name)!;
+              const mesh = new Mesh(new BoxGeometry(1, 1, 1), name === "DoorLeaf" ? leafMat : new MeshStandardMaterial());
+              mesh.name = target.name;
+              mesh.position.copy(target.position);
+              target.parent!.add(mesh);
+              target.parent!.remove(target);
+            }
+            return scene;
+          }
+        },
+        rendererFactory: (container) => ({
+          domElement: container.ownerDocument.createElement("canvas"),
+          setSize() {}, render() {}, dispose() {}
+        }),
+        scheduleFrame: (callback) => {
+          frames.set(++handle, callback);
+          return handle;
+        },
+        cancelFrame: (id) => { frames.delete(id); }
+      });
+      await runtime.project();
+      frame(100);
+
+      const leaf = runtime.getNodeTarget(leafId) as Mesh;
+      const baseQuat = leaf.quaternion.clone();
+      const angleDeg = () => leaf.quaternion.angleTo(baseQuat) * (180 / Math.PI);
+
+      runtime.setPresentationMode?.(true);
+      frame(200);
+
+      // Start opening the door (+90° over 1s).
+      expect(runtime.triggerPresentationNode?.(leafId, "open")).toBe(true);
+      frame(1000);
+      expect(angleDeg()).toBeCloseTo(0, 3);
+      frame(1250); // Door has opened to +22.5°.
+      expect(angleDeg()).toBeCloseTo(22.5, 2);
+
+      // Trigger Close mid-open! Door must reverse smoothly from +22.5° to 0° and cancel Open completely.
+      expect(runtime.triggerPresentationNode?.(leafId, "close")).toBe(true);
+      frame(1300); // First frame of Close starts at +22.5° without snapping.
+      expect(angleDeg()).toBeCloseTo(22.5, 2);
+      frame(1800); // Halfway through Close (0.5s): +11.25°, NOT continuing toward +90°.
+      expect(angleDeg()).toBeCloseTo(11.25, 2);
+      frame(2300); // End of Close (1.0s): back at 0° (exact base pose) and stops scheduling frames.
+      expect(angleDeg()).toBeCloseTo(0, 3);
+      expect(leaf.quaternion.equals(baseQuat)).toBe(true);
+      expect(frames.size).toBe(0);
+
+      // Re-opening after close works cleanly from 0° to +90°.
+      expect(runtime.triggerPresentationNode?.(leafId, "open")).toBe(true);
+      frame(3000);
+      frame(4000);
+      expect(angleDeg()).toBeCloseTo(90, 2);
+      expect(frames.size).toBe(0);
+
+      // Same-property material color handoff: halfway to red (#ff8080), hand off to blue (#0000ff).
+      expect(runtime.triggerPresentationNode?.(leafId, "red")).toBe(true);
+      frame(5000);
+      frame(5500); // rgb(1, 0.5, 0.5)
+      const handoffStart = (leaf.material as MeshStandardMaterial).color.clone();
+      expect(handoffStart.r).toBeCloseTo(1, 2);
+      expect(handoffStart.g).toBeCloseTo(0.5, 2);
+      expect(runtime.triggerPresentationNode?.(leafId, "blue")).toBe(true);
+      frame(5600); // Starts smoothly at handoffStart without snapping back to white.
+      expect((leaf.material as MeshStandardMaterial).color.r).toBeCloseTo(handoffStart.r, 2);
+      expect((leaf.material as MeshStandardMaterial).color.g).toBeCloseTo(handoffStart.g, 2);
+      frame(6100); // Halfway between handoffStart and blue (#0000ff).
+      expect((leaf.material as MeshStandardMaterial).color.r).toBeCloseTo(handoffStart.r * 0.5, 2);
+      expect((leaf.material as MeshStandardMaterial).color.g).toBeCloseTo(handoffStart.g * 0.5, 2);
+      expect((leaf.material as MeshStandardMaterial).color.b).toBeCloseTo((handoffStart.b + 1) * 0.5, 2);
+      frame(6600);
+      expect((leaf.material as MeshStandardMaterial).color.getHex()).toBe(0x0000ff);
+      expect(frames.size).toBe(0);
+
+      runtime.setPresentationMode?.(false);
+      expect(leaf.quaternion.equals(baseQuat)).toBe(true);
+      expect(leaf.material).toBe(leafMat);
+      leafMat.dispose();
+    } finally {
+      editor.dispose();
+    }
+  });
+
+  it("enforces camera material-motion rejection, idempotent active re-trigger, ping-pong base return, and real-time data color priority", async () => {
+    const gltf = {
+      asset: { version: "2.0" },
+      scenes: [{ nodes: [0, 2] }],
+      cameras: [{ name: "Cam", type: "perspective", perspective: { aspectRatio: 1, yfov: 0.7, znear: 0.1, zfar: 100 } }],
+      nodes: [
+        { name: "Panel", children: [1] },
+        { name: "PanelMesh" },
+        { name: "CamNode", camera: 0 }
+      ]
+    };
+    const glb = encodeGlb(gltf);
+    const manifest = createGlbImportManifest({ gltf: { parser: { json: gltf } } });
+    const editor = createEditor();
+    const frames = new Map<number, FrameRequestCallback>();
+    let handle = 0;
+    const frame = (time: number) => {
+      expect(frames.size).toBe(1);
+      const pending = [...frames.values()][0];
+      frames.clear();
+      pending(time);
+    };
+    const panelMat = new MeshStandardMaterial({ color: "#ffffff" });
+    try {
+      editor.dispatch({
+        type: "import-glb", objectId: "unit", expandImportedTargets: true,
+        asset: { id: "unit-asset", source: glb, metadata: attachGlbImportManifestMetadata(undefined, manifest) }
+      });
+      const nodes = Object.values(editor.getSnapshot().nodes);
+      const panelId = nodes.find((node) => node.name === "Panel")!.id;
+      const camId = nodes.find((node) => node.kind === "imported" && node.source?.kind === "camera")!.id;
+
+      // Imported camera node rejects material-transition via Core command and snapshot validation.
+      const colorMotion: NodeMotion = { kind: "material-transition", property: "color", color: "#ef4444", durationSeconds: 1, easing: "linear" };
+      expect(editor.dispatch({ type: "set-node-motion", nodeId: camId, motion: colorMotion }).ok).toBe(false);
+      const invalidCameraSnap = JSON.parse(JSON.stringify(editor.serialize()));
+      invalidCameraSnap.nodes[camId].motion = colorMotion;
+      expect(validateSceneSnapshot(invalidCameraSnap).ok).toBe(false);
+
+      expect(editor.dispatch({
+        type: "set-node-motions",
+        nodeId: panelId,
+        motions: [
+          { id: "open", kind: "fixed-rotation", axis: "y", degrees: 90, durationSeconds: 1, easing: "linear" },
+          { id: "swing", kind: "fixed-rotation", axis: "y", degrees: 60, durationSeconds: 1, easing: "linear", playback: { mode: "ping-pong", delaySeconds: 0, endBehavior: "hold" } },
+          { id: "alert", kind: "material-transition", property: "color", color: "#ef4444", durationSeconds: 1, easing: "linear" }
+        ]
+      }).ok).toBe(true);
+
+      const runtime = editor.mountRuntime({
+        container: document.createElement("div"),
+        resolver: new AssetResolverBridge(() => ({ uri: "/unit.glb" })),
+        loader: {
+          load: async () => {
+            const scene = (await new GLTFLoader().parseAsync(glb.buffer, "")).scene;
+            const target = scene.getObjectByName("PanelMesh")!;
+            const mesh = new Mesh(new BoxGeometry(1, 1, 1), panelMat);
+            mesh.name = target.name;
+            target.parent!.add(mesh);
+            target.parent!.remove(target);
+            return scene;
+          }
+        },
+        rendererFactory: (container) => ({
+          domElement: container.ownerDocument.createElement("canvas"),
+          setSize() {}, render() {}, dispose() {}
+        }),
+        scheduleFrame: (callback) => {
+          frames.set(++handle, callback);
+          return handle;
+        },
+        cancelFrame: (id) => { frames.delete(id); }
+      });
+      await runtime.project();
+      frame(100);
+
+      const panel = runtime.getNodeTarget(panelId)!;
+      const panelMesh = panel.getObjectByName("PanelMesh") as Mesh;
+      const baseQuat = panel.quaternion.clone();
+      const angleDeg = () => panel.quaternion.angleTo(baseQuat) * (180 / Math.PI);
+
+      runtime.setPresentationMode?.(true);
+      frame(200);
+
+      // Re-triggering the same active motion does not restart its timer mid-flight.
+      expect(runtime.triggerPresentationNode?.(panelId, "open")).toBe(true);
+      frame(1000);
+      frame(1500);
+      expect(angleDeg()).toBeCloseTo(45, 2);
+      expect(runtime.triggerPresentationNode?.(panelId, "open")).toBe(true);
+      frame(2000);
+      expect(angleDeg()).toBeCloseTo(90, 2);
+      expect(frames.size).toBe(0);
+
+      // Taking over with ping-pong returns to base (0°) on the return leg rather than locking to 90°.
+      expect(runtime.triggerPresentationNode?.(panelId, "swing")).toBe(true);
+      frame(3000);
+      expect(angleDeg()).toBeCloseTo(90, 2);
+      frame(4000); // End of first leg: target 60°
+      expect(angleDeg()).toBeCloseTo(60, 2);
+      frame(5000); // End of return leg: back to base 0°
+      expect(angleDeg()).toBeCloseTo(0, 2);
+
+      // Real-time data color holds control over material.color (ADR 0002) and cleans up cleanly.
+      runtime.setDataColors?.([{ objectNodeId: "unit", color: "#00ff00" }]);
+      frame(5100);
+      expect((panelMesh.material as MeshStandardMaterial).color.getHex()).toBe(0x00ff00);
+      expect(runtime.triggerPresentationNode?.(panelId, "alert")).toBe(false);
+      expect((panelMesh.material as MeshStandardMaterial).color.getHex()).toBe(0x00ff00);
+
+      runtime.setDataColors?.([]);
+      runtime.setPresentationMode?.(false);
+      expect(panelMesh.material).toBe(panelMat);
+      expect(panel.quaternion.equals(baseQuat)).toBe(true);
+    } finally {
+      panelMat.dispose();
+      editor.dispose();
     }
   });
 });

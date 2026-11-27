@@ -1,6 +1,7 @@
 import { createDisplayMessageDescriptor } from "../i18n/display-messages";
-import type { NodeMotionPreviewState } from "../runtime/editor-runtime";
+import type { EditorRuntime, NodeMotionPreviewState } from "../runtime/editor-runtime";
 import {
+  createDefaultMaterialTransitionMotion,
   createDefaultNodeMotion,
   isNodeMotionAxis,
   isNodeMotionDegrees,
@@ -8,8 +9,12 @@ import {
   isNodeMotionDistance,
   isNodeMotionDuration,
   isNodeMotionEasing,
+  isNodeMotionEmissiveIntensity,
   isNodeMotionEndBehavior,
   isNodeMotionKind,
+  isNodeMotionMaterialProperty,
+  isNodeMotionOneWayDistance,
+  isNodeMotionOpacity,
   isNodeMotionPlaybackMode,
   isNodeMotionSpeed,
   isNodeMotionTriggerKind,
@@ -17,10 +22,12 @@ import {
   NODE_MOTION_EASINGS,
   NODE_MOTION_END_BEHAVIORS,
   NODE_MOTION_KINDS,
+  NODE_MOTION_MATERIAL_PROPERTIES,
   NODE_MOTION_PLAYBACK_MODES,
   NODE_MOTION_TRIGGER_KINDS,
   resolveNodeMotionPlayback,
   resolveNodeMotionTrigger,
+  supportsNodeMaterialMotion,
   supportsNodeMotion,
   supportsNodeMotionPlayback,
   supportsNodeMotionTriggerTarget,
@@ -29,12 +36,14 @@ import {
   type NodeMotionEasing,
   type NodeMotionEndBehavior,
   type NodeMotionKind,
+  type NodeMotionMaterialProperty,
   type NodeMotionPlayback,
   type NodeMotionPlaybackMode,
   type NodeMotionTriggerKind
 } from "../snapshot/node-motion";
+import { isColorString } from "../snapshot/primitives";
 import type { SceneSnapshot } from "../snapshot/types";
-import { numberField, selectField } from "./fields";
+import { colorField, numberField, selectField } from "./fields";
 
 export type NodeMotionFieldId =
   | "motion.kind"
@@ -45,6 +54,10 @@ export type NodeMotionFieldId =
   | "motion.distance"
   | "motion.duration"
   | "motion.easing"
+  | "motion.materialProperty"
+  | "motion.color"
+  | "motion.emissiveIntensity"
+  | "motion.opacity"
   | "motion.playbackMode"
   | "motion.delay"
   | "motion.endBehavior"
@@ -60,7 +73,8 @@ export const NODE_MOTION_KIND_ACTIONS = [
   { kind: "continuous-spin", titleKey: "inspector.motion.spin", addKey: "inspector.motion.add" },
   { kind: "ping-pong-translation", titleKey: "inspector.motion.pingPong", addKey: "inspector.motion.addPingPong" },
   { kind: "fixed-rotation", titleKey: "inspector.motion.fixedRotation", addKey: "inspector.motion.addFixedRotation" },
-  { kind: "one-way-translation", titleKey: "inspector.motion.oneWayTranslation", addKey: "inspector.motion.addOneWayTranslation" }
+  { kind: "one-way-translation", titleKey: "inspector.motion.oneWayTranslation", addKey: "inspector.motion.addOneWayTranslation" },
+  { kind: "material-transition", titleKey: "inspector.motion.materialTransition", addKey: "inspector.motion.addMaterialTransition" }
 ] as const;
 
 export function getNodeMotionTitleKey(kind: NodeMotionKind) {
@@ -73,6 +87,40 @@ export function getSelectedNodeForMotion(snapshot: SceneSnapshot) {
   return supportsNodeMotion(node) ? node : null;
 }
 
+export function getAvailableNodeMotionKindActions(snapshot: SceneSnapshot, nodeId: string) {
+  const node = snapshot.nodes[nodeId];
+  if (supportsNodeMaterialMotion(node)) return NODE_MOTION_KIND_ACTIONS;
+  return NODE_MOTION_KIND_ACTIONS.filter((action) => action.kind !== "material-transition");
+}
+
+export interface ResolvedNodeMotionPreviewState {
+  playing: boolean;
+  allPlaying: boolean;
+  items: { itemState: NodeMotionPreviewState; itemPlaying: boolean }[];
+}
+
+export function resolveNodeMotionPreviewStates(
+  runtime: EditorRuntime | null,
+  nodeId: string,
+  motions: readonly NodeMotion[],
+  hostState: NodeMotionPreviewState
+): ResolvedNodeMotionPreviewState {
+  const playing = hostState === "playing";
+  const activePreview = playing ? runtime?.getActiveNodeMotionPreview?.() ?? null : null;
+  const isNodePreview = playing && (activePreview === null || activePreview.nodeId === nodeId);
+  const allPlaying = isNodePreview && (activePreview === null ? motions.length >= 2 : activePreview.motionIndex === null);
+  const items = motions.map((_motion, index) => {
+    const itemState = runtime?.getNodeMotionPreviewState?.(nodeId, index) ?? hostState;
+    const itemPlaying = isNodePreview && (
+      activePreview === null
+        ? motions.length === 1
+        : activePreview.motionIndex === index || (activePreview.motionIndex === null && motions.length === 1)
+    );
+    return { itemState, itemPlaying };
+  });
+  return { playing, allPlaying, items };
+}
+
 export function buildNodeMotionFields(
   motion: NodeMotion,
   state: NodeMotionPreviewState,
@@ -80,8 +128,12 @@ export function buildNodeMotionFields(
 ) {
   const locked = state === "playing";
   const axisOptions = NODE_MOTION_AXES.map((axis) => ({ value: axis, label: axis.toUpperCase() }));
+  const node = options?.snapshot && options.nodeId ? options.snapshot.nodes[options.nodeId] : undefined;
+  const allowedKinds = node && !supportsNodeMaterialMotion(node) && motion.kind !== "material-transition"
+    ? NODE_MOTION_KINDS.filter((kind) => kind !== "material-transition")
+    : NODE_MOTION_KINDS;
   const kindField = {
-    ...selectField("motion.kind", "Motion type", motion.kind, NODE_MOTION_KINDS.map(motionKindOption), locked),
+    ...selectField("motion.kind", "Motion type", motion.kind, allowedKinds.map(motionKindOption), locked),
     id: "motion.kind" as const
   };
   const triggerFields = buildTriggerFields(motion, locked, options);
@@ -116,6 +168,43 @@ export function buildNodeMotionFields(
       ...triggerFields
     ];
   }
+  if (motion.kind === "material-transition") {
+    const propertyField = {
+      ...selectField(
+        "motion.materialProperty",
+        "Material property",
+        motion.property,
+        NODE_MOTION_MATERIAL_PROPERTIES.map(motionMaterialPropertyOption),
+        locked
+      ),
+      id: "motion.materialProperty" as const
+    };
+    const propertyFields = motion.property === "color"
+      ? [{ ...colorField("motion.color", "Target color", motion.color ?? "#ef4444", locked), id: "motion.color" as const }]
+      : motion.property === "highlight"
+        ? [
+          { ...colorField("motion.color", "Highlight color", motion.color ?? "#f59e0b", locked), id: "motion.color" as const },
+          {
+            ...numberField("motion.emissiveIntensity", "Highlight intensity", motion.emissiveIntensity ?? 1, { disabled: locked, min: 0, step: 0.1 }),
+            id: "motion.emissiveIntensity" as const
+          }
+        ]
+        : [
+          {
+            ...numberField("motion.opacity", "Target opacity", motion.opacity ?? 0.35, { disabled: locked, min: 0, max: 1, step: 0.05 }),
+            id: "motion.opacity" as const
+          }
+        ];
+    return [
+      kindField,
+      propertyField,
+      ...propertyFields,
+      buildBoundedDurationField(motion.durationSeconds, locked),
+      { ...selectField("motion.easing", "Easing", motion.easing, NODE_MOTION_EASINGS.map(motionEasingOption), locked), id: "motion.easing" as const },
+      ...buildPlaybackFields(motion, locked),
+      ...triggerFields
+    ];
+  }
   return [
     kindField,
     { ...selectField("motion.axis", "Local axis", motion.axis, axisOptions, locked), id: "motion.axis" as const },
@@ -132,10 +221,9 @@ export function updateNodeMotionField(
 ): NodeMotion | null {
   if (field === "motion.kind") {
     if (!isNodeMotionKind(input)) return null;
-    return input === motion.kind ? motion : createDefaultNodeMotion(input);
-  }
-  if (field === "motion.axis" || field === "motion.parentAxis") {
-    return isNodeMotionAxis(input) ? { ...motion, axis: input } : null;
+    if (input === motion.kind) return motion;
+    const next = createDefaultNodeMotion(input);
+    return motion.id !== undefined ? { ...next, id: motion.id } : next;
   }
   if (field === "motion.trigger") {
     if (!isNodeMotionTriggerKind(input)) return null;
@@ -177,12 +265,57 @@ export function updateNodeMotionField(
       return isNodeMotionDelay(delaySeconds) ? patchNodeMotionPlayback(motion, { delaySeconds }) : null;
     }
   }
+  if (motion.kind === "material-transition") {
+    if (field === "motion.materialProperty") {
+      if (!isNodeMotionMaterialProperty(input)) return null;
+      if (input === motion.property) return motion;
+      const defaults = createDefaultMaterialTransitionMotion(input);
+      return {
+        ...defaults,
+        ...(motion.id !== undefined ? { id: motion.id } : {}),
+        durationSeconds: motion.durationSeconds,
+        easing: motion.easing,
+        ...(motion.playback ? { playback: { ...motion.playback } } : {}),
+        ...(motion.trigger ? { trigger: { ...motion.trigger } } : {})
+      };
+    }
+    if (field === "motion.color") {
+      if (motion.property !== "color" && motion.property !== "highlight") return null;
+      const color = input.trim().toLowerCase();
+      return isColorString(color) ? { ...motion, color } : null;
+    }
+    if (input.trim() === "") return null;
+    const value = Number(input);
+    if (field === "motion.emissiveIntensity") {
+      return motion.property === "highlight" && isNodeMotionEmissiveIntensity(value)
+        ? { ...motion, emissiveIntensity: value }
+        : null;
+    }
+    if (field === "motion.opacity") {
+      return motion.property === "opacity" && isNodeMotionOpacity(value)
+        ? { ...motion, opacity: value }
+        : null;
+    }
+    if (field === "motion.duration") {
+      return isNodeMotionDuration(value) ? { ...motion, durationSeconds: value } : null;
+    }
+    return null;
+  }
+  if (field === "motion.axis" || field === "motion.parentAxis") {
+    return isNodeMotionAxis(input) ? { ...motion, axis: input } : null;
+  }
+  if (input.trim() === "") return null;
   const value = Number(input);
   if (motion.kind === "continuous-spin") {
     return field === "motion.speed" && isNodeMotionSpeed(value) ? { ...motion, degreesPerSecond: value } : null;
   }
   if (motion.kind === "fixed-rotation") {
     if (field === "motion.degrees") return isNodeMotionDegrees(value) ? { ...motion, degrees: value } : null;
+    if (field === "motion.duration") return isNodeMotionDuration(value) ? { ...motion, durationSeconds: value } : null;
+    return null;
+  }
+  if (motion.kind === "one-way-translation") {
+    if (field === "motion.distance") return isNodeMotionOneWayDistance(value) ? { ...motion, distance: value } : null;
     if (field === "motion.duration") return isNodeMotionDuration(value) ? { ...motion, durationSeconds: value } : null;
     return null;
   }
@@ -195,11 +328,18 @@ export function updateNodeMotionField(
   return null;
 }
 
-export function getNodeMotionFieldProblemKey(field: NodeMotionFieldId) {
-  if (field === "motion.distance") return "inspector.motion.invalidDistance" as const;
+export function getNodeMotionFieldProblemKey(field: NodeMotionFieldId, motion?: NodeMotion) {
+  if (field === "motion.distance") {
+    return motion?.kind === "one-way-translation"
+      ? ("inspector.motion.invalidOneWayDistance" as const)
+      : ("inspector.motion.invalidDistance" as const);
+  }
   if (field === "motion.degrees") return "inspector.motion.invalidDegrees" as const;
   if (field === "motion.duration") return "inspector.motion.invalidDuration" as const;
   if (field === "motion.delay") return "inspector.motion.invalidDelay" as const;
+  if (field === "motion.color") return "inspector.motion.invalidColor" as const;
+  if (field === "motion.emissiveIntensity") return "inspector.motion.invalidEmissiveIntensity" as const;
+  if (field === "motion.opacity") return "inspector.motion.invalidOpacity" as const;
   return "inspector.motion.invalidSpeed" as const;
 }
 
@@ -344,9 +484,19 @@ function motionKindOption(kind: NodeMotionKind) {
     "continuous-spin": "Continuous spin",
     "ping-pong-translation": "Ping-pong translation",
     "fixed-rotation": "Fixed-angle rotation",
-    "one-way-translation": "One-way translation"
+    "one-way-translation": "One-way translation",
+    "material-transition": "Material transition"
   };
   return motionDescriptorOption("kind", kind, labels[kind], "kind");
+}
+
+function motionMaterialPropertyOption(property: NodeMotionMaterialProperty) {
+  const labels: Record<NodeMotionMaterialProperty, string> = {
+    color: "Color",
+    highlight: "Highlight",
+    opacity: "Opacity"
+  };
+  return motionDescriptorOption("materialProperty", property, labels[property], "property");
 }
 
 function motionEasingOption(easing: NodeMotionEasing) {
@@ -391,25 +541,33 @@ export const NODE_MOTION_INSPECTOR_MESSAGES = {
     "inspector.motion.addPingPong": "Add ping-pong translation",
     "inspector.motion.addFixedRotation": "Add fixed-angle rotation",
     "inspector.motion.addOneWayTranslation": "Add one-way translation",
+    "inspector.motion.addMaterialTransition": "Add material transition",
     "inspector.motion.spin": "Continuous spin",
     "inspector.motion.pingPong": "Ping-pong translation",
     "inspector.motion.fixedRotation": "Fixed-angle rotation",
     "inspector.motion.oneWayTranslation": "One-way translation",
+    "inspector.motion.materialTransition": "Material transition",
     "inspector.motion.remove": "Remove",
     "inspector.motion.preview": "Preview",
+    "inspector.motion.previewAll": "Preview all",
     "inspector.motion.stop": "Stop",
-    "inspector.motion.playing": "Preview playing. Motion and transform editing are locked.",
+    "inspector.motion.playing": "Preview playing. Motion, transform, and material editing are locked.",
     "inspector.motion.unavailable": "Open a viewport to preview motion.",
     "inspector.motion.loading": "Waiting for the viewport to finish loading the scene.",
     "inspector.motion.asset-unavailable": "The model is unavailable for preview.",
     "inspector.motion.target-unresolved": "The GLB target could not be resolved for preview.",
     "inspector.motion.target-not-transformable": "The GLB target cannot be transformed independently.",
+    "inspector.motion.material-unsupported": "This object has no compatible mesh material for the selected material transition.",
     "inspector.motion.trigger-target-missing": "The configured trigger object is missing. Choose another object or restore it.",
     "inspector.motion.invalidSpeed": "Enter a finite, nonzero speed. Use a negative value to reverse direction.",
-    "inspector.motion.invalidDegrees": "Enter a finite, nonzero target angle. Use a negative value to rotate in the opposite direction.",
+    "inspector.motion.invalidDegrees": "Enter a finite target angle. Use 0 to return to the edit pose or a negative value to rotate in the opposite direction.",
     "inspector.motion.invalidDistance": "Enter a finite, nonzero distance. Use a negative value to move in the opposite direction.",
+    "inspector.motion.invalidOneWayDistance": "Enter a finite distance. Use 0 to return to the edit position or a negative value to move in the opposite direction.",
     "inspector.motion.invalidDuration": "Enter a finite duration greater than zero.",
     "inspector.motion.invalidDelay": "Enter a finite delay of zero or greater.",
+    "inspector.motion.invalidColor": "Enter a valid #rrggbb color.",
+    "inspector.motion.invalidEmissiveIntensity": "Enter a finite highlight intensity of zero or greater.",
+    "inspector.motion.invalidOpacity": "Enter a finite opacity between 0 and 1.",
     "inspector.motion.editFailed": "Could not apply the motion edit.",
     "inspector.field.motion.kind.label": "Motion type",
     "inspector.field.motion.axis.label": "Local axis",
@@ -420,6 +578,10 @@ export const NODE_MOTION_INSPECTOR_MESSAGES = {
     "inspector.field.motion.duration.label": "One-way duration (s)",
     "inspector.field.motion.fixedDuration.label": "Duration (s)",
     "inspector.field.motion.easing.label": "Easing",
+    "inspector.field.motion.materialProperty.label": "Material property",
+    "inspector.field.motion.color.label": "Target color",
+    "inspector.field.motion.emissiveIntensity.label": "Highlight intensity",
+    "inspector.field.motion.opacity.label": "Target opacity",
     "inspector.field.motion.playbackMode.label": "Playback",
     "inspector.field.motion.delay.label": "Start delay (s)",
     "inspector.field.motion.endBehavior.label": "End behavior",
@@ -429,6 +591,10 @@ export const NODE_MOTION_INSPECTOR_MESSAGES = {
     "inspector.option.motion.kind.ping-pong-translation.label": "Ping-pong translation",
     "inspector.option.motion.kind.fixed-rotation.label": "Fixed-angle rotation",
     "inspector.option.motion.kind.one-way-translation.label": "One-way translation",
+    "inspector.option.motion.kind.material-transition.label": "Material transition",
+    "inspector.option.motion.materialProperty.color.label": "Color",
+    "inspector.option.motion.materialProperty.highlight.label": "Highlight",
+    "inspector.option.motion.materialProperty.opacity.label": "Opacity",
     "inspector.option.motion.easing.linear.label": "Linear",
     "inspector.option.motion.easing.ease-in.label": "Ease in",
     "inspector.option.motion.easing.ease-out.label": "Ease out",
@@ -448,25 +614,33 @@ export const NODE_MOTION_INSPECTOR_MESSAGES = {
     "inspector.motion.addPingPong": "添加往返移动",
     "inspector.motion.addFixedRotation": "添加定角旋转",
     "inspector.motion.addOneWayTranslation": "添加单程移动",
+    "inspector.motion.addMaterialTransition": "添加材质过渡",
     "inspector.motion.spin": "持续自转",
     "inspector.motion.pingPong": "往返移动",
     "inspector.motion.fixedRotation": "定角旋转",
     "inspector.motion.oneWayTranslation": "单程移动",
+    "inspector.motion.materialTransition": "材质过渡",
     "inspector.motion.remove": "移除",
     "inspector.motion.preview": "预览",
+    "inspector.motion.previewAll": "预览全部",
     "inspector.motion.stop": "停止",
-    "inspector.motion.playing": "正在预览。动效参数和变换编辑已锁定。",
+    "inspector.motion.playing": "正在预览。动效参数、变换和材质编辑已锁定。",
     "inspector.motion.unavailable": "打开视口后即可预览动效。",
     "inspector.motion.loading": "正在等待视口加载场景。",
     "inspector.motion.asset-unavailable": "模型暂不可用，无法预览。",
     "inspector.motion.target-unresolved": "无法解析 GLB 子节点，暂时无法预览。",
     "inspector.motion.target-not-transformable": "此 GLB 子节点无法独立变换。",
+    "inspector.motion.material-unsupported": "该对象没有支持当前材质过渡的网格材质。",
     "inspector.motion.trigger-target-missing": "已配置的触发对象暂时缺失，请恢复该对象或重新选择触发对象。",
     "inspector.motion.invalidSpeed": "请输入有限的非零转速。负值表示反向旋转。",
-    "inspector.motion.invalidDegrees": "请输入有限的非零目标角度。负值表示反方向旋转。",
+    "inspector.motion.invalidDegrees": "请输入有限的目标角度。0 表示回到编辑姿态，负值表示反方向旋转。",
     "inspector.motion.invalidDistance": "请输入有限的非零位移。负值表示沿该轴反方向移动。",
+    "inspector.motion.invalidOneWayDistance": "请输入有限的位移。0 表示回到编辑位置，负值表示沿该轴反方向移动。",
     "inspector.motion.invalidDuration": "请输入有限且大于零的时长。",
     "inspector.motion.invalidDelay": "请输入有限且大于等于零的延迟时间。",
+    "inspector.motion.invalidColor": "请输入有效的 #rrggbb 颜色值。",
+    "inspector.motion.invalidEmissiveIntensity": "请输入有限且大于等于零的高亮强度。",
+    "inspector.motion.invalidOpacity": "请输入 0 到 1 之间的有限不透明度。",
     "inspector.motion.editFailed": "无法应用动效修改。",
     "inspector.field.motion.kind.label": "动效类型",
     "inspector.field.motion.axis.label": "局部轴",
@@ -477,6 +651,10 @@ export const NODE_MOTION_INSPECTOR_MESSAGES = {
     "inspector.field.motion.duration.label": "单程时长 (秒)",
     "inspector.field.motion.fixedDuration.label": "时长 (秒)",
     "inspector.field.motion.easing.label": "缓动",
+    "inspector.field.motion.materialProperty.label": "材质属性",
+    "inspector.field.motion.color.label": "目标颜色",
+    "inspector.field.motion.emissiveIntensity.label": "高亮强度",
+    "inspector.field.motion.opacity.label": "目标不透明度",
     "inspector.field.motion.playbackMode.label": "播放方式",
     "inspector.field.motion.delay.label": "启动延迟 (秒)",
     "inspector.field.motion.endBehavior.label": "末帧行为",
@@ -486,6 +664,10 @@ export const NODE_MOTION_INSPECTOR_MESSAGES = {
     "inspector.option.motion.kind.ping-pong-translation.label": "往返移动",
     "inspector.option.motion.kind.fixed-rotation.label": "定角旋转",
     "inspector.option.motion.kind.one-way-translation.label": "单程移动",
+    "inspector.option.motion.kind.material-transition.label": "材质过渡",
+    "inspector.option.motion.materialProperty.color.label": "颜色",
+    "inspector.option.motion.materialProperty.highlight.label": "高亮",
+    "inspector.option.motion.materialProperty.opacity.label": "不透明度",
     "inspector.option.motion.easing.linear.label": "线性",
     "inspector.option.motion.easing.ease-in.label": "缓入",
     "inspector.option.motion.easing.ease-out.label": "缓出",

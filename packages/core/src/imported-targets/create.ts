@@ -1,5 +1,5 @@
 import { getGlbImportManifestFromMetadata } from "../assets/import-pipeline";
-import { cloneNodeMotion } from "../snapshot/node-motion";
+import { cloneNodeMotionFields } from "../snapshot/node-motion";
 import { cloneTransform } from "../snapshot/transforms";
 import type { SceneImportedGlbNode, SceneObjectNode, SceneSnapshot } from "../snapshot/types";
 import { createImportedGlbTargetDescriptors } from "./keys";
@@ -70,7 +70,7 @@ export function cloneImportedGlbNode(node: SceneImportedGlbNode): SceneImportedG
     },
     children: [...node.children],
     ...(node.transform ? { transform: cloneTransform(node.transform) } : {}),
-    ...(node.motion ? { motion: cloneNodeMotion(node.motion) } : {}),
+    ...cloneNodeMotionFields(node),
     ...(node.materialSlots ? {
       materialSlots: node.materialSlots.map((slot) => ({
         ...slot,

@@ -33,12 +33,12 @@
             <TransformInspector :editor="rawEditor" :snapshot="snapshot" :section="inspector.transform" :i18n="resolvedI18n" :locked="previewLocked || motionState === 'playing'" />
           </template>
           <template #material>
-            <MaterialInspector :key="inspector.selection.nodeId ?? 'none'" :editor="rawEditor" :snapshot="snapshot" :section="inspector.material" :i18n="resolvedI18n" :locked="previewLocked" />
+            <MaterialInspector :key="inspector.selection.nodeId ?? 'none'" :editor="rawEditor" :snapshot="snapshot" :section="inspector.material" :i18n="resolvedI18n" :locked="previewLocked || motionState === 'playing'" />
           </template>
           <template #motion>
             <NodeMotionInspector v-if="visible && activeGroup === 'object' && objectTab === 'motion' && motionNode"
               :key="motionNode.id" :editor="rawEditor" :snapshot="snapshot" :runtime="runtime ?? null" :node-id="motionNode.id"
-              :motion="motionNode.motion" :state="motionState" :i18n="resolvedI18n" />
+              :motions="motionList" :state="motionState" :i18n="resolvedI18n" />
           </template>
           <template #data>
             <DataBindingInspector v-if="dataContext" :context="dataContext" :snapshot="snapshot" :selection="inspector.selection" :i18n="resolvedI18n" />
@@ -81,7 +81,7 @@
 
 <script setup lang="ts">
 import { computed, ref, toRaw, watch, watchEffect } from "vue";
-import { getSelectedNodeForMotion, type Editor, type EditorRuntime, type InspectorModel, type NodeMotionPreviewState, type SceneSnapshot } from "@ek-aiot/3d-editor-core";
+import { getNodeMotions, getSelectedNodeForMotion, type Editor, type EditorRuntime, type InspectorModel, type NodeMotionPreviewState, type SceneSnapshot } from "@ek-aiot/3d-editor-core";
 import type { ResolvedWorkbenchContext, WorkbenchCameraContext } from "../composables/use-workbench";
 import type { DataDisplayRealtimeContext } from "../composables/use-data-display-realtime";
 import { resolveDataDisplayMessage } from "../i18n/data-display-i18n";
@@ -122,6 +122,7 @@ const resolvedI18n = computed(() => props.i18n ?? DEFAULT_INSPECTOR_I18N);
 const activeGroup = ref("object");
 const objectTab = ref("transform");
 const motionNode = computed(() => getSelectedNodeForMotion(props.snapshot));
+const motionList = computed(() => motionNode.value ? getNodeMotions(motionNode.value) : []);
 const motionState = ref<NodeMotionPreviewState>("unavailable");
 watchEffect((onCleanup) => {
   const runtime = props.runtime;
@@ -152,7 +153,7 @@ const objectTabs = computed(() => {
     : [props.inspector.transform, props.inspector.material];
   return [
     ...sections.map((section) => ({ id: section.id, label: renderSectionTitle(resolvedI18n.value, section) })),
-    ...(motionNode.value && (motionNode.value.motion || motionState.value !== "target-not-transformable")
+    ...(motionNode.value && (motionList.value.length > 0 || motionState.value !== "target-not-transformable")
       ? [{ id: "motion", label: resolvedI18n.value.t("inspector.motion.tab") }] : []),
     ...(props.dataContext ? [{ id: "data", label: resolvedI18n.value.t("dataBinding.section.label") }] : [])
   ];

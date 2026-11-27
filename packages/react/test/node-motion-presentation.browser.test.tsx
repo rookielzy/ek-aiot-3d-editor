@@ -1,11 +1,12 @@
 import React from "react";
 import { createRoot } from "react-dom/client";
 import { createApp, markRaw, type App as VueApp } from "vue";
-import { Vector3 } from "three";
+import { Mesh, MeshStandardMaterial, Vector3 } from "three";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { page, userEvent } from "vitest/browser";
 import {
   createEditor,
+  getNodeMotions,
   ThreeGltfLoaderAdapter,
   type EditorWithGlbImport,
   type NodeMotion
@@ -418,6 +419,161 @@ describe("node motion click-open-door browser acceptance", () => {
       document.body.innerHTML = "";
     }
   }, 60000);
+
+  it("plays parallel fan spin + color transition, independent node motion, and mid-open door close handoff across React and Vue", async () => {
+    await page.viewport(1440, 900);
+    installStyles("node-motion-parallel-styles", [
+      ReactWorkbenchStyles,
+      ReactInspectorStyles,
+      VueWorkbenchStyles,
+      VueInspectorStyles
+    ]);
+
+    const glb = createParallelSceneGlb();
+    const author = createEditor();
+    const imported = await author.importGlbAsset({
+      objectId: "cell",
+      name: "Cell",
+      expandImportedTargets: true,
+      loader: new ThreeGltfLoaderAdapter(),
+      asset: { id: "cell-glb", kind: "glb", label: "cell.glb", source: glb }
+    });
+    expect(imported.ok, "import parallel cell GLB").toBe(true);
+    const nodes = Object.values(author.getSnapshot().nodes);
+    const bladeId = nodes.find((node) => node.kind === "imported" && node.source?.kind === "node" && node.name === "FanBlade")!.id;
+    const doorId = nodes.find((node) => node.kind === "imported" && node.source?.kind === "node" && node.name === "DoorLeaf")!.id;
+    const indicatorId = nodes.find((node) => node.kind === "imported" && node.source?.kind === "node" && node.name === "Indicator")!.id;
+
+    // 1. Author FanBlade's dual motions (spin + color) via the real React Workbench UI and preview material restore.
+    const authorHost = await mountFrameworkHost("react", author, "en");
+    cleanup = authorHost.cleanup;
+    await waitForCondition(
+      () => author.getRuntime()?.getNodeMotionPreviewState?.(bladeId) === "ready",
+      "FanBlade runtime target ready"
+    );
+
+    await clickTreeItem(authorHost.host, "FanBlade");
+    await clickByText(authorHost.host, "Motion");
+    await clickByText(authorHost.host, "Add continuous spin");
+    await clickByText(authorHost.host, "Add material transition");
+    await waitForCondition(() => getNodeMotions(author.getSnapshot().nodes[bladeId]).length === 2, "two motions added on FanBlade");
+
+    const cards = () => [...authorHost.host.querySelectorAll<HTMLElement>("[data-motion-index]")];
+    await selectComboboxOption(cards()[0]!, "Trigger", "scene-load");
+    const matDuration = findSpinbutton(cards()[1]!, "Duration (s)");
+    await userEvent.clear(matDuration);
+    await userEvent.fill(matDuration, "0.2");
+    await userEvent.keyboard("{Enter}");
+    await selectComboboxOption(cards()[1]!, "Easing", "linear");
+    await selectComboboxOption(cards()[1]!, "Trigger", "scene-load");
+    await waitForCondition(() => {
+      const list = getNodeMotions(author.getSnapshot().nodes[bladeId]);
+      return list.length === 2 && list[0]?.trigger?.kind === "scene-load" && list[1]?.durationSeconds === 0.2;
+    }, "FanBlade motions committed");
+
+    // Preview FanBlade material transition independently and verify edit material restores on Stop.
+    const authorBladeMesh = findFirstMesh(author.getRuntime()!.getNodeTarget(bladeId)!)!;
+    const authorBladeBaseMat = authorBladeMesh.material;
+    await clickByText(cards()[1]!, "Preview");
+    await waitForCondition(
+      () => (authorBladeMesh.material as MeshStandardMaterial).color.getHex() === 0xef4444,
+      "FanBlade material edit preview reaches #ef4444"
+    );
+    await clickByText(cards()[1]!, "Stop");
+    await waitForCondition(
+      () => authorBladeMesh.material === authorBladeBaseMat,
+      "FanBlade material edit preview stop restores original material"
+    );
+
+    // Configure DoorLeaf open (+90°) and close (0°) motions plus independent Indicator motion.
+    expect(author.dispatch({
+      type: "set-node-motions",
+      nodeId: doorId,
+      motions: [
+        { id: "open", kind: "fixed-rotation", axis: "y", degrees: 90, durationSeconds: 1.0, easing: "linear" },
+        { id: "close", kind: "fixed-rotation", axis: "y", degrees: 0, durationSeconds: 0.25, easing: "linear" }
+      ]
+    }).ok).toBe(true);
+    expect(author.dispatch({
+      type: "set-node-motion",
+      nodeId: indicatorId,
+      motion: { kind: "one-way-translation", axis: "y", distance: 1.2, durationSeconds: 0.2, easing: "linear", trigger: { kind: "scene-load" } }
+    }).ok).toBe(true);
+
+    const exported = author.exportProject();
+    expect(exported.ok, "export parallel .ek3d").toBe(true);
+    const packageBytes = new Uint8Array(exported.packageBytes!);
+    authorHost.cleanup();
+    cleanup = null;
+    document.body.innerHTML = "";
+
+    // 2. Reopen in both React (en) and Vue (zh-CN) with real WebGL viewports and verify parallel + handoff playback.
+    for (const [framework, locale] of [["react", "en"], ["vue", "zh-CN"]] as const) {
+      const reopened = createEditor();
+      expect(reopened.importProject(new Uint8Array(packageBytes)).ok, `${framework} import parallel .ek3d`).toBe(true);
+      expect(getNodeMotions(reopened.getSnapshot().nodes[bladeId])).toHaveLength(2);
+      expect(getNodeMotions(reopened.getSnapshot().nodes[doorId])).toHaveLength(2);
+
+      const mounted = await mountFrameworkHost(framework, reopened, locale);
+      cleanup = mounted.cleanup;
+      const runtime = reopened.getRuntime()!;
+      await waitForCondition(() => runtime.getNodeMotionPreviewState?.(bladeId) === "ready", `${framework} parallel scene ready`);
+
+      const bladeObj = runtime.getNodeTarget(bladeId)!;
+      const bladeMesh = findFirstMesh(bladeObj)!;
+      const bladeBaseMat = bladeMesh.material;
+      const bladeBaseQuat = bladeObj.quaternion.clone();
+      const doorObj = runtime.getNodeTarget(doorId)!;
+      const doorBaseQuat = doorObj.quaternion.clone();
+      const indicatorObj = runtime.getNodeTarget(indicatorId)!;
+      const indicatorBasePos = indicatorObj.position.clone();
+      const snapshotBefore = reopened.getSnapshot();
+
+      // Enter presentation mode: FanBlade spins + turns red while Indicator translates in parallel.
+      await clickByText(mounted.host, locale === "en" ? "Presentation mode" : "展示模式");
+      await waitForCondition(() => Boolean(runtime.isPresentationMode?.()), `${framework} presentation mode active`);
+      await waitForCondition(
+        () =>
+          bladeObj.quaternion.angleTo(bladeBaseQuat) > 0.15 &&
+          (bladeMesh.material as MeshStandardMaterial).color.getHex() === 0xef4444 &&
+          Math.abs(indicatorObj.position.y - (indicatorBasePos.y + 1.2)) < 0.05,
+        `${framework} FanBlade spins + changes color while Indicator moves in parallel`
+      );
+
+      // Door opens partially, then Close takes over from current angle and returns cleanly to 0°.
+      expect(runtime.triggerPresentationNode?.(doorId, "open")).toBe(true);
+      await waitForCondition(
+        () => {
+          const deg = doorObj.quaternion.angleTo(doorBaseQuat) * (180 / Math.PI);
+          return deg > 12 && deg < 70;
+        },
+        `${framework} door starts opening`
+      );
+      const angleAtHandoff = doorObj.quaternion.angleTo(doorBaseQuat) * (180 / Math.PI);
+      expect(runtime.triggerPresentationNode?.(doorId, "close")).toBe(true);
+      await waitForCondition(
+        () => doorObj.quaternion.angleTo(doorBaseQuat) * (180 / Math.PI) < 0.5,
+        `${framework} door reverses from ${angleAtHandoff.toFixed(1)} deg to closed (0 deg)`
+      );
+      // Confirm interrupted Open motion does not keep pulling the door back open.
+      await waitFrames(8);
+      expect(doorObj.quaternion.angleTo(doorBaseQuat) * (180 / Math.PI)).toBeLessThan(0.5);
+      expect(reopened.getSnapshot()).toBe(snapshotBefore);
+
+      // Exit presentation mode restores all transforms and materials cleanly.
+      await clickByText(mounted.host, locale === "en" ? "Exit presentation" : "退出展示");
+      await waitForCondition(() => !runtime.isPresentationMode?.(), `${framework} exit presentation mode`);
+      expect(bladeObj.quaternion.angleTo(bladeBaseQuat)).toBeLessThan(0.01);
+      expect(bladeMesh.material).toBe(bladeBaseMat);
+      expect(doorObj.quaternion.angleTo(doorBaseQuat)).toBeLessThan(0.01);
+      expect(indicatorObj.position.distanceTo(indicatorBasePos)).toBeLessThan(0.01);
+      expect(reopened.getSnapshot()).toBe(snapshotBefore);
+
+      mounted.cleanup();
+      cleanup = null;
+      document.body.innerHTML = "";
+    }
+  }, 60000);
 });
 
 async function mountFrameworkHost(
@@ -489,6 +645,25 @@ function createStationAssemblyGlb(): Uint8Array<ArrayBuffer> {
     { name: "CylinderRod", mesh: 0 },
     { name: "AutoSliderCarriage", mesh: 0 }
   ], [0, 1, 2], "PartMesh");
+}
+
+function createParallelSceneGlb(): Uint8Array<ArrayBuffer> {
+  return buildQuadAssemblyGlb(0.7, [
+    { name: "FanBlade", translation: [-2, 0, 0], children: [3] },
+    { name: "DoorLeaf", translation: [0, 0, 0], children: [4] },
+    { name: "Indicator", translation: [2, 0, 0], children: [5] },
+    { name: "FanBladeMesh", mesh: 0 },
+    { name: "DoorLeafMesh", mesh: 0 },
+    { name: "IndicatorMesh", mesh: 0 }
+  ], [0, 1, 2], "CellPartMesh");
+}
+
+function findFirstMesh(root: { traverse(fn: (obj: unknown) => void): void }): Mesh | null {
+  let found: Mesh | null = null;
+  root.traverse((entry) => {
+    if (!found && (entry as Mesh).isMesh) found = entry as Mesh;
+  });
+  return found;
 }
 
 function buildQuadAssemblyGlb(
