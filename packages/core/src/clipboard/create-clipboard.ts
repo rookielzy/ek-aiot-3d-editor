@@ -2,6 +2,7 @@ import { getSelectedNodeIds, getSelectedObjectIds, getTopLevelSelectedObjectIds 
 import { cloneImportedGlbNode } from "../imported-targets/create";
 import { collectNodeSubtreeIds, collectObjectSubtreeIds, getTopLevelNodeIds } from "../snapshot/hierarchy";
 import { findObjectNodeId } from "../snapshot/nodes";
+import { cloneNodeMotion } from "../snapshot/node-motion";
 import { cloneTransform } from "../snapshot/transforms";
 import { collectClipboardDataSources } from "../data-sources/clipboard";
 import type { LightDefinition } from "../lights/types";
@@ -40,7 +41,7 @@ export function createClipboardPayload(snapshot: SceneSnapshot, objectIds = getS
       : null, object.children.filter((childId) => copiedObjectIds.has(childId)));
     const motion = motions.get(objectId);
     if (motion) {
-      objects[objectId].motion = { ...motion };
+      objects[objectId].motion = cloneNodeMotion(motion);
     }
   }
 
@@ -156,7 +157,7 @@ function cloneClipboardNode(
         parentId,
         children: [...children],
         transform: cloneTransform(node.transform),
-        ...(node.motion ? { motion: { ...node.motion } } : {}),
+        ...(node.motion ? { motion: cloneNodeMotion(node.motion) } : {}),
         ...(node.metadata ? { metadata: { ...node.metadata } } : {})
       };
     case "group":

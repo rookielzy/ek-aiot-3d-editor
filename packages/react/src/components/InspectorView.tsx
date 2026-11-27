@@ -83,7 +83,7 @@ export function InspectorView({ editor, snapshot, inspector, setActiveLightId, s
       id: "motion",
       label: i18n.t("inspector.motion.tab"),
       content: visible && activeGroup === "object" && objectTab === "motion" &&
-        <NodeMotionInspector key={motionNode.id} editor={editor} runtime={runtime} nodeId={motionNode.id}
+        <NodeMotionInspector key={motionNode.id} editor={editor} snapshot={snapshot} runtime={runtime} nodeId={motionNode.id}
           motion={motionNode.motion} state={motionState} i18n={i18n} />
     });
   }

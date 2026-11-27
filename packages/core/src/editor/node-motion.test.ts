@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { BoxGeometry, Mesh, MeshBasicMaterial, Vector3 } from "three";
 import { GLTFLoader } from "three/examples/jsm/loaders/GLTFLoader.js";
-import { AssetResolverBridge, attachGlbImportManifestMetadata, createEditor, createGlbImportManifest, updateNodeMotionField, type Editor, type NodeMotion } from "../index";
+import { AssetResolverBridge, attachGlbImportManifestMetadata, createEditor, createGlbImportManifest, isNodeMotionTriggerTargetMissing, updateNodeMotionField, type Editor, type NodeMotion } from "../index";
 
 describe("node motion authoring", () => {
   it("commits, validates, copies, removes, and restores motion through Editor", () => {
@@ -125,6 +125,119 @@ describe("node motion authoring", () => {
     expect(duplicated.snapshot.nodes["door-copy"]).toHaveProperty("motion", doorReverse);
     expect(createEditor({ snapshot: JSON.parse(JSON.stringify(editor.serialize())) }).getSnapshot().nodes.door)
       .toHaveProperty("motion", doorReverse);
+  });
+
+  it("validates one-way translation, playback settings, and triggers with undo, duplicate, and restore through Editor", () => {
+    const editor = createEditor();
+    editor.dispatch({ type: "import-glb", objectId: "button", name: "Button", asset: { id: "button-asset" } });
+    editor.dispatch({ type: "import-glb", objectId: "cylinder", name: "Cylinder", asset: { id: "cylinder-asset" } });
+    editor.dispatch({ type: "add-light", light: { id: "fill", kind: "ambient", name: "Fill" } });
+
+    const oneWay: NodeMotion = {
+      kind: "one-way-translation",
+      axis: "x",
+      distance: 1.5,
+      durationSeconds: 1,
+      easing: "ease-in-out",
+      playback: { mode: "once", delaySeconds: 0.25, endBehavior: "hold" },
+      trigger: { kind: "click", targetNodeId: "button" }
+    };
+    const pingPongPlayback: NodeMotion = {
+      kind: "one-way-translation",
+      axis: "z",
+      distance: -2,
+      durationSeconds: 0.8,
+      easing: "ease-out",
+      playback: { mode: "ping-pong", delaySeconds: 0, endBehavior: "reset" },
+      trigger: { kind: "scene-load" }
+    };
+
+    expect(editor.dispatch({ type: "set-node-motion", nodeId: "cylinder", motion: oneWay }).ok).toBe(true);
+    expect(editor.getSnapshot().nodes.cylinder).toHaveProperty("motion", oneWay);
+    expect(editor.dispatch({ type: "set-node-motion", nodeId: "cylinder", motion: pingPongPlayback }).ok).toBe(true);
+    expect(editor.getSnapshot().nodes.cylinder).toHaveProperty("motion", pingPongPlayback);
+    expect(editor.undo().snapshot.nodes.cylinder).toHaveProperty("motion", oneWay);
+    expect(editor.redo().snapshot.nodes.cylinder).toHaveProperty("motion", pingPongPlayback);
+    expect(editor.undo().snapshot.nodes.cylinder).toHaveProperty("motion", oneWay);
+
+    const committed = editor.getSnapshot();
+    // Invalid distance, duration, easing, delay, playback mode, endBehavior, trigger target.
+    for (const distance of [0, NaN, Infinity, -Infinity]) {
+      expect(editor.dispatch({ type: "set-node-motion", nodeId: "cylinder", motion: { ...oneWay, distance } }).ok).toBe(false);
+    }
+    for (const durationSeconds of [0, -1, NaN, Infinity]) {
+      expect(editor.dispatch({ type: "set-node-motion", nodeId: "cylinder", motion: { ...oneWay, durationSeconds } }).ok).toBe(false);
+    }
+    for (const delaySeconds of [-0.1, NaN, Infinity, -Infinity]) {
+      expect(editor.dispatch({
+        type: "set-node-motion",
+        nodeId: "cylinder",
+        motion: { ...oneWay, playback: { mode: "once", delaySeconds, endBehavior: "hold" } }
+      }).ok).toBe(false);
+    }
+    expect(editor.dispatch({
+      type: "set-node-motion",
+      nodeId: "cylinder",
+      motion: { ...oneWay, playback: { mode: "bounce" as never, delaySeconds: 0, endBehavior: "hold" } }
+    }).ok).toBe(false);
+    expect(editor.dispatch({
+      type: "set-node-motion",
+      nodeId: "cylinder",
+      motion: { ...oneWay, playback: { mode: "once", delaySeconds: 0, endBehavior: "freeze" as never } }
+    }).ok).toBe(false);
+    expect(editor.dispatch({
+      type: "set-node-motion",
+      nodeId: "cylinder",
+      motion: { ...oneWay, trigger: { kind: "click", targetNodeId: "missing-node" } }
+    }).ok).toBe(false);
+    expect(editor.dispatch({
+      type: "set-node-motion",
+      nodeId: "cylinder",
+      motion: { ...oneWay, trigger: { kind: "click", targetNodeId: "fill" } }
+    }).ok).toBe(false);
+    // Playback is only valid on bounded motions (fixed-rotation, one-way-translation).
+    expect(editor.dispatch({
+      type: "set-node-motion",
+      nodeId: "cylinder",
+      motion: { kind: "continuous-spin", axis: "y", degreesPerSecond: 90, playback: { mode: "once", delaySeconds: 0, endBehavior: "hold" } } as unknown as NodeMotion
+    }).ok).toBe(false);
+    expect(editor.getSnapshot()).toBe(committed);
+
+    // Trigger is supported on continuous-spin and ping-pong-translation as well.
+    const autoSpin: NodeMotion = { kind: "continuous-spin", axis: "y", degreesPerSecond: 60, trigger: { kind: "scene-load" } };
+    expect(editor.dispatch({ type: "set-node-motion", nodeId: "button", motion: autoSpin }).ok).toBe(true);
+    expect(editor.getSnapshot().nodes.button).toHaveProperty("motion", autoSpin);
+    editor.undo();
+
+    // Duplicating both button and cylinder together remaps trigger.targetNodeId to the duplicated button.
+    const duplicatedBoth = editor.dispatch({
+      type: "duplicate-objects",
+      objectIds: ["button", "cylinder"],
+      objectIdMap: { button: "button-copy", cylinder: "cylinder-copy" }
+    });
+    expect(duplicatedBoth.ok).toBe(true);
+    expect(duplicatedBoth.snapshot.nodes["cylinder-copy"]).toHaveProperty("motion", {
+      ...oneWay,
+      trigger: { kind: "click", targetNodeId: "button-copy" }
+    });
+    editor.undo();
+
+    // Serialization / project roundtrip preserves playback and trigger settings.
+    const serialized = JSON.parse(JSON.stringify(editor.serialize()));
+    expect(createEditor({ snapshot: serialized }).getSnapshot().nodes.cylinder).toHaveProperty("motion", oneWay);
+
+    // Deleting the trigger button preserves cylinder's saved config without corrupting snapshot or blocking unrelated edits.
+    expect(isNodeMotionTriggerTargetMissing(editor.getSnapshot(), oneWay)).toBe(false);
+    expect(updateNodeMotionField(oneWay, "motion.trigger", "click")).toBe(oneWay);
+    expect(updateNodeMotionField(oneWay, "motion.delay", "")).toBeNull();
+    expect(updateNodeMotionField(oneWay, "motion.delay", "   ")).toBeNull();
+    expect(editor.dispatch({ type: "delete-nodes", nodeIds: ["button"] }).ok).toBe(true);
+    expect(isNodeMotionTriggerTargetMissing(editor.getSnapshot(), oneWay)).toBe(true);
+    expect(editor.getSnapshot().nodes.cylinder).toHaveProperty("motion", oneWay);
+    expect(editor.dispatch({ type: "set-node-motion", nodeId: "cylinder", motion: { ...oneWay, distance: 2.5 } }).ok).toBe(true);
+    expect(createEditor({ snapshot: JSON.parse(JSON.stringify(editor.serialize())) }).getSnapshot().nodes.cylinder)
+      .toHaveProperty("motion", { ...oneWay, distance: 2.5 });
+    editor.dispose();
   });
 
   it("rotates a GLB door leaf to 90 degrees with easing in edit preview, holds until stopped, and restores base pose", async () => {
@@ -681,6 +794,310 @@ describe("node motion authoring", () => {
       viewerRuntime.setPresentationMode?.(false);
       expect(viewerLeaf.quaternion.equals(viewerBase)).toBe(true);
       frame(5100);
+      expect(frames.size).toBe(0);
+    } finally {
+      editor.dispose();
+      reopened.dispose();
+    }
+  });
+
+  it("translates a cylinder to its endpoint with easing and playback modes (once/loop/ping-pong, delay, endBehavior) and restores base pose on stop", async () => {
+    const gltf = {
+      asset: { version: "2.0" },
+      scenes: [{ nodes: [0] }],
+      nodes: [
+        { name: "Rail", rotation: [0, Math.SQRT1_2, 0, Math.SQRT1_2], children: [1] },
+        { name: "Slider", translation: [1, 0, 0] }
+      ]
+    };
+    const glb = encodeGlb(gltf);
+    const manifest = createGlbImportManifest({ gltf: { parser: { json: gltf } } });
+    const editor = createEditor();
+    const { frames, mount, frame } = createMotionRuntimeHarness(glb, "/cylinder.glb");
+    try {
+      editor.dispatch({
+        type: "import-glb", objectId: "station", expandImportedTargets: true,
+        asset: { id: "station-asset", source: glb, metadata: attachGlbImportManifestMetadata(undefined, manifest) }
+      });
+      const sliderId = Object.values(editor.getSnapshot().nodes).find((node) => node.name === "Slider")!.id;
+      const runtime = mount(editor);
+      runtime.pickNode(sliderId);
+      await runtime.project();
+      const slider = runtime.getNodeTarget(sliderId)!;
+      const basePos = slider.position.clone();
+      frame(100);
+
+      // 1. One-way translation with signed distance, easing, default once+hold playback.
+      const extend: NodeMotion = {
+        kind: "one-way-translation",
+        axis: "x",
+        distance: 2,
+        durationSeconds: 1,
+        easing: "ease-in-out"
+      };
+      expect(editor.dispatch({ type: "set-node-motion", nodeId: sliderId, motion: extend }).ok).toBe(true);
+      await runtime.project();
+      frame(200);
+      expect(runtime.startNodeMotionPreview?.(sliderId)).toBe(true);
+      frame(1000);
+      expect(slider.position.equals(basePos)).toBe(true);
+      frame(1250);
+      expect(slider.position.x - basePos.x).toBeGreaterThan(0);
+      expect(slider.position.x - basePos.x).toBeLessThan(0.5);
+      frame(1500);
+      expect(slider.position.x).toBeCloseTo(2, 3);
+      frame(2000);
+      expect(slider.position.x).toBeCloseTo(3, 3);
+      expect(slider.getWorldPosition(new Vector3()).z).toBeCloseTo(-3, 3);
+      // Holds at endpoint without scheduling further rAF.
+      expect(frames.size).toBe(0);
+      expect(runtime.getNodeMotionPreviewState?.(sliderId)).toBe("playing");
+      runtime.stopNodeMotionPreview?.();
+      expect(slider.position.equals(basePos)).toBe(true);
+      frame(2100);
+      expect(frames.size).toBe(0);
+
+      // 2. Negative signed distance with start delay and endBehavior: reset.
+      const retractReset: NodeMotion = {
+        kind: "one-way-translation",
+        axis: "x",
+        distance: -1.5,
+        durationSeconds: 1,
+        easing: "linear",
+        playback: { mode: "once", delaySeconds: 0.5, endBehavior: "reset" }
+      };
+      expect(editor.dispatch({ type: "set-node-motion", nodeId: sliderId, motion: retractReset }).ok).toBe(true);
+      await runtime.project();
+      frame(3000);
+      expect(runtime.startNodeMotionPreview?.(sliderId)).toBe(true);
+      frame(4000);
+      expect(slider.position.equals(basePos)).toBe(true);
+      // Still in delay window (0.4s < 0.5s).
+      frame(4400);
+      expect(slider.position.equals(basePos)).toBe(true);
+      // Halfway through active travel (0.5s delay + 0.5s travel = 1.0s).
+      frame(5000);
+      expect(slider.position.x).toBeCloseTo(basePos.x - 0.75, 3);
+      // Completed (0.5s delay + 1.0s travel = 1.5s): resets to base position and stops rAF.
+      frame(5500);
+      expect(slider.position.equals(basePos)).toBe(true);
+      expect(frames.size).toBe(0);
+      runtime.stopNodeMotionPreview?.();
+      frame(5600);
+
+      // 3. Same slider in loop playback replays from start after reaching duration.
+      const loopMotion: NodeMotion = {
+        kind: "one-way-translation",
+        axis: "x",
+        distance: 2,
+        durationSeconds: 1,
+        easing: "linear",
+        playback: { mode: "loop", delaySeconds: 0.2, endBehavior: "hold" }
+      };
+      expect(editor.dispatch({ type: "set-node-motion", nodeId: sliderId, motion: loopMotion }).ok).toBe(true);
+      await runtime.project();
+      frame(6000);
+      expect(runtime.startNodeMotionPreview?.(sliderId)).toBe(true);
+      frame(7000);
+      frame(7100);
+      expect(slider.position.equals(basePos)).toBe(true);
+      // 0.2s delay + 0.75s = 0.95s -> progress 0.75 -> x = 1 + 1.5 = 2.5.
+      frame(7950);
+      expect(slider.position.x).toBeCloseTo(2.5, 3);
+      // 0.2s delay + 1.25s = 1.45s -> second loop at 0.25 -> x = 1 + 0.5 = 1.5.
+      frame(8450);
+      expect(slider.position.x).toBeCloseTo(1.5, 3);
+      expect(frames.size).toBe(1);
+      runtime.stopNodeMotionPreview?.();
+      expect(slider.position.equals(basePos)).toBe(true);
+      frame(8500);
+
+      // 4. Same slider in ping-pong playback moves to endpoint and smoothly returns to start.
+      const pingPongMotion: NodeMotion = {
+        kind: "one-way-translation",
+        axis: "x",
+        distance: 2,
+        durationSeconds: 1,
+        easing: "linear",
+        playback: { mode: "ping-pong", delaySeconds: 0, endBehavior: "hold" }
+      };
+      expect(editor.dispatch({ type: "set-node-motion", nodeId: sliderId, motion: pingPongMotion }).ok).toBe(true);
+      await runtime.project();
+      frame(9000);
+      expect(runtime.startNodeMotionPreview?.(sliderId)).toBe(true);
+      frame(10000);
+      expect(slider.position.x).toBeCloseTo(1, 3);
+      frame(11000);
+      expect(slider.position.x).toBeCloseTo(3, 3);
+      frame(11500);
+      expect(slider.position.x).toBeCloseTo(2, 3);
+      frame(12000);
+      expect(slider.position.x).toBeCloseTo(1, 3);
+      expect(frames.size).toBe(1);
+      runtime.stopNodeMotionPreview?.();
+      expect(slider.position.equals(basePos)).toBe(true);
+      frame(12100);
+      expect(frames.size).toBe(0);
+    } finally {
+      editor.dispose();
+    }
+  });
+
+  it("supports scene-load auto-start and separate click trigger target (button -> cylinder) in presentation mode", async () => {
+    const gltf = {
+      asset: { version: "2.0" },
+      scenes: [{ nodes: [0, 2, 3] }],
+      nodes: [
+        { name: "StartButton", translation: [-1.5, 0, 0], children: [1] },
+        { name: "ButtonCapMesh" },
+        { name: "Cylinder", translation: [1.5, 0, 0] },
+        { name: "AutoSlider", translation: [0, 1.5, 0] }
+      ]
+    };
+    const glb = encodeGlb(gltf);
+    const manifest = createGlbImportManifest({ gltf: { parser: { json: gltf } } });
+    const editor = createEditor();
+    const reopened = createEditor();
+    const frames = new Map<number, FrameRequestCallback>();
+    let handle = 0;
+    const frame = (time: number) => {
+      expect(frames.size).toBe(1);
+      const pending = [...frames.values()][0];
+      frames.clear();
+      pending(time);
+    };
+    let mountedCanvas: HTMLCanvasElement | null = null;
+    const mountInteractive = (host: Editor) => {
+      const container = document.createElement("div");
+      container.getBoundingClientRect = () => new DOMRect(0, 0, 240, 240);
+      return host.mountRuntime({
+        container,
+        interactions: { camera: true, pointerSelection: true, viewportHelpers: true },
+        resolver: new AssetResolverBridge(() => ({ uri: "/station.glb" })),
+        loader: {
+          load: async () => {
+            const scene = (await new GLTFLoader().parseAsync(glb.buffer, "")).scene;
+            for (const name of ["ButtonCapMesh", "Cylinder", "AutoSlider"]) {
+              const target = scene.getObjectByName(name)!;
+              const mesh = new Mesh(new BoxGeometry(1, 1, 1), new MeshBasicMaterial());
+              mesh.name = target.name;
+              mesh.position.copy(target.position);
+              target.parent!.add(mesh);
+              target.parent!.remove(target);
+            }
+            return scene;
+          }
+        },
+        rendererFactory: (hostContainer) => {
+          const canvas = hostContainer.ownerDocument.createElement("canvas");
+          canvas.setPointerCapture = () => {};
+          canvas.releasePointerCapture = () => {};
+          mountedCanvas = canvas;
+          return { domElement: canvas, setSize() {}, render() {}, dispose() {} };
+        },
+        scheduleFrame: (callback) => {
+          frames.set(++handle, callback);
+          return handle;
+        },
+        cancelFrame: (id) => { frames.delete(id); }
+      });
+    };
+    try {
+      editor.dispatch({
+        type: "import-glb", objectId: "station", expandImportedTargets: true,
+        asset: { id: "station-asset", source: glb, metadata: attachGlbImportManifestMetadata(undefined, manifest) }
+      });
+      const nodes = Object.values(editor.getSnapshot().nodes);
+      const buttonId = nodes.find((node) => node.name === "StartButton")!.id;
+      const cylinderId = nodes.find((node) => node.name === "Cylinder")!.id;
+      const sliderId = nodes.find((node) => node.name === "AutoSlider")!.id;
+
+      // Cylinder is triggered by clicking StartButton, with once+reset so it can also replay on next click.
+      const cylinderMotion: NodeMotion = {
+        kind: "one-way-translation",
+        axis: "y",
+        distance: 2,
+        durationSeconds: 1,
+        easing: "linear",
+        playback: { mode: "once", delaySeconds: 0, endBehavior: "reset" },
+        trigger: { kind: "click", targetNodeId: buttonId }
+      };
+      // AutoSlider starts automatically upon entering presentation mode and loops.
+      const sliderMotion: NodeMotion = {
+        kind: "one-way-translation",
+        axis: "x",
+        distance: 2,
+        durationSeconds: 1,
+        easing: "linear",
+        playback: { mode: "loop", delaySeconds: 0, endBehavior: "hold" },
+        trigger: { kind: "scene-load" }
+      };
+      expect(editor.dispatch({ type: "set-node-motion", nodeId: cylinderId, motion: cylinderMotion }).ok).toBe(true);
+      expect(editor.dispatch({ type: "set-node-motion", nodeId: sliderId, motion: sliderMotion }).ok).toBe(true);
+
+      const exported = editor.exportProject();
+      expect(exported.ok).toBe(true);
+      expect(reopened.importProject(exported.packageBytes!).ok).toBe(true);
+
+      const runtime = mountInteractive(reopened);
+      await runtime.project();
+      frame(100);
+
+      const buttonObj = runtime.getNodeTarget(buttonId)!;
+      const cylinderObj = runtime.getNodeTarget(cylinderId)!;
+      const sliderObj = runtime.getNodeTarget(sliderId)!;
+      const cylinderBase = cylinderObj.position.clone();
+      const sliderBase = sliderObj.position.clone();
+      const canvas = mountedCanvas!;
+
+      const projectClientPoint = (worldPos: Vector3) => {
+        const ndc = worldPos.clone().project(runtime.camera);
+        return {
+          clientX: ((ndc.x + 1) / 2) * 240,
+          clientY: ((1 - ndc.y) / 2) * 240
+        };
+      };
+      const buttonPoint = projectClientPoint(buttonObj.getWorldPosition(new Vector3()));
+      const cylinderPoint = projectClientPoint(cylinderObj.getWorldPosition(new Vector3()));
+
+      // Entering presentation mode auto-starts AutoSlider (scene-load), while Cylinder waits for StartButton click.
+      runtime.setPresentationMode?.(true);
+      frame(1000);
+      expect(sliderObj.position.equals(sliderBase)).toBe(true);
+      expect(cylinderObj.position.equals(cylinderBase)).toBe(true);
+      frame(1500);
+      expect(sliderObj.position.x).toBeCloseTo(sliderBase.x + 1, 3);
+      expect(cylinderObj.position.equals(cylinderBase)).toBe(true);
+
+      // Clicking Cylinder directly must NOT trigger Cylinder because its trigger target is StartButton.
+      canvas.dispatchEvent(new MouseEvent("pointerdown", { ...cylinderPoint, button: 0, bubbles: true }));
+      canvas.dispatchEvent(new MouseEvent("pointerup", { ...cylinderPoint, button: 0, bubbles: true }));
+      frame(1750);
+      expect(cylinderObj.position.equals(cylinderBase)).toBe(true);
+
+      // Clicking StartButton (hitting child ButtonCapMesh) triggers Cylinder!
+      canvas.dispatchEvent(new MouseEvent("pointerdown", { ...buttonPoint, button: 0, bubbles: true }));
+      canvas.dispatchEvent(new MouseEvent("pointerup", { ...buttonPoint, button: 0, bubbles: true }));
+      frame(2000);
+      expect(cylinderObj.position.equals(cylinderBase)).toBe(true);
+      frame(2500);
+      expect(cylinderObj.position.y).toBeCloseTo(cylinderBase.y + 1, 3);
+      // At 3000ms, Cylinder finishes and resets (endBehavior: reset), while AutoSlider keeps looping!
+      frame(3000);
+      expect(cylinderObj.position.equals(cylinderBase)).toBe(true);
+      expect(frames.size).toBe(1);
+
+      // Clicking StartButton again replays Cylinder after once+reset finished.
+      expect(runtime.triggerPresentationClickFromPointer?.(buttonPoint)).toBe(cylinderId);
+      frame(3500);
+      frame(4000);
+      expect(cylinderObj.position.y).toBeCloseTo(cylinderBase.y + 1, 3);
+
+      // Exiting presentation mode restores both Cylinder and AutoSlider to their base poses.
+      runtime.setPresentationMode?.(false);
+      expect(cylinderObj.position.equals(cylinderBase)).toBe(true);
+      expect(sliderObj.position.equals(sliderBase)).toBe(true);
+      frame(4100);
       expect(frames.size).toBe(0);
     } finally {
       editor.dispose();

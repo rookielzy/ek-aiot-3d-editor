@@ -1,13 +1,14 @@
 import { useId, useLayoutEffect, useState } from "react";
 import {
-  buildNodeMotionFields, createDefaultNodeMotion, getNodeMotionFieldProblemKey, getNodeMotionTitleKey, NODE_MOTION_KIND_ACTIONS, updateNodeMotionField,
-  type Editor, type EditorRuntime, type NodeMotion, type NodeMotionFieldId, type NodeMotionPreviewState
+  buildNodeMotionFields, createDefaultNodeMotion, getNodeMotionFieldProblemKey, getNodeMotionTitleKey, isNodeMotionTriggerTargetMissing, NODE_MOTION_KIND_ACTIONS, updateNodeMotionField,
+  type Editor, type EditorRuntime, type NodeMotion, type NodeMotionFieldId, type NodeMotionPreviewState, type SceneSnapshot
 } from "@ek-aiot/3d-editor-core";
 import { InspectorFieldControl } from "./InspectorFieldControl";
 import { renderFieldLabel, type InspectorI18n } from "./inspector-i18n";
 
 interface NodeMotionInspectorProps {
   editor: Editor;
+  snapshot: SceneSnapshot;
   runtime: EditorRuntime | null;
   nodeId: string;
   motion?: NodeMotion;
@@ -15,7 +16,7 @@ interface NodeMotionInspectorProps {
   i18n: InspectorI18n;
 }
 
-export function NodeMotionInspector({ editor, runtime, nodeId, motion, state, i18n }: NodeMotionInspectorProps) {
+export function NodeMotionInspector({ editor, snapshot, runtime, nodeId, motion, state, i18n }: NodeMotionInspectorProps) {
   const problemId = useId();
   const [invalidField, setInvalidField] = useState<NodeMotionFieldId | null>(null);
   const [editFailed, setEditFailed] = useState(false);
@@ -32,7 +33,7 @@ export function NodeMotionInspector({ editor, runtime, nodeId, motion, state, i1
   function commit(field: NodeMotionFieldId, input: string) {
     const current = editor.getSnapshot().nodes[nodeId];
     if (!current || !("motion" in current) || !current.motion) return false;
-    const next = updateNodeMotionField(current.motion, field, input);
+    const next = updateNodeMotionField(current.motion, field, input, { nodeId });
     setInvalidField(next ? null : field);
     return next !== null && save(next);
   }
@@ -45,7 +46,7 @@ export function NodeMotionInspector({ editor, runtime, nodeId, motion, state, i1
             <h2>{i18n.t(getNodeMotionTitleKey(motion.kind))}</h2>
           </header>
           <div className="ek-inspector-grid ek-scene-fields">
-            {buildNodeMotionFields(motion, state).map((field) => (
+            {buildNodeMotionFields(motion, state, { snapshot, nodeId }).map((field) => (
               <label key={field.id} className="ek-inspector-field">
                 <span>{renderFieldLabel(i18n, field)}</span>
                 <InspectorFieldControl field={field} i18n={i18n} invalid={invalidField === field.id}
@@ -67,6 +68,9 @@ export function NodeMotionInspector({ editor, runtime, nodeId, motion, state, i1
             <button type="button" data-ek-discard-draft disabled={playing} onClick={() => save(null)}>{i18n.t("inspector.motion.remove")}</button>
           </div>
           {state !== "ready" ? <p className="ek-inspector-warning" role="status">{i18n.t(`inspector.motion.${state}`)}</p> : null}
+          {isNodeMotionTriggerTargetMissing(snapshot, motion) ? (
+            <p className="ek-inspector-warning" role="status">{i18n.t("inspector.motion.trigger-target-missing")}</p>
+          ) : null}
         </>
       ) : (
         <div className="ek-inspector-button-row">

@@ -63,6 +63,7 @@ export async function verifyWorkbenchNodeMotion(
       add: "Add continuous spin",
       addPingPong: "Add ping-pong translation",
       addFixedRotation: "Add fixed-angle rotation",
+      addOneWayTranslation: "Add one-way translation",
       kind: "Motion type",
       localAxis: "Local axis",
       parentAxis: "Parent axis",
@@ -72,9 +73,15 @@ export async function verifyWorkbenchNodeMotion(
       duration: "One-way duration (s)",
       fixedDuration: "Duration (s)",
       easing: "Easing",
+      playbackMode: "Playback",
+      delay: "Start delay (s)",
+      endBehavior: "End behavior",
+      trigger: "Trigger",
+      triggerTarget: "Trigger object",
       invalidDegrees: "Enter a finite, nonzero target angle. Use a negative value to rotate in the opposite direction.",
       invalidDistance: "Enter a finite, nonzero distance. Use a negative value to move in the opposite direction.",
       invalidDuration: "Enter a finite duration greater than zero.",
+      invalidDelay: "Enter a finite delay of zero or greater.",
       preview: "Preview",
       stop: "Stop",
       transform: "Transform",
@@ -89,6 +96,7 @@ export async function verifyWorkbenchNodeMotion(
       add: "添加持续自转",
       addPingPong: "添加往返移动",
       addFixedRotation: "添加定角旋转",
+      addOneWayTranslation: "添加单程移动",
       kind: "动效类型",
       localAxis: "局部轴",
       parentAxis: "父级轴",
@@ -98,9 +106,15 @@ export async function verifyWorkbenchNodeMotion(
       duration: "单程时长 (秒)",
       fixedDuration: "时长 (秒)",
       easing: "缓动",
+      playbackMode: "播放方式",
+      delay: "启动延迟 (秒)",
+      endBehavior: "末帧行为",
+      trigger: "触发方式",
+      triggerTarget: "触发对象",
       invalidDegrees: "请输入有限的非零目标角度。负值表示反方向旋转。",
       invalidDistance: "请输入有限的非零位移。负值表示沿该轴反方向移动。",
       invalidDuration: "请输入有限且大于零的时长。",
+      invalidDelay: "请输入有限且大于等于零的延迟时间。",
       preview: "预览",
       stop: "停止",
       transform: "变换",
@@ -305,6 +319,16 @@ export async function verifyWorkbenchNodeMotion(
     }));
     fireEvent.click(motionAfterExit.getByRole("button", { name: labels.remove, exact: true }));
     await waitFor(() => expect(editor.getSnapshot().nodes[missingId]).not.toHaveProperty("motion"));
+    fireEvent.click(motionAfterExit.getByRole("button", { name: labels.addOneWayTranslation, exact: true }));
+    await waitFor(() => expect(editor.getSnapshot().nodes[missingId]).toHaveProperty("motion", {
+      kind: "one-way-translation",
+      axis: "x",
+      distance: 1,
+      durationSeconds: 1,
+      easing: "ease-in-out"
+    }));
+    fireEvent.click(motionAfterExit.getByRole("button", { name: labels.remove, exact: true }));
+    await waitFor(() => expect(editor.getSnapshot().nodes[missingId]).not.toHaveProperty("motion"));
     fireEvent.click(motionAfterExit.getByRole("button", { name: labels.addPingPong, exact: true }));
     await waitFor(() => expect(motionAfterExit.getByRole<HTMLInputElement>("spinbutton", { name: labels.distance, exact: true }).value).toBe("1"));
     expect(motionAfterExit.getByRole<HTMLInputElement>("spinbutton", { name: labels.duration, exact: true }).value).toBe("2");
@@ -491,6 +515,275 @@ export async function verifyWorkbenchPresentationRoundtrip(
     });
     expect(editor.getSnapshot().nodes[spinNodeId]).toHaveProperty("motion.kind", "continuous-spin");
     expect(editor.getSnapshot().nodes[pingPongNodeId]).toHaveProperty("motion.kind", "ping-pong-translation");
+  } finally {
+    view.unmount();
+    editor.dispose();
+    host.remove();
+  }
+
+  // Verify scene-load auto-start + separate click trigger target (StartButton -> Cylinder) roundtrip.
+  const stationAuthor = createEditor();
+  const payload = new Uint8Array([103, 108, 84, 70]);
+  stationAuthor.dispatch({
+    type: "import-glb",
+    objectId: "station",
+    name: "Station",
+    expandImportedTargets: true,
+    asset: { id: "station-asset", source: payload, metadata: glbMetadata(["StartButton", "Cylinder", "AutoSlider"]) }
+  });
+  const stationNodes = Object.values(stationAuthor.getSnapshot().nodes);
+  const buttonId = stationNodes.find((node) => node.name === "StartButton")!.id;
+  const cylinderId = stationNodes.find((node) => node.name === "Cylinder")!.id;
+  const sliderId = stationNodes.find((node) => node.name === "AutoSlider")!.id;
+  expect(stationAuthor.dispatch({
+    type: "set-node-motion",
+    nodeId: cylinderId,
+    motion: {
+      kind: "one-way-translation",
+      axis: "y",
+      distance: 1.5,
+      durationSeconds: 0.15,
+      easing: "linear",
+      playback: { mode: "once", delaySeconds: 0, endBehavior: "hold" },
+      trigger: { kind: "click", targetNodeId: buttonId }
+    }
+  }).ok).toBe(true);
+  expect(stationAuthor.dispatch({
+    type: "set-node-motion",
+    nodeId: sliderId,
+    motion: {
+      kind: "one-way-translation",
+      axis: "x",
+      distance: 1,
+      durationSeconds: 0.15,
+      easing: "linear",
+      playback: { mode: "ping-pong", delaySeconds: 0, endBehavior: "hold" },
+      trigger: { kind: "scene-load" }
+    }
+  }).ok).toBe(true);
+  const stationBytes = new Uint8Array(stationAuthor.exportProject().packageBytes!);
+  stationAuthor.dispose();
+
+  const stationEditor = createEditor();
+  expect(stationEditor.importProject(stationBytes).ok).toBe(true);
+  const stationHost = document.createElement("div");
+  document.body.append(stationHost);
+  const stationView = mountWorkbench({
+    editor: stationEditor,
+    resolver: new AssetResolverBridge((asset) => ({ uri: `/${asset.id}.glb` })),
+    loader: {
+      load: async () => {
+        const model = new Group();
+        const button = new Mesh(new BoxGeometry(1.5, 1.5, 0.2), new MeshBasicMaterial());
+        button.name = "StartButton";
+        const cylinder = new Mesh(new BoxGeometry(1, 1, 0.2), new MeshBasicMaterial());
+        cylinder.name = "Cylinder";
+        cylinder.position.set(2.5, 0, 0);
+        const slider = new Mesh(new BoxGeometry(1, 1, 0.2), new MeshBasicMaterial());
+        slider.name = "AutoSlider";
+        slider.position.set(-2.5, 0, 0);
+        model.add(button, cylinder, slider);
+        return model;
+      }
+    },
+    rendererFactory: (container) => {
+      container.getBoundingClientRect = () => new DOMRect(0, 0, 240, 240);
+      Object.defineProperty(container, "clientWidth", { configurable: true, value: 240 });
+      Object.defineProperty(container, "clientHeight", { configurable: true, value: 240 });
+      const canvas = container.ownerDocument.createElement("canvas");
+      Object.defineProperty(canvas, "clientWidth", { configurable: true, value: 240 });
+      Object.defineProperty(canvas, "clientHeight", { configurable: true, value: 240 });
+      canvas.setPointerCapture = () => {};
+      canvas.releasePointerCapture = () => {};
+      return { domElement: canvas, setSize() {}, render() {}, dispose() {} };
+    },
+    defaultLocale: locale
+  }, stationHost);
+
+  try {
+    const ui = within(stationHost);
+    await waitFor(() => expect(stationEditor.getRuntime()?.getNodeMotionPreviewState?.(cylinderId)).toBe("ready"));
+    const runtime = stationEditor.getRuntime()!;
+    const cylinder = runtime.getNodeTarget(cylinderId)!;
+    const slider = runtime.getNodeTarget(sliderId)!;
+    const cylinderBase = cylinder.position.clone();
+    const sliderBase = slider.position.clone();
+    const canvas = stationHost.querySelector("canvas")!;
+
+    fireEvent.click(ui.getByRole("button", { name: labels.enterPresentation, exact: true }));
+    await waitFor(() => expect(runtime.isPresentationMode?.()).toBe(true));
+
+    // AutoSlider starts automatically on entering presentation mode.
+    await waitFor(() => expect(Math.abs(slider.position.x - sliderBase.x)).toBeGreaterThan(0.05), { timeout: 3000 });
+    expect(cylinder.position.equals(cylinderBase)).toBe(true);
+
+    // Clicking StartButton (at origin/center of canvas) triggers Cylinder to move +1.5 along Y and hold.
+    fireEvent.pointerDown(canvas, { clientX: 120, clientY: 120, button: 0, pointerId: 10 });
+    fireEvent.pointerUp(canvas, { clientX: 120, clientY: 120, button: 0, pointerId: 10 });
+    await waitFor(() => expect(cylinder.position.y).toBeCloseTo(cylinderBase.y + 1.5, 1), { timeout: 3000 });
+
+    // Exit restores both nodes cleanly.
+    fireEvent.click(ui.getByRole("button", { name: labels.exitPresentation, exact: true }));
+    await waitFor(() => expect(runtime.isPresentationMode?.()).toBe(false));
+    expect(cylinder.position.equals(cylinderBase)).toBe(true);
+    expect(slider.position.equals(sliderBase)).toBe(true);
+  } finally {
+    stationView.unmount();
+    stationEditor.dispose();
+    stationHost.remove();
+  }
+}
+
+export async function verifyWorkbenchOneWayMotionAndTriggers(
+  locale: SupportedLocale,
+  mountWorkbench: (props: {
+    editor: Editor;
+    resolver: AssetResolverBridge;
+    loader: GltfLoaderAdapter;
+    rendererFactory(container: HTMLElement): RendererLike;
+    defaultLocale: SupportedLocale;
+  }, host: HTMLElement) => { unmount(): void },
+  selectOption: (trigger: HTMLElement, value: string) => void | Promise<void>
+) {
+  window.localStorage.removeItem("ek-aiot.workbench.locale");
+  const editor = createEditor();
+  editor.dispatch({
+    type: "import-glb", objectId: "station", name: "Station", expandImportedTargets: true,
+    asset: { id: "station-asset", metadata: glbMetadata(["StartButton", "Cylinder"]) }
+  });
+  const buttonId = Object.values(editor.getSnapshot().nodes).find((node) => node.name === "StartButton")!.id;
+  const cylinderId = Object.values(editor.getSnapshot().nodes).find((node) => node.name === "Cylinder")!.id;
+  const host = document.createElement("div");
+  document.body.append(host);
+  const view = mountWorkbench({
+    editor,
+    resolver: new AssetResolverBridge((asset) => ({ uri: `/${asset.id}.glb` })),
+    loader: {
+      load: async () => {
+        const model = new Group();
+        const button = new Mesh(new BoxGeometry(1, 1, 1), new MeshBasicMaterial());
+        button.name = "StartButton";
+        button.position.set(-2, 0, 0);
+        const cylinder = new Mesh(new BoxGeometry(1, 1, 1), new MeshBasicMaterial());
+        cylinder.name = "Cylinder";
+        model.add(button, cylinder);
+        return model;
+      }
+    },
+    rendererFactory: (container) => {
+      container.getBoundingClientRect = () => new DOMRect(0, 0, 240, 240);
+      const canvas = container.ownerDocument.createElement("canvas");
+      canvas.setPointerCapture = () => {};
+      canvas.releasePointerCapture = () => {};
+      return { domElement: canvas, setSize() {}, render() {}, dispose() {} };
+    },
+    defaultLocale: locale
+  }, host);
+  const labels = locale === "en"
+    ? {
+      inspector: "Scene inspector",
+      tab: "Motion",
+      addOneWay: "Add one-way translation",
+      parentAxis: "Parent axis",
+      distance: "Distance (units)",
+      duration: "Duration (s)",
+      easing: "Easing",
+      playbackMode: "Playback",
+      delay: "Start delay (s)",
+      endBehavior: "End behavior",
+      trigger: "Trigger",
+      triggerTarget: "Trigger object",
+      invalidDelay: "Enter a finite delay of zero or greater.",
+      preview: "Preview",
+      stop: "Stop"
+    }
+    : {
+      inspector: "场景检查器",
+      tab: "动效",
+      addOneWay: "添加单程移动",
+      parentAxis: "父级轴",
+      distance: "位移 (场景单位)",
+      duration: "时长 (秒)",
+      easing: "缓动",
+      playbackMode: "播放方式",
+      delay: "启动延迟 (秒)",
+      endBehavior: "末帧行为",
+      trigger: "触发方式",
+      triggerTarget: "触发对象",
+      invalidDelay: "请输入有限且大于等于零的延迟时间。",
+      preview: "预览",
+      stop: "停止"
+    };
+  try {
+    const ui = within(host);
+    const inspector = within(ui.getByRole("complementary", { name: labels.inspector, exact: true }));
+    const tree = within(ui.getByRole("tree"));
+    await waitFor(() => expect(editor.getRuntime()?.getNodeMotionPreviewState?.(cylinderId)).toBe("ready"));
+    fireEvent.click(tree.getByRole("treeitem", { name: "Cylinder" }));
+    fireEvent.click(await inspector.findByRole("tab", { name: labels.tab, exact: true }));
+    const motion = within(await inspector.findByRole("tabpanel", { name: labels.tab, exact: true }));
+    const button = (name: string) => motion.getByRole<HTMLButtonElement>("button", { name, exact: true });
+    const combobox = (name: string) => motion.getByRole<HTMLElement>("combobox", { name, exact: true });
+    const numberInput = (name: string) => motion.getByRole<HTMLInputElement>("spinbutton", { name, exact: true });
+
+    fireEvent.click(button(labels.addOneWay));
+    await waitFor(() => expect(numberInput(labels.distance).value).toBe("1"));
+    expect(numberInput(labels.duration).value).toBe("1");
+    expect(numberInput(labels.delay).value).toBe("0");
+    expect(combobox(labels.endBehavior)).toBeTruthy();
+    expect(combobox(labels.triggerTarget)).toBeTruthy();
+
+    await selectOption(combobox(labels.parentAxis), "y");
+    fireEvent.input(numberInput(labels.distance), { target: { value: "-2" } });
+    fireEvent.keyDown(numberInput(labels.distance), { key: "Enter" });
+    await waitFor(() => expect(editor.getSnapshot().nodes[cylinderId]).toHaveProperty("motion.distance", -2));
+    await selectOption(combobox(labels.easing), "ease-out");
+
+    // Validate delay >= 0.
+    fireEvent.input(numberInput(labels.delay), { target: { value: "-0.5" } });
+    fireEvent.keyDown(numberInput(labels.delay), { key: "Enter" });
+    expect((await motion.findByRole("alert")).textContent).toBe(labels.invalidDelay);
+    fireEvent.input(numberInput(labels.delay), { target: { value: "0.25" } });
+    fireEvent.keyDown(numberInput(labels.delay), { key: "Enter" });
+    await waitFor(() => expect(editor.getSnapshot().nodes[cylinderId]).toHaveProperty("motion.playback.delaySeconds", 0.25));
+
+    // Switch playback modes: loop and ping-pong hide endBehavior; once restores it.
+    await selectOption(combobox(labels.playbackMode), "loop");
+    await waitFor(() => expect(editor.getSnapshot().nodes[cylinderId]).toHaveProperty("motion.playback.mode", "loop"));
+    expect(motion.queryByRole("combobox", { name: labels.endBehavior, exact: true })).toBeNull();
+    await selectOption(combobox(labels.playbackMode), "ping-pong");
+    await waitFor(() => expect(editor.getSnapshot().nodes[cylinderId]).toHaveProperty("motion.playback.mode", "ping-pong"));
+    expect(motion.queryByRole("combobox", { name: labels.endBehavior, exact: true })).toBeNull();
+    await selectOption(combobox(labels.playbackMode), "once");
+    await waitFor(() => expect(editor.getSnapshot().nodes[cylinderId]).toHaveProperty("motion.playback.mode", "once"));
+    await selectOption(combobox(labels.endBehavior), "reset");
+    await waitFor(() => expect(editor.getSnapshot().nodes[cylinderId]).toHaveProperty("motion.playback.endBehavior", "reset"));
+
+    // Configure scene-load trigger and separate click target (StartButton -> Cylinder).
+    await selectOption(combobox(labels.trigger), "scene-load");
+    await waitFor(() => expect(editor.getSnapshot().nodes[cylinderId]).toHaveProperty("motion.trigger", { kind: "scene-load" }));
+    expect(motion.queryByRole("combobox", { name: labels.triggerTarget, exact: true })).toBeNull();
+    await selectOption(combobox(labels.trigger), "click");
+    await waitFor(() => expect(editor.getSnapshot().nodes[cylinderId]).toHaveProperty("motion.trigger", { kind: "click" }));
+    await selectOption(combobox(labels.triggerTarget), buttonId);
+    await waitFor(() => expect(editor.getSnapshot().nodes[cylinderId]).toHaveProperty("motion.trigger", { kind: "click", targetNodeId: buttonId }));
+
+    // Edit preview locks playback controls and Stop restores them.
+    fireEvent.click(button(labels.preview));
+    await waitFor(() => expect(button(labels.stop).disabled).toBe(false));
+    expect(numberInput(labels.delay).disabled).toBe(true);
+    fireEvent.click(button(labels.stop));
+    await waitFor(() => expect(numberInput(labels.delay).disabled).toBe(false));
+
+    expect(editor.getSnapshot().nodes[cylinderId]).toHaveProperty("motion", {
+      kind: "one-way-translation",
+      axis: "y",
+      distance: -2,
+      durationSeconds: 1,
+      easing: "ease-out",
+      playback: { mode: "once", delaySeconds: 0.25, endBehavior: "reset" },
+      trigger: { kind: "click", targetNodeId: buttonId }
+    });
   } finally {
     view.unmount();
     editor.dispose();

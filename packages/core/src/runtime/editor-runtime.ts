@@ -7,7 +7,15 @@ import type { SelectionMode } from "../selection/selection";
 import type { EditorStore } from "../editor/store";
 import type { SceneSnapshot } from "../snapshot/types";
 import { isDataDisplayAnchor } from "../snapshot/nodes";
-import { evaluateNodeMotionEasing, supportsNodeMotion, type NodeMotion } from "../snapshot/node-motion";
+import {
+  cloneNodeMotion,
+  evaluateBoundedMotionFrame,
+  resolveNodeMotionPlayback,
+  resolveNodeMotionTrigger,
+  supportsNodeMotion,
+  supportsNodeMotionPlayback,
+  type NodeMotion
+} from "../snapshot/node-motion";
 import type { AuthoredCameraView, AuthoredCameraViewInput } from "../cameras/types";
 import type { GltfLoaderAdapter } from "./gltf-loader-adapter";
 import type { RuntimePmremAdapter } from "./pmrem-adapter";
@@ -406,6 +414,9 @@ export class ThreeEditorRuntime implements EditorRuntime {
     this.invalidateRender();
     this.#publishProblems();
     this.#projectedSnapshot = snapshot;
+    if (this.#presentationMode) {
+      this.#triggerPresentationSceneLoadMotions();
+    }
     this.#notifyMotionPreview();
     this.#notifyProjection();
   }
@@ -458,7 +469,7 @@ export class ThreeEditorRuntime implements EditorRuntime {
     this.#motionPreview = {
       nodeId,
       object,
-      motion: { ...node.motion },
+      motion: cloneNodeMotion(node.motion),
       basePosition: object.position.clone(),
       baseQuaternion: object.quaternion.clone(),
       firstFrame: null
@@ -499,6 +510,7 @@ export class ThreeEditorRuntime implements EditorRuntime {
       this.#syncPresentationPointerListeners(true);
       this.#viewportHelpers?.setState(PRESENTATION_HIDDEN_HELPERS);
       this.#lightHelpers?.setState(PRESENTATION_HIDDEN_HELPERS);
+      this.#triggerPresentationSceneLoadMotions();
     } else {
       this.#restorePresentationMotions();
       this.#syncPresentationPointerListeners(false);
@@ -562,11 +574,22 @@ export class ThreeEditorRuntime implements EditorRuntime {
     const node = this.#projectedSnapshot.nodes[nodeId];
     const object = this.getNodeTarget(nodeId);
     if (!supportsNodeMotion(node) || !node.motion || !object) return false;
-    if (this.#presentationMotions.has(nodeId)) return true;
+    const existing = this.#presentationMotions.get(nodeId);
+    if (existing) {
+      if (!existing.active && supportsNodeMotionPlayback(existing.motion)) {
+        const playback = resolveNodeMotionPlayback(existing.motion);
+        if (playback.mode === "once" && playback.endBehavior === "reset") {
+          existing.firstFrame = null;
+          existing.active = true;
+          this.invalidateRender();
+        }
+      }
+      return true;
+    }
     this.#presentationMotions.set(nodeId, {
       nodeId,
       object,
-      motion: { ...node.motion },
+      motion: cloneNodeMotion(node.motion),
       basePosition: object.position.clone(),
       baseQuaternion: object.quaternion.clone(),
       firstFrame: null,
@@ -578,15 +601,64 @@ export class ThreeEditorRuntime implements EditorRuntime {
 
   triggerPresentationClickFromPointer(input: Pick<RuntimePointerSelectionInput, "clientX" | "clientY">): string | null {
     if (this.#disposed || !this.#presentationMode || !this.#projectedSnapshot) return null;
-    let nodeId = this.#hitNodeFromPointer(input.clientX, input.clientY);
-    while (nodeId) {
-      const node = this.#projectedSnapshot.nodes[nodeId];
-      if (supportsNodeMotion(node) && node.motion) {
-        return this.triggerPresentationNode(nodeId) ? nodeId : null;
+    const hitNodeId = this.#hitNodeFromPointer(input.clientX, input.clientY);
+    if (!hitNodeId) return null;
+    const visited = new Set<string>();
+    const checkCandidateIds = (ids: readonly string[]): string | null => {
+      const candidateSet = new Set<string>();
+      for (const id of ids) {
+        if (!visited.has(id)) {
+          visited.add(id);
+          candidateSet.add(id);
+        }
       }
-      nodeId = node?.parentId ?? null;
+      if (candidateSet.size === 0) return null;
+      const matchingIds: string[] = [];
+      for (const candidate of Object.values(this.#projectedSnapshot!.nodes)) {
+        if (!supportsNodeMotion(candidate) || !candidate.motion) continue;
+        const trigger = resolveNodeMotionTrigger(candidate.motion);
+        if (trigger.kind !== "click") continue;
+        if (candidateSet.has(trigger.targetNodeId ?? candidate.id)) {
+          matchingIds.push(candidate.id);
+        }
+      }
+      if (matchingIds.length === 0) return null;
+      let firstTriggered: string | null = null;
+      for (const targetId of matchingIds) {
+        if (this.triggerPresentationNode(targetId) && firstTriggered === null) {
+          firstTriggered = targetId;
+        }
+      }
+      return firstTriggered;
+    };
+
+    // Walk the Three.js Object3D hierarchy first so real GLB primitive/mesh hits
+    // resolve through their enclosing GLB node groups (e.g. DoorLeaf / StartButton).
+    let currentObject: Object3D | null = this.projector.objects.get(hitNodeId) ?? null;
+    while (currentObject) {
+      const linked = this.projector.objects.getLinkedNodeIds(currentObject);
+      const triggered = checkCandidateIds(linked);
+      if (triggered) return triggered;
+      currentObject = currentObject.parent;
+    }
+
+    // Fall back to snapshot parent chain for logical scene hierarchy ancestors.
+    let candidateId: string | null = hitNodeId;
+    while (candidateId) {
+      const triggered = checkCandidateIds([candidateId]);
+      if (triggered) return triggered;
+      candidateId = this.#projectedSnapshot.nodes[candidateId]?.parentId ?? null;
     }
     return null;
+  }
+
+  #triggerPresentationSceneLoadMotions(): void {
+    if (this.#disposed || !this.#presentationMode || !this.#projectedSnapshot) return;
+    for (const node of Object.values(this.#projectedSnapshot.nodes)) {
+      if (supportsNodeMotion(node) && node.motion && resolveNodeMotionTrigger(node.motion).kind === "scene-load") {
+        this.triggerPresentationNode(node.id);
+      }
+    }
   }
 
   #restorePresentationMotions(): void {
@@ -1265,33 +1337,34 @@ function clamp(value: number, min: number, max: number): number {
   return Math.min(Math.max(value, min), max);
 }
 
+const LEGACY_PING_PONG_PLAYBACK = { mode: "ping-pong", delaySeconds: 0, endBehavior: "hold" } as const;
+
 /** Applies a single motion frame and returns whether further frames must be scheduled. */
 function applyNodeMotionFrame(track: ActiveNodeMotionPreview, time: number): boolean {
   const start = track.firstFrame ?? time;
+  const elapsedMs = Math.max(0, time - start);
   if (track.motion.kind === "continuous-spin") {
     const period = 360_000 / Math.abs(track.motion.degreesPerSecond);
-    const elapsed = Math.max(0, time - start) % period;
+    const elapsed = elapsedMs % period;
     const radians = elapsed * (track.motion.degreesPerSecond / 1000) * (Math.PI / 180);
     track.object.quaternion.copy(track.baseQuaternion);
     track.object.rotateOnAxis(MOTION_AXES[track.motion.axis], radians);
     return true;
   }
+  const playback = supportsNodeMotionPlayback(track.motion)
+    ? resolveNodeMotionPlayback(track.motion)
+    : LEGACY_PING_PONG_PLAYBACK;
+  const easing = supportsNodeMotionPlayback(track.motion) ? track.motion.easing : "ease-in-out";
+  const { progress, active } = evaluateBoundedMotionFrame(elapsedMs, track.motion.durationSeconds, easing, playback);
   if (track.motion.kind === "fixed-rotation") {
-    const durationMs = track.motion.durationSeconds * 1000;
-    const rawProgress = clamp(Math.max(0, time - start) / durationMs, 0, 1);
-    const eased = evaluateNodeMotionEasing(track.motion.easing, rawProgress);
-    const radians = track.motion.degrees * eased * (Math.PI / 180);
+    const radians = track.motion.degrees * progress * (Math.PI / 180);
     track.object.quaternion.copy(track.baseQuaternion);
     track.object.rotateOnAxis(MOTION_AXES[track.motion.axis], radians);
-    return rawProgress < 1;
+    return active;
   }
-  const legMs = track.motion.durationSeconds * 1000;
-  const elapsed = Math.max(0, time - start) % (legMs * 2);
-  const legProgress = elapsed <= legMs ? elapsed / legMs : 2 - elapsed / legMs;
-  const progress = evaluateNodeMotionEasing("ease-in-out", legProgress);
   track.object.position.copy(track.basePosition).addScaledVector(
     MOTION_AXES[track.motion.axis],
     track.motion.distance * progress
   );
-  return true;
+  return active;
 }

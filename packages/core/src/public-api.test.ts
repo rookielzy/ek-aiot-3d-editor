@@ -77,10 +77,18 @@ import {
   validateDataConnectionDraft,
   validateSceneSnapshot,
   DEFAULT_FIXED_ROTATION_MOTION,
+  DEFAULT_NODE_MOTION_PLAYBACK,
+  DEFAULT_ONE_WAY_TRANSLATION_MOTION,
   NODE_MOTION_EASINGS,
+  NODE_MOTION_END_BEHAVIORS,
   NODE_MOTION_KINDS,
+  NODE_MOTION_PLAYBACK_MODES,
+  NODE_MOTION_TRIGGER_KINDS,
   type FixedRotationMotion,
   type NodeMotionEasing,
+  type NodeMotionPlayback,
+  type NodeMotionTrigger,
+  type OneWayTranslationMotion,
   type EditorRuntime,
   type AdvancedEditorOperations,
   type AssetWorkspacePayloadSummary,
@@ -804,11 +812,19 @@ describe("core public API", () => {
     expect(structuralEditorWithoutViewportHelpers.viewportHelpers).toBeUndefined();
     expect(structuralEditorWithoutViewportHelpers.marqueeSelection).toBeUndefined();
     const fixedRotation: FixedRotationMotion = DEFAULT_FIXED_ROTATION_MOTION;
+    const oneWayTranslation: OneWayTranslationMotion = DEFAULT_ONE_WAY_TRANSLATION_MOTION;
+    const motionPlayback: NodeMotionPlayback = DEFAULT_NODE_MOTION_PLAYBACK;
+    const motionTrigger: NodeMotionTrigger = { kind: "scene-load" };
     const motionEasing: NodeMotionEasing = "ease-in-out";
     const runtimeContract: Pick<EditorRuntime, "isPresentationMode" | "setPresentationMode" | "subscribePresentationMode" | "triggerPresentationNode" | "triggerPresentationClickFromPointer"> = {};
     expect(NODE_MOTION_KINDS).toContain("fixed-rotation");
+    expect(NODE_MOTION_KINDS).toContain("one-way-translation");
     expect(NODE_MOTION_EASINGS).toContain(motionEasing);
+    expect(NODE_MOTION_PLAYBACK_MODES).toContain(motionPlayback.mode);
+    expect(NODE_MOTION_END_BEHAVIORS).toContain(motionPlayback.endBehavior);
+    expect(NODE_MOTION_TRIGGER_KINDS).toContain(motionTrigger.kind);
     expect(fixedRotation.degrees).toBe(90);
+    expect(oneWayTranslation.distance).toBe(1);
     expect(runtimeContract).toEqual({});
     expect(buildEnvironmentSharedAssetPreset({ id: "hdr-a", kind: "hdr" }).ok).toBe(true);
     expect(buildEnvironmentWithConservativeLightsPreset(createEmptySnapshot(), { type: "set-environment", environment: { background: { source: { kind: "none" } } } }).ok).toBe(true);

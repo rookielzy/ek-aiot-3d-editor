@@ -1,5 +1,6 @@
 import { createId } from "../snapshot/defaults";
 import { remapImportedGlbOwnerKey } from "../imported-targets/keys";
+import { remapNodeMotionTriggerTarget } from "../snapshot/node-motion";
 import { cloneTransform } from "../snapshot/transforms";
 import { applyClipboardDataSources } from "../data-sources/clipboard";
 import type { LightDefinition } from "../lights/types";
@@ -60,7 +61,7 @@ function applyPasteObjectClipboard(snapshot: SceneSnapshot, command: PasteObject
       parentId,
       children,
       transform: cloneTransform(sourceObject.transform),
-      ...(sourceObject.motion ? { motion: { ...sourceObject.motion } } : {}),
+      ...(sourceObject.motion ? { motion: remapNodeMotionTriggerTarget(sourceObject.motion, idMap) } : {}),
       ...(sourceObject.metadata ? { metadata: { ...sourceObject.metadata } } : {})
     };
   }
@@ -127,7 +128,7 @@ function applyPasteNodeClipboard(snapshot: SceneSnapshot, command: PasteObjectsC
     const nodeId = nodeIdMap[sourceId];
     const parentId = sourceNode.parentId && nodeIdMap[sourceNode.parentId] ? nodeIdMap[sourceNode.parentId] : null;
     const children = sourceNode.children.map((childId) => nodeIdMap[childId]).filter((childId): childId is string => Boolean(childId));
-    nodes[nodeId] = cloneNodePayload(sourceNode, nodeId, parentId, children, objectIdMap, lightIdMap);
+    nodes[nodeId] = cloneNodePayload(sourceNode, nodeId, parentId, children, objectIdMap, lightIdMap, nodeIdMap);
   }
 
   const pastedRootIds = payload.rootNodeIds.map((nodeId) => nodeIdMap[nodeId]).filter((nodeId): nodeId is string => Boolean(nodeId));
@@ -367,7 +368,8 @@ function cloneNodePayload(
   parentId: string | null,
   children: string[],
   objectIdMap: Record<string, string>,
-  lightIdMap: Record<string, string>
+  lightIdMap: Record<string, string>,
+  nodeIdMap: Record<string, string>
 ): SceneNode {
   switch (sourceNode.kind) {
     case "object":
@@ -379,7 +381,7 @@ function cloneNodePayload(
         parentId,
         children,
         transform: cloneTransform(sourceNode.transform),
-        ...(sourceNode.motion ? { motion: { ...sourceNode.motion } } : {}),
+        ...(sourceNode.motion ? { motion: remapNodeMotionTriggerTarget(sourceNode.motion, nodeIdMap) } : {}),
         ...(sourceNode.metadata ? { metadata: { ...sourceNode.metadata } } : {})
       };
     case "group":
@@ -421,7 +423,7 @@ function cloneNodePayload(
           ...(sourceNode.source.metadata ? { metadata: { ...sourceNode.source.metadata } } : {})
         },
         ...(sourceNode.transform ? { transform: cloneTransform(sourceNode.transform) } : {}),
-        ...(sourceNode.motion ? { motion: { ...sourceNode.motion } } : {}),
+        ...(sourceNode.motion ? { motion: remapNodeMotionTriggerTarget(sourceNode.motion, nodeIdMap) } : {}),
         ...(sourceNode.materialSlots ? {
           materialSlots: sourceNode.materialSlots.map((slot) => ({
             ...slot,

@@ -796,14 +796,45 @@ export {
   buildTransformSection
 } from "./inspector/transform";
 export { createEmptySnapshot, createTransform } from "./snapshot/defaults";
-export type { ContinuousSpinMotion, FixedRotationMotion, NodeMotion, NodeMotionAxis, NodeMotionEasing, NodeMotionKind, PingPongTranslationMotion } from "./snapshot/node-motion";
-export { createDefaultNodeMotion, DEFAULT_FIXED_ROTATION_MOTION, DEFAULT_NODE_MOTION, NODE_MOTION_EASINGS, NODE_MOTION_KINDS } from "./snapshot/node-motion";
-export type { NodeMotionFieldId } from "./inspector/node-motion";
+export type {
+  BoundedNodeMotion,
+  ContinuousSpinMotion,
+  FixedRotationMotion,
+  NodeMotion,
+  NodeMotionAxis,
+  NodeMotionClickTrigger,
+  NodeMotionEasing,
+  NodeMotionEndBehavior,
+  NodeMotionKind,
+  NodeMotionPlayback,
+  NodeMotionPlaybackMode,
+  NodeMotionSceneLoadTrigger,
+  NodeMotionTrigger,
+  NodeMotionTriggerKind,
+  OneWayTranslationMotion,
+  PingPongTranslationMotion
+} from "./snapshot/node-motion";
+export {
+  createDefaultNodeMotion,
+  DEFAULT_FIXED_ROTATION_MOTION,
+  DEFAULT_NODE_MOTION,
+  DEFAULT_NODE_MOTION_PLAYBACK,
+  DEFAULT_ONE_WAY_TRANSLATION_MOTION,
+  NODE_MOTION_EASINGS,
+  NODE_MOTION_END_BEHAVIORS,
+  NODE_MOTION_KINDS,
+  NODE_MOTION_PLAYBACK_MODES,
+  NODE_MOTION_TRIGGER_KINDS,
+  resolveNodeMotionPlayback,
+  resolveNodeMotionTrigger
+} from "./snapshot/node-motion";
+export type { BuildNodeMotionFieldsOptions, NodeMotionFieldId } from "./inspector/node-motion";
 export {
   buildNodeMotionFields,
   getNodeMotionFieldProblemKey,
   getNodeMotionTitleKey,
   getSelectedNodeForMotion,
+  isNodeMotionTriggerTargetMissing,
   NODE_MOTION_INSPECTOR_MESSAGES,
   NODE_MOTION_KIND_ACTIONS,
   updateNodeMotionField

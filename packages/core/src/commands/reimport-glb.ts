@@ -5,6 +5,7 @@ import type { ImportedGlbTargetDescriptor } from "../imported-targets/types";
 import { createMaterialAssignmentId } from "../materials/defaults";
 import type { MaterialAssignment } from "../materials/types";
 import { findObjectNodeId } from "../snapshot/nodes";
+import { cloneNodeMotion } from "../snapshot/node-motion";
 import { cloneTransform } from "../snapshot/transforms";
 import type { SceneImportedGlbNode, SceneSnapshot } from "../snapshot/types";
 import { syncPayloadsFromNodes } from "./node-state";
@@ -266,7 +267,7 @@ function createMatchedImportedNode(
 ): SceneImportedGlbNode {
   const node: SceneImportedGlbNode = {
     ...nextNode,
-    ...(current.motion ? { motion: { ...current.motion } } : {}),
+    ...(current.motion ? { motion: cloneNodeMotion(current.motion) } : {}),
     ...(current.transform ? { transform: cloneTransform(current.transform) } : {})
   };
   if (remap.kind === "exact") {

@@ -4,18 +4,34 @@ import {
   createDefaultNodeMotion,
   isNodeMotionAxis,
   isNodeMotionDegrees,
+  isNodeMotionDelay,
   isNodeMotionDistance,
   isNodeMotionDuration,
   isNodeMotionEasing,
+  isNodeMotionEndBehavior,
   isNodeMotionKind,
+  isNodeMotionPlaybackMode,
   isNodeMotionSpeed,
+  isNodeMotionTriggerKind,
   NODE_MOTION_AXES,
   NODE_MOTION_EASINGS,
+  NODE_MOTION_END_BEHAVIORS,
   NODE_MOTION_KINDS,
+  NODE_MOTION_PLAYBACK_MODES,
+  NODE_MOTION_TRIGGER_KINDS,
+  resolveNodeMotionPlayback,
+  resolveNodeMotionTrigger,
   supportsNodeMotion,
+  supportsNodeMotionPlayback,
+  supportsNodeMotionTriggerTarget,
+  type BoundedNodeMotion,
   type NodeMotion,
   type NodeMotionEasing,
-  type NodeMotionKind
+  type NodeMotionEndBehavior,
+  type NodeMotionKind,
+  type NodeMotionPlayback,
+  type NodeMotionPlaybackMode,
+  type NodeMotionTriggerKind
 } from "../snapshot/node-motion";
 import type { SceneSnapshot } from "../snapshot/types";
 import { numberField, selectField } from "./fields";
@@ -28,12 +44,23 @@ export type NodeMotionFieldId =
   | "motion.degrees"
   | "motion.distance"
   | "motion.duration"
-  | "motion.easing";
+  | "motion.easing"
+  | "motion.playbackMode"
+  | "motion.delay"
+  | "motion.endBehavior"
+  | "motion.trigger"
+  | "motion.triggerTarget";
+
+export interface BuildNodeMotionFieldsOptions {
+  snapshot?: SceneSnapshot;
+  nodeId?: string;
+}
 
 export const NODE_MOTION_KIND_ACTIONS = [
   { kind: "continuous-spin", titleKey: "inspector.motion.spin", addKey: "inspector.motion.add" },
   { kind: "ping-pong-translation", titleKey: "inspector.motion.pingPong", addKey: "inspector.motion.addPingPong" },
-  { kind: "fixed-rotation", titleKey: "inspector.motion.fixedRotation", addKey: "inspector.motion.addFixedRotation" }
+  { kind: "fixed-rotation", titleKey: "inspector.motion.fixedRotation", addKey: "inspector.motion.addFixedRotation" },
+  { kind: "one-way-translation", titleKey: "inspector.motion.oneWayTranslation", addKey: "inspector.motion.addOneWayTranslation" }
 ] as const;
 
 export function getNodeMotionTitleKey(kind: NodeMotionKind) {
@@ -46,19 +73,25 @@ export function getSelectedNodeForMotion(snapshot: SceneSnapshot) {
   return supportsNodeMotion(node) ? node : null;
 }
 
-export function buildNodeMotionFields(motion: NodeMotion, state: NodeMotionPreviewState) {
+export function buildNodeMotionFields(
+  motion: NodeMotion,
+  state: NodeMotionPreviewState,
+  options?: BuildNodeMotionFieldsOptions
+) {
   const locked = state === "playing";
   const axisOptions = NODE_MOTION_AXES.map((axis) => ({ value: axis, label: axis.toUpperCase() }));
   const kindField = {
     ...selectField("motion.kind", "Motion type", motion.kind, NODE_MOTION_KINDS.map(motionKindOption), locked),
     id: "motion.kind" as const
   };
+  const triggerFields = buildTriggerFields(motion, locked, options);
   if (motion.kind === "ping-pong-translation") {
     return [
       kindField,
       { ...selectField("motion.parentAxis", "Parent axis", motion.axis, axisOptions, locked), id: "motion.parentAxis" as const },
       { ...numberField("motion.distance", "Distance (units)", motion.distance, { disabled: locked, step: 0.1 }), id: "motion.distance" as const },
-      { ...numberField("motion.duration", "One-way duration (s)", motion.durationSeconds, { disabled: locked, min: 0.1, step: 0.1 }), id: "motion.duration" as const }
+      { ...numberField("motion.duration", "One-way duration (s)", motion.durationSeconds, { disabled: locked, min: 0.1, step: 0.1 }), id: "motion.duration" as const },
+      ...triggerFields
     ];
   }
   if (motion.kind === "fixed-rotation") {
@@ -66,28 +99,37 @@ export function buildNodeMotionFields(motion: NodeMotion, state: NodeMotionPrevi
       kindField,
       { ...selectField("motion.axis", "Local axis", motion.axis, axisOptions, locked), id: "motion.axis" as const },
       { ...numberField("motion.degrees", "Target angle (°)", motion.degrees, { disabled: locked, step: 1 }), id: "motion.degrees" as const },
-      {
-        ...numberField("motion.duration", "Duration (s)", motion.durationSeconds, { disabled: locked, min: 0.1, step: 0.1 }),
-        labelDescriptor: createDisplayMessageDescriptor({
-          namespace: "inspector",
-          path: "field.motion.fixedDuration",
-          field: "label",
-          fallback: "Duration (s)",
-          values: { fieldId: "motion.fixedDuration" }
-        }),
-        id: "motion.duration" as const
-      },
-      { ...selectField("motion.easing", "Easing", motion.easing, NODE_MOTION_EASINGS.map(motionEasingOption), locked), id: "motion.easing" as const }
+      buildBoundedDurationField(motion.durationSeconds, locked),
+      { ...selectField("motion.easing", "Easing", motion.easing, NODE_MOTION_EASINGS.map(motionEasingOption), locked), id: "motion.easing" as const },
+      ...buildPlaybackFields(motion, locked),
+      ...triggerFields
+    ];
+  }
+  if (motion.kind === "one-way-translation") {
+    return [
+      kindField,
+      { ...selectField("motion.parentAxis", "Parent axis", motion.axis, axisOptions, locked), id: "motion.parentAxis" as const },
+      { ...numberField("motion.distance", "Distance (units)", motion.distance, { disabled: locked, step: 0.1 }), id: "motion.distance" as const },
+      buildBoundedDurationField(motion.durationSeconds, locked),
+      { ...selectField("motion.easing", "Easing", motion.easing, NODE_MOTION_EASINGS.map(motionEasingOption), locked), id: "motion.easing" as const },
+      ...buildPlaybackFields(motion, locked),
+      ...triggerFields
     ];
   }
   return [
     kindField,
     { ...selectField("motion.axis", "Local axis", motion.axis, axisOptions, locked), id: "motion.axis" as const },
-    { ...numberField("motion.speed", "Speed (°/s)", motion.degreesPerSecond, { disabled: locked, step: 1 }), id: "motion.speed" as const }
+    { ...numberField("motion.speed", "Speed (°/s)", motion.degreesPerSecond, { disabled: locked, step: 1 }), id: "motion.speed" as const },
+    ...triggerFields
   ];
 }
 
-export function updateNodeMotionField(motion: NodeMotion, field: NodeMotionFieldId, input: string): NodeMotion | null {
+export function updateNodeMotionField(
+  motion: NodeMotion,
+  field: NodeMotionFieldId,
+  input: string,
+  options?: { nodeId?: string }
+): NodeMotion | null {
   if (field === "motion.kind") {
     if (!isNodeMotionKind(input)) return null;
     return input === motion.kind ? motion : createDefaultNodeMotion(input);
@@ -95,8 +137,45 @@ export function updateNodeMotionField(motion: NodeMotion, field: NodeMotionField
   if (field === "motion.axis" || field === "motion.parentAxis") {
     return isNodeMotionAxis(input) ? { ...motion, axis: input } : null;
   }
-  if (motion.kind === "fixed-rotation" && field === "motion.easing") {
-    return isNodeMotionEasing(input) ? { ...motion, easing: input } : null;
+  if (field === "motion.trigger") {
+    if (!isNodeMotionTriggerKind(input)) return null;
+    const current = resolveNodeMotionTrigger(motion);
+    if (input === "scene-load") {
+      return current.kind === "scene-load" && motion.trigger?.kind === "scene-load"
+        ? motion
+        : { ...motion, trigger: { kind: "scene-load" } };
+    }
+    return current.kind === "click"
+      ? motion
+      : { ...motion, trigger: { kind: "click" } };
+  }
+  if (field === "motion.triggerTarget") {
+    const current = resolveNodeMotionTrigger(motion);
+    if (current.kind !== "click") return null;
+    if (input === "" || (options?.nodeId && input === options.nodeId)) {
+      if (current.targetNodeId === undefined) return motion;
+      return { ...motion, trigger: { kind: "click" } };
+    }
+    if (input.trim().length === 0) return null;
+    return current.targetNodeId === input
+      ? motion
+      : { ...motion, trigger: { kind: "click", targetNodeId: input } };
+  }
+  if (supportsNodeMotionPlayback(motion)) {
+    if (field === "motion.easing") {
+      return isNodeMotionEasing(input) ? { ...motion, easing: input } : null;
+    }
+    if (field === "motion.playbackMode") {
+      return isNodeMotionPlaybackMode(input) ? patchNodeMotionPlayback(motion, { mode: input }) : null;
+    }
+    if (field === "motion.endBehavior") {
+      return isNodeMotionEndBehavior(input) ? patchNodeMotionPlayback(motion, { endBehavior: input }) : null;
+    }
+    if (field === "motion.delay") {
+      if (input.trim() === "") return null;
+      const delaySeconds = Number(input);
+      return isNodeMotionDelay(delaySeconds) ? patchNodeMotionPlayback(motion, { delaySeconds }) : null;
+    }
   }
   const value = Number(input);
   if (motion.kind === "continuous-spin") {
@@ -120,26 +199,154 @@ export function getNodeMotionFieldProblemKey(field: NodeMotionFieldId) {
   if (field === "motion.distance") return "inspector.motion.invalidDistance" as const;
   if (field === "motion.degrees") return "inspector.motion.invalidDegrees" as const;
   if (field === "motion.duration") return "inspector.motion.invalidDuration" as const;
+  if (field === "motion.delay") return "inspector.motion.invalidDelay" as const;
   return "inspector.motion.invalidSpeed" as const;
 }
 
-function motionKindOption(kind: NodeMotionKind) {
-  const label = kind === "ping-pong-translation"
-    ? "Ping-pong translation"
-    : kind === "fixed-rotation"
-      ? "Fixed-angle rotation"
-      : "Continuous spin";
+function patchNodeMotionPlayback(
+  motion: BoundedNodeMotion,
+  patch: Partial<NodeMotionPlayback>
+): BoundedNodeMotion {
+  const current = resolveNodeMotionPlayback(motion);
+  const next: NodeMotionPlayback = { ...current, ...patch };
+  if (
+    motion.playback &&
+    current.mode === next.mode &&
+    current.delaySeconds === next.delaySeconds &&
+    current.endBehavior === next.endBehavior
+  ) {
+    return motion;
+  }
+  return { ...motion, playback: next };
+}
+
+export function isNodeMotionTriggerTargetMissing(snapshot: SceneSnapshot, motion: NodeMotion | undefined): boolean {
+  if (!motion?.trigger || motion.trigger.kind !== "click" || !motion.trigger.targetNodeId) return false;
+  return !supportsNodeMotionTriggerTarget(snapshot.nodes[motion.trigger.targetNodeId]);
+}
+
+function buildBoundedDurationField(durationSeconds: number, locked: boolean) {
   return {
-    value: kind,
+    ...numberField("motion.duration", "Duration (s)", durationSeconds, { disabled: locked, min: 0.1, step: 0.1 }),
+    labelDescriptor: createDisplayMessageDescriptor({
+      namespace: "inspector",
+      path: "field.motion.fixedDuration",
+      field: "label",
+      fallback: "Duration (s)",
+      values: { fieldId: "motion.fixedDuration" }
+    }),
+    id: "motion.duration" as const
+  };
+}
+
+function buildPlaybackFields(motion: BoundedNodeMotion, locked: boolean) {
+  const playback = resolveNodeMotionPlayback(motion);
+  return [
+    {
+      ...selectField("motion.playbackMode", "Playback", playback.mode, NODE_MOTION_PLAYBACK_MODES.map(motionPlaybackModeOption), locked),
+      id: "motion.playbackMode" as const
+    },
+    {
+      ...numberField("motion.delay", "Start delay (s)", playback.delaySeconds, { disabled: locked, min: 0, step: 0.1 }),
+      id: "motion.delay" as const
+    },
+    ...(playback.mode === "once"
+      ? [{
+        ...selectField("motion.endBehavior", "End behavior", playback.endBehavior, NODE_MOTION_END_BEHAVIORS.map(motionEndBehaviorOption), locked),
+        id: "motion.endBehavior" as const
+      }]
+      : [])
+  ];
+}
+
+function buildTriggerFields(motion: NodeMotion, locked: boolean, options?: BuildNodeMotionFieldsOptions) {
+  const trigger = resolveNodeMotionTrigger(motion);
+  const triggerField = {
+    ...selectField("motion.trigger", "Trigger", trigger.kind, NODE_MOTION_TRIGGER_KINDS.map(motionTriggerOption), locked),
+    id: "motion.trigger" as const
+  };
+  if (trigger.kind !== "click") {
+    return [triggerField];
+  }
+  const currentTargetId = trigger.targetNodeId && trigger.targetNodeId !== options?.nodeId ? trigger.targetNodeId : "";
+  const targetOptions = buildTriggerTargetOptions(options?.snapshot, options?.nodeId, currentTargetId);
+  return [
+    triggerField,
+    {
+      ...selectField("motion.triggerTarget", "Trigger object", currentTargetId, targetOptions, locked),
+      id: "motion.triggerTarget" as const
+    }
+  ];
+}
+
+function buildTriggerTargetOptions(
+  snapshot: SceneSnapshot | undefined,
+  selfNodeId: string | undefined,
+  currentTargetId: string
+) {
+  const options: {
+    value: string;
+    label: string;
+    labelDescriptor?: ReturnType<typeof createDisplayMessageDescriptor>;
+  }[] = [
+    {
+      value: "",
+      label: "Current object",
+      labelDescriptor: createDisplayMessageDescriptor({
+        namespace: "inspector",
+        path: "option.motion.triggerTarget.self",
+        field: "label",
+        fallback: "Current object"
+      })
+    }
+  ];
+  if (snapshot) {
+    for (const node of Object.values(snapshot.nodes)) {
+      if (node.id === selfNodeId || !supportsNodeMotionTriggerTarget(node)) continue;
+      options.push({ value: node.id, label: formatNodePath(snapshot, node.id) });
+    }
+  }
+  if (currentTargetId && !options.some((option) => option.value === currentTargetId)) {
+    options.push({ value: currentTargetId, label: currentTargetId });
+  }
+  return options;
+}
+
+function formatNodePath(snapshot: SceneSnapshot, nodeId: string): string {
+  const node = snapshot.nodes[nodeId];
+  if (!node) return nodeId;
+  const path = [node.name];
+  let parentId = node.parentId;
+  while (parentId && snapshot.nodes[parentId]) {
+    const parent = snapshot.nodes[parentId]!;
+    path.unshift(parent.name);
+    parentId = parent.parentId;
+  }
+  return path.join(" / ");
+}
+
+function motionDescriptorOption<T extends string>(group: string, value: T, label: string, valueKey: string) {
+  return {
+    value,
     label,
     labelDescriptor: createDisplayMessageDescriptor({
       namespace: "inspector",
-      path: `option.motion.kind.${kind}`,
+      path: `option.motion.${group}.${value}`,
       field: "label",
       fallback: label,
-      values: { kind }
+      values: { [valueKey]: value }
     })
   };
+}
+
+function motionKindOption(kind: NodeMotionKind) {
+  const labels: Record<NodeMotionKind, string> = {
+    "continuous-spin": "Continuous spin",
+    "ping-pong-translation": "Ping-pong translation",
+    "fixed-rotation": "Fixed-angle rotation",
+    "one-way-translation": "One-way translation"
+  };
+  return motionDescriptorOption("kind", kind, labels[kind], "kind");
 }
 
 function motionEasingOption(easing: NodeMotionEasing) {
@@ -149,18 +356,32 @@ function motionEasingOption(easing: NodeMotionEasing) {
     "ease-out": "Ease out",
     "ease-in-out": "Ease in-out"
   };
-  const label = labels[easing];
-  return {
-    value: easing,
-    label,
-    labelDescriptor: createDisplayMessageDescriptor({
-      namespace: "inspector",
-      path: `option.motion.easing.${easing}`,
-      field: "label",
-      fallback: label,
-      values: { easing }
-    })
+  return motionDescriptorOption("easing", easing, labels[easing], "easing");
+}
+
+function motionPlaybackModeOption(mode: NodeMotionPlaybackMode) {
+  const labels: Record<NodeMotionPlaybackMode, string> = {
+    once: "Once",
+    loop: "Loop",
+    "ping-pong": "Ping-pong"
   };
+  return motionDescriptorOption("playbackMode", mode, labels[mode], "mode");
+}
+
+function motionEndBehaviorOption(behavior: NodeMotionEndBehavior) {
+  const labels: Record<NodeMotionEndBehavior, string> = {
+    hold: "Hold at end",
+    reset: "Reset to start"
+  };
+  return motionDescriptorOption("endBehavior", behavior, labels[behavior], "behavior");
+}
+
+function motionTriggerOption(kind: NodeMotionTriggerKind) {
+  const labels: Record<NodeMotionTriggerKind, string> = {
+    click: "Click object",
+    "scene-load": "On presentation enter"
+  };
+  return motionDescriptorOption("trigger", kind, labels[kind], "kind");
 }
 
 export const NODE_MOTION_INSPECTOR_MESSAGES = {
@@ -169,9 +390,11 @@ export const NODE_MOTION_INSPECTOR_MESSAGES = {
     "inspector.motion.add": "Add continuous spin",
     "inspector.motion.addPingPong": "Add ping-pong translation",
     "inspector.motion.addFixedRotation": "Add fixed-angle rotation",
+    "inspector.motion.addOneWayTranslation": "Add one-way translation",
     "inspector.motion.spin": "Continuous spin",
     "inspector.motion.pingPong": "Ping-pong translation",
     "inspector.motion.fixedRotation": "Fixed-angle rotation",
+    "inspector.motion.oneWayTranslation": "One-way translation",
     "inspector.motion.remove": "Remove",
     "inspector.motion.preview": "Preview",
     "inspector.motion.stop": "Stop",
@@ -181,10 +404,12 @@ export const NODE_MOTION_INSPECTOR_MESSAGES = {
     "inspector.motion.asset-unavailable": "The model is unavailable for preview.",
     "inspector.motion.target-unresolved": "The GLB target could not be resolved for preview.",
     "inspector.motion.target-not-transformable": "The GLB target cannot be transformed independently.",
+    "inspector.motion.trigger-target-missing": "The configured trigger object is missing. Choose another object or restore it.",
     "inspector.motion.invalidSpeed": "Enter a finite, nonzero speed. Use a negative value to reverse direction.",
     "inspector.motion.invalidDegrees": "Enter a finite, nonzero target angle. Use a negative value to rotate in the opposite direction.",
     "inspector.motion.invalidDistance": "Enter a finite, nonzero distance. Use a negative value to move in the opposite direction.",
     "inspector.motion.invalidDuration": "Enter a finite duration greater than zero.",
+    "inspector.motion.invalidDelay": "Enter a finite delay of zero or greater.",
     "inspector.motion.editFailed": "Could not apply the motion edit.",
     "inspector.field.motion.kind.label": "Motion type",
     "inspector.field.motion.axis.label": "Local axis",
@@ -195,22 +420,38 @@ export const NODE_MOTION_INSPECTOR_MESSAGES = {
     "inspector.field.motion.duration.label": "One-way duration (s)",
     "inspector.field.motion.fixedDuration.label": "Duration (s)",
     "inspector.field.motion.easing.label": "Easing",
+    "inspector.field.motion.playbackMode.label": "Playback",
+    "inspector.field.motion.delay.label": "Start delay (s)",
+    "inspector.field.motion.endBehavior.label": "End behavior",
+    "inspector.field.motion.trigger.label": "Trigger",
+    "inspector.field.motion.triggerTarget.label": "Trigger object",
     "inspector.option.motion.kind.continuous-spin.label": "Continuous spin",
     "inspector.option.motion.kind.ping-pong-translation.label": "Ping-pong translation",
     "inspector.option.motion.kind.fixed-rotation.label": "Fixed-angle rotation",
+    "inspector.option.motion.kind.one-way-translation.label": "One-way translation",
     "inspector.option.motion.easing.linear.label": "Linear",
     "inspector.option.motion.easing.ease-in.label": "Ease in",
     "inspector.option.motion.easing.ease-out.label": "Ease out",
-    "inspector.option.motion.easing.ease-in-out.label": "Ease in-out"
+    "inspector.option.motion.easing.ease-in-out.label": "Ease in-out",
+    "inspector.option.motion.playbackMode.once.label": "Once",
+    "inspector.option.motion.playbackMode.loop.label": "Loop",
+    "inspector.option.motion.playbackMode.ping-pong.label": "Ping-pong",
+    "inspector.option.motion.endBehavior.hold.label": "Hold at end",
+    "inspector.option.motion.endBehavior.reset.label": "Reset to start",
+    "inspector.option.motion.trigger.click.label": "Click object",
+    "inspector.option.motion.trigger.scene-load.label": "On presentation enter",
+    "inspector.option.motion.triggerTarget.self.label": "Current object"
   },
   "zh-CN": {
     "inspector.motion.tab": "动效",
     "inspector.motion.add": "添加持续自转",
     "inspector.motion.addPingPong": "添加往返移动",
     "inspector.motion.addFixedRotation": "添加定角旋转",
+    "inspector.motion.addOneWayTranslation": "添加单程移动",
     "inspector.motion.spin": "持续自转",
     "inspector.motion.pingPong": "往返移动",
     "inspector.motion.fixedRotation": "定角旋转",
+    "inspector.motion.oneWayTranslation": "单程移动",
     "inspector.motion.remove": "移除",
     "inspector.motion.preview": "预览",
     "inspector.motion.stop": "停止",
@@ -220,10 +461,12 @@ export const NODE_MOTION_INSPECTOR_MESSAGES = {
     "inspector.motion.asset-unavailable": "模型暂不可用，无法预览。",
     "inspector.motion.target-unresolved": "无法解析 GLB 子节点，暂时无法预览。",
     "inspector.motion.target-not-transformable": "此 GLB 子节点无法独立变换。",
+    "inspector.motion.trigger-target-missing": "已配置的触发对象暂时缺失，请恢复该对象或重新选择触发对象。",
     "inspector.motion.invalidSpeed": "请输入有限的非零转速。负值表示反向旋转。",
     "inspector.motion.invalidDegrees": "请输入有限的非零目标角度。负值表示反方向旋转。",
     "inspector.motion.invalidDistance": "请输入有限的非零位移。负值表示沿该轴反方向移动。",
     "inspector.motion.invalidDuration": "请输入有限且大于零的时长。",
+    "inspector.motion.invalidDelay": "请输入有限且大于等于零的延迟时间。",
     "inspector.motion.editFailed": "无法应用动效修改。",
     "inspector.field.motion.kind.label": "动效类型",
     "inspector.field.motion.axis.label": "局部轴",
@@ -234,12 +477,26 @@ export const NODE_MOTION_INSPECTOR_MESSAGES = {
     "inspector.field.motion.duration.label": "单程时长 (秒)",
     "inspector.field.motion.fixedDuration.label": "时长 (秒)",
     "inspector.field.motion.easing.label": "缓动",
+    "inspector.field.motion.playbackMode.label": "播放方式",
+    "inspector.field.motion.delay.label": "启动延迟 (秒)",
+    "inspector.field.motion.endBehavior.label": "末帧行为",
+    "inspector.field.motion.trigger.label": "触发方式",
+    "inspector.field.motion.triggerTarget.label": "触发对象",
     "inspector.option.motion.kind.continuous-spin.label": "持续自转",
     "inspector.option.motion.kind.ping-pong-translation.label": "往返移动",
     "inspector.option.motion.kind.fixed-rotation.label": "定角旋转",
+    "inspector.option.motion.kind.one-way-translation.label": "单程移动",
     "inspector.option.motion.easing.linear.label": "线性",
     "inspector.option.motion.easing.ease-in.label": "缓入",
     "inspector.option.motion.easing.ease-out.label": "缓出",
-    "inspector.option.motion.easing.ease-in-out.label": "缓入缓出"
+    "inspector.option.motion.easing.ease-in-out.label": "缓入缓出",
+    "inspector.option.motion.playbackMode.once.label": "单次",
+    "inspector.option.motion.playbackMode.loop.label": "循环",
+    "inspector.option.motion.playbackMode.ping-pong.label": "往返",
+    "inspector.option.motion.endBehavior.hold.label": "保持末帧",
+    "inspector.option.motion.endBehavior.reset.label": "复位到起点",
+    "inspector.option.motion.trigger.click.label": "点击对象",
+    "inspector.option.motion.trigger.scene-load.label": "进入展示模式",
+    "inspector.option.motion.triggerTarget.self.label": "当前对象"
   }
 } as const;

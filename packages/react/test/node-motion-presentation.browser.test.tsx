@@ -6,6 +6,7 @@ import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { page, userEvent } from "vitest/browser";
 import {
   createEditor,
+  ThreeGltfLoaderAdapter,
   type EditorWithGlbImport,
   type NodeMotion
 } from "@ek-aiot/3d-editor-core";
@@ -62,10 +63,13 @@ describe("node motion click-open-door browser acceptance", () => {
       objectId: "door-assembly",
       name: "Door Assembly",
       expandImportedTargets: true,
+      loader: new ThreeGltfLoaderAdapter(),
       asset: { id: "door-glb", kind: "glb", label: "door.glb", source: doorGlb }
     });
     expect(imported.ok, "import real door GLB").toBe(true);
-    const leafId = Object.values(authorEditor.getSnapshot().nodes).find((node) => node.name === "DoorLeaf")!.id;
+    const leafId = Object.values(authorEditor.getSnapshot().nodes).find(
+      (node) => node.kind === "imported" && node.source?.kind === "node" && node.name === "DoorLeaf"
+    )!.id;
 
     // 1. Author fixed-rotation (Y, 90°, 0.25s, ease-in-out) in React Workbench and run edit preview.
     const authorHost = await mountFrameworkHost("react", authorEditor, "en");
@@ -154,17 +158,18 @@ describe("node motion click-open-door browser acceptance", () => {
 
       // Dragging the viewport camera must NOT trigger opening the door.
       const rect = canvas.getBoundingClientRect();
-      const centerX = rect.left + rect.width / 2;
-      const centerY = rect.top + rect.height / 2;
-      canvas.dispatchEvent(new PointerEvent("pointerdown", { clientX: centerX, clientY: centerY, button: 0, pointerId: 1, bubbles: true }));
-      canvas.dispatchEvent(new PointerEvent("pointermove", { clientX: centerX + 75, clientY: centerY, button: 0, buttons: 1, pointerId: 1, bubbles: true }));
-      canvas.dispatchEvent(new PointerEvent("pointerup", { clientX: centerX + 75, clientY: centerY, button: 0, pointerId: 1, bubbles: true }));
+      const centerPos = { x: Math.round(rect.width / 2), y: Math.round(rect.height / 2) };
+      await userEvent.dragAndDrop(canvas, canvas, {
+        sourcePosition: centerPos,
+        targetPosition: { x: centerPos.x + 75, y: centerPos.y }
+      });
       await waitFrames(4);
       expect(leaf.quaternion.angleTo(baseQuat) * (180 / Math.PI), `${framework} drag does not open door`).toBeLessThan(0.5);
 
-      // Clicking the door opens it to 90° and holds it open.
-      canvas.dispatchEvent(new PointerEvent("pointerdown", { clientX: centerX, clientY: centerY, button: 0, pointerId: 2, bubbles: true }));
-      canvas.dispatchEvent(new PointerEvent("pointerup", { clientX: centerX, clientY: centerY, button: 0, pointerId: 2, bubbles: true }));
+      // Reset camera back so the door panel is centered, then click the door to open it to 90° and hold it open.
+      runtime.resetCamera();
+      await waitFrames(2);
+      await userEvent.click(canvas, { position: centerPos });
       await waitForCondition(
         () => Math.abs(leaf.quaternion.angleTo(baseQuat) * (180 / Math.PI) - 90) < 2,
         `${framework} door rotates to 90 degrees`
@@ -209,11 +214,16 @@ describe("node motion click-open-door browser acceptance", () => {
       objectId: "machine",
       name: "Machine",
       expandImportedTargets: true,
+      loader: new ThreeGltfLoaderAdapter(),
       asset: { id: "machine-glb", kind: "glb", label: "machine.glb", source: glb }
     });
     expect(imported.ok).toBe(true);
-    const leafId = Object.values(author.getSnapshot().nodes).find((node) => node.name === "DoorLeaf")!.id;
-    const frameId = Object.values(author.getSnapshot().nodes).find((node) => node.name === "DoorFrame")!.id;
+    const leafId = Object.values(author.getSnapshot().nodes).find(
+      (node) => node.kind === "imported" && node.source?.kind === "node" && node.name === "DoorLeaf"
+    )!.id;
+    const frameId = Object.values(author.getSnapshot().nodes).find(
+      (node) => node.kind === "imported" && node.source?.kind === "node" && node.name === "DoorFrame"
+    )!.id;
     const spin: NodeMotion = { kind: "continuous-spin", axis: "y", degreesPerSecond: 180 };
     const pingPong: NodeMotion = { kind: "ping-pong-translation", axis: "x", distance: 1.5, durationSeconds: 0.4 };
     expect(author.dispatch({ type: "set-node-motion", nodeId: leafId, motion: spin }).ok).toBe(true);
@@ -233,6 +243,7 @@ describe("node motion click-open-door browser acceptance", () => {
 
     // Preview continuous-spin and stop.
     reopened.dispatch({ type: "select-node", nodeId: leafId });
+    await runtime.project();
     const leaf = runtime.getNodeTarget(leafId)!;
     const leafBase = leaf.quaternion.clone();
     expect(runtime.startNodeMotionPreview?.(leafId)).toBe(true);
@@ -242,12 +253,170 @@ describe("node motion click-open-door browser acceptance", () => {
 
     // Preview ping-pong-translation and stop.
     reopened.dispatch({ type: "select-node", nodeId: frameId });
+    await runtime.project();
     const frameObj = runtime.getNodeTarget(frameId)!;
     const frameBase = frameObj.position.clone();
     expect(runtime.startNodeMotionPreview?.(frameId)).toBe(true);
     await waitForCondition(() => frameObj.position.distanceTo(frameBase) > 0.05, "legacy ping-pong translates");
     runtime.stopNodeMotionPreview?.();
     expect(frameObj.position.equals(frameBase)).toBe(true);
+  }, 60000);
+
+  it("authors one-way translation, playback, scene-load, and separate click target (button -> cylinder) across React and Vue", async () => {
+    await page.viewport(1440, 900);
+    installStyles("node-motion-one-way-styles", [
+      ReactWorkbenchStyles,
+      ReactInspectorStyles,
+      VueWorkbenchStyles,
+      VueInspectorStyles
+    ]);
+
+    const stationGlb = createStationAssemblyGlb();
+    const authorEditor = createEditor();
+    const imported = await authorEditor.importGlbAsset({
+      objectId: "station",
+      name: "Station",
+      expandImportedTargets: true,
+      loader: new ThreeGltfLoaderAdapter(),
+      asset: { id: "station-glb", kind: "glb", label: "station.glb", source: stationGlb }
+    });
+    expect(imported.ok, "import station GLB").toBe(true);
+    const nodes = Object.values(authorEditor.getSnapshot().nodes);
+    const buttonId = nodes.find((node) => node.kind === "imported" && node.source?.kind === "node" && node.name === "StartButton")!.id;
+    const cylinderId = nodes.find((node) => node.kind === "imported" && node.source?.kind === "node" && node.name === "Cylinder")!.id;
+    const sliderId = nodes.find((node) => node.kind === "imported" && node.source?.kind === "node" && node.name === "AutoSlider")!.id;
+
+    // 1. Author Cylinder (click StartButton -> one-way +1.5 Y) and AutoSlider (scene-load -> ping-pong -1 X) in React Workbench.
+    const authorHost = await mountFrameworkHost("react", authorEditor, "en");
+    cleanup = authorHost.cleanup;
+    await waitForCondition(
+      () => authorEditor.getRuntime()?.getNodeMotionPreviewState?.(cylinderId) === "ready",
+      "Cylinder runtime target ready"
+    );
+
+    await clickTreeItem(authorHost.host, "Cylinder");
+    await clickByText(authorHost.host, "Motion");
+    await clickByText(authorHost.host, "Add one-way translation");
+    await waitForCondition(() => Boolean(authorEditor.getSnapshot().nodes[cylinderId] && "motion" in authorEditor.getSnapshot().nodes[cylinderId]!), "one-way translation created");
+
+    await selectComboboxOption(authorHost.host, "Parent axis", "y");
+    const distanceInput = findSpinbutton(authorHost.host, "Distance (units)");
+    await userEvent.clear(distanceInput);
+    await userEvent.fill(distanceInput, "1.5");
+    await userEvent.keyboard("{Enter}");
+    const durationInput = findSpinbutton(authorHost.host, "Duration (s)");
+    await userEvent.clear(durationInput);
+    await userEvent.fill(durationInput, "0.2");
+    await userEvent.keyboard("{Enter}");
+    await selectComboboxOption(authorHost.host, "Trigger object", buttonId);
+
+    await waitForCondition(() => {
+      const node = authorEditor.getSnapshot().nodes[cylinderId];
+      return node?.kind === "imported" &&
+        node.motion?.kind === "one-way-translation" &&
+        node.motion.axis === "y" &&
+        node.motion.distance === 1.5 &&
+        node.motion.durationSeconds === 0.2 &&
+        node.motion.trigger?.kind === "click" &&
+        node.motion.trigger.targetNodeId === buttonId;
+    }, "cylinder motion committed");
+
+    // Edit preview reaches endpoint and holds; Stop restores base position.
+    const authorCylinder = authorEditor.getRuntime()!.getNodeTarget(cylinderId)!;
+    const authorCylinderBase = authorCylinder.position.clone();
+    await clickByText(authorHost.host, "Preview");
+    await waitForCondition(
+      () => Math.abs(authorCylinder.position.y - (authorCylinderBase.y + 1.5)) < 0.05,
+      "cylinder preview reaches endpoint"
+    );
+    await clickByText(authorHost.host, "Stop");
+    await waitForCondition(
+      () => authorCylinder.position.distanceTo(authorCylinderBase) < 0.01,
+      "cylinder preview stop restores base position"
+    );
+
+    // Configure AutoSlider with scene-load auto-start and ping-pong playback.
+    await clickTreeItem(authorHost.host, "AutoSlider");
+    await clickByText(authorHost.host, "Add one-way translation");
+    const sliderDistance = findSpinbutton(authorHost.host, "Distance (units)");
+    await userEvent.clear(sliderDistance);
+    await userEvent.fill(sliderDistance, "-1");
+    await userEvent.keyboard("{Enter}");
+    const sliderDuration = findSpinbutton(authorHost.host, "Duration (s)");
+    await userEvent.clear(sliderDuration);
+    await userEvent.fill(sliderDuration, "0.2");
+    await userEvent.keyboard("{Enter}");
+    await selectComboboxOption(authorHost.host, "Easing", "linear");
+    await selectComboboxOption(authorHost.host, "Playback", "ping-pong");
+    await selectComboboxOption(authorHost.host, "Trigger", "scene-load");
+
+    await waitForCondition(() => {
+      const node = authorEditor.getSnapshot().nodes[sliderId];
+      return node?.kind === "imported" &&
+        node.motion?.kind === "one-way-translation" &&
+        node.motion.distance === -1 &&
+        node.motion.playback?.mode === "ping-pong" &&
+        node.motion.trigger?.kind === "scene-load";
+    }, "slider motion committed");
+
+    // Export .ek3d from React host.
+    const exported = authorEditor.exportProject();
+    expect(exported.ok, "export station .ek3d").toBe(true);
+    const packageBytes = new Uint8Array(exported.packageBytes!);
+    authorHost.cleanup();
+    cleanup = null;
+    document.body.innerHTML = "";
+
+    // 2. Reopen in both React (en) and Vue (zh-CN) with real WebGL viewports and verify triggers & playback.
+    for (const [framework, locale] of [["react", "en"], ["vue", "zh-CN"]] as const) {
+      const reopened = createEditor();
+      expect(reopened.importProject(new Uint8Array(packageBytes)).ok, `${framework} import station .ek3d`).toBe(true);
+
+      const mounted = await mountFrameworkHost(framework, reopened, locale);
+      cleanup = mounted.cleanup;
+      const runtime = reopened.getRuntime()!;
+      await waitForCondition(
+        () => runtime.getNodeMotionPreviewState?.(cylinderId) === "ready",
+        `${framework} station ready`
+      );
+      const cylinder = runtime.getNodeTarget(cylinderId)!;
+      const slider = runtime.getNodeTarget(sliderId)!;
+      const cylinderBase = cylinder.position.clone();
+      const sliderBase = slider.position.clone();
+      const snapshotBefore = reopened.getSnapshot();
+      const canvas = mounted.host.querySelector("canvas")!;
+
+      // Enter presentation mode: AutoSlider starts automatically via scene-load; Cylinder waits for StartButton click.
+      await clickByText(mounted.host, locale === "en" ? "Presentation mode" : "展示模式");
+      await waitForCondition(() => Boolean(runtime.isPresentationMode?.()), `${framework} presentation mode active`);
+      await waitForCondition(
+        () => Math.abs(slider.position.x - sliderBase.x) > 0.1,
+        `${framework} AutoSlider auto-starts on scene-load`
+      );
+      expect(cylinder.position.distanceTo(cylinderBase), `${framework} cylinder waits for button click`).toBeLessThan(0.01);
+
+      // Click StartButton (centered at origin) in viewport -> Cylinder moves +1.5 Y and holds.
+      const rect = canvas.getBoundingClientRect();
+      await userEvent.click(canvas, { position: { x: Math.round(rect.width / 2), y: Math.round(rect.height / 2) } });
+      await waitForCondition(
+        () => Math.abs(cylinder.position.y - (cylinderBase.y + 1.5)) < 0.05,
+        `${framework} StartButton click extends Cylinder to +1.5 Y`
+      );
+      await waitFrames(4);
+      expect(cylinder.position.y).toBeCloseTo(cylinderBase.y + 1.5, 1);
+      expect(reopened.getSnapshot()).toBe(snapshotBefore);
+
+      // Exit presentation mode restores both nodes cleanly.
+      await clickByText(mounted.host, locale === "en" ? "Exit presentation" : "退出展示");
+      await waitForCondition(() => !runtime.isPresentationMode?.(), `${framework} exit presentation mode`);
+      expect(cylinder.position.distanceTo(cylinderBase)).toBeLessThan(0.01);
+      expect(slider.position.distanceTo(sliderBase)).toBeLessThan(0.01);
+      expect(reopened.getSnapshot()).toBe(snapshotBefore);
+
+      mounted.cleanup();
+      cleanup = null;
+      document.body.innerHTML = "";
+    }
   }, 60000);
 });
 
@@ -262,9 +431,10 @@ async function mountFrameworkHost(
   host.style.height = "100vh";
   document.body.appendChild(host);
 
+  const loader = new ThreeGltfLoaderAdapter();
   if (framework === "react") {
     const root = createRoot(host);
-    root.render(<ReactWorkbench editor={editor} locale={locale} />);
+    root.render(<ReactWorkbench editor={editor} locale={locale} loader={loader} />);
     await waitForCondition(() => host.querySelector("canvas") !== null, "React canvas");
     return {
       host,
@@ -278,7 +448,8 @@ async function mountFrameworkHost(
 
   const app: VueApp = createApp(VueWorkbench, {
     editor: markRaw(editor),
-    locale
+    locale,
+    loader: markRaw(loader)
   });
   app.mount(host);
   await waitForCondition(() => host.querySelector("canvas") !== null, "Vue canvas");
@@ -298,12 +469,39 @@ async function mountFrameworkHost(
  * - DoorFrame (offset to +X so it stays independent)
  */
 function createDoorAssemblyGlb(): Uint8Array<ArrayBuffer> {
-  // Single quad (two triangles) facing +Z, 2x2 units centered at origin.
+  return buildQuadAssemblyGlb(1, [
+    { name: "DoorLeaf", children: [2] },
+    { name: "DoorFrame", translation: [3, 0, 0], children: [3] },
+    { name: "DoorLeafPanel", mesh: 0 },
+    { name: "DoorFramePanel", mesh: 0 }
+  ], [0, 1], "PanelMesh");
+}
+
+/**
+ * Builds a valid binary GLB with StartButton at origin, Cylinder at +X, and AutoSlider at -X.
+ */
+function createStationAssemblyGlb(): Uint8Array<ArrayBuffer> {
+  return buildQuadAssemblyGlb(0.8, [
+    { name: "StartButton", children: [3] },
+    { name: "Cylinder", translation: [2.5, 0, 0], children: [4] },
+    { name: "AutoSlider", translation: [-2.5, 0, 0], children: [5] },
+    { name: "StartButtonCap", mesh: 0 },
+    { name: "CylinderRod", mesh: 0 },
+    { name: "AutoSliderCarriage", mesh: 0 }
+  ], [0, 1, 2], "PartMesh");
+}
+
+function buildQuadAssemblyGlb(
+  halfSize: number,
+  nodes: Record<string, unknown>[],
+  rootNodes: number[],
+  meshName: string
+): Uint8Array<ArrayBuffer> {
   const positions = new Float32Array([
-    -1, -1, 0,
-     1, -1, 0,
-     1,  1, 0,
-    -1,  1, 0
+    -halfSize, -halfSize, 0,
+     halfSize, -halfSize, 0,
+     halfSize,  halfSize, 0,
+    -halfSize,  halfSize, 0
   ]);
   const indices = new Uint16Array([0, 1, 2, 0, 2, 3]);
   const binLength = positions.byteLength + indices.byteLength;
@@ -315,14 +513,11 @@ function createDoorAssemblyGlb(): Uint8Array<ArrayBuffer> {
   const gltf = {
     asset: { version: "2.0" },
     scene: 0,
-    scenes: [{ nodes: [0, 1] }],
-    nodes: [
-      { name: "DoorLeaf", mesh: 0 },
-      { name: "DoorFrame", mesh: 0, translation: [3, 0, 0] }
-    ],
+    scenes: [{ nodes: rootNodes }],
+    nodes,
     meshes: [
       {
-        name: "PanelMesh",
+        name: meshName,
         primitives: [{ attributes: { POSITION: 0 }, indices: 1 }]
       }
     ],
@@ -332,7 +527,7 @@ function createDoorAssemblyGlb(): Uint8Array<ArrayBuffer> {
       { buffer: 0, byteOffset: positions.byteLength, byteLength: indices.byteLength, target: 34963 }
     ],
     accessors: [
-      { bufferView: 0, componentType: 5126, count: 4, type: "VEC3", min: [-1, -1, 0], max: [1, 1, 0] },
+      { bufferView: 0, componentType: 5126, count: 4, type: "VEC3", min: [-halfSize, -halfSize, 0], max: [halfSize, halfSize, 0] },
       { bufferView: 1, componentType: 5123, count: 6, type: "SCALAR", min: [0], max: [3] }
     ]
   };
@@ -354,6 +549,15 @@ function createDoorAssemblyGlb(): Uint8Array<ArrayBuffer> {
   view.setUint32(binOffset + 4, 0x004e4942, true);
   glb.set(new Uint8Array(binBuffer), binOffset + 8);
   return glb;
+}
+
+async function selectComboboxOption(host: HTMLElement, label: string, value: string): Promise<void> {
+  const trigger = () => host.querySelector<HTMLElement>(`[role='combobox'][aria-label='${label}']`);
+  await waitForCondition(() => trigger() !== null, `combobox "${label}"`);
+  await userEvent.click(trigger()!);
+  const option = () => document.querySelector<HTMLElement>(`[role='option'][data-ek-value='${value}']`);
+  await waitForCondition(() => option() !== null, `option "${value}" for "${label}"`);
+  await userEvent.click(option()!);
 }
 
 async function clickByText(host: HTMLElement, label: string): Promise<void> {

@@ -37,7 +37,7 @@
           </template>
           <template #motion>
             <NodeMotionInspector v-if="visible && activeGroup === 'object' && objectTab === 'motion' && motionNode"
-              :key="motionNode.id" :editor="rawEditor" :runtime="runtime ?? null" :node-id="motionNode.id"
+              :key="motionNode.id" :editor="rawEditor" :snapshot="snapshot" :runtime="runtime ?? null" :node-id="motionNode.id"
               :motion="motionNode.motion" :state="motionState" :i18n="resolvedI18n" />
           </template>
           <template #data>
