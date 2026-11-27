@@ -813,11 +813,13 @@ export type {
   NodeMotionPlayback,
   NodeMotionPlaybackMode,
   NodeMotionPropertyChannel,
+  NodeMotionScaleOrigin,
   NodeMotionSceneLoadTrigger,
   NodeMotionTrigger,
   NodeMotionTriggerKind,
   OneWayTranslationMotion,
-  PingPongTranslationMotion
+  PingPongTranslationMotion,
+  ScaleMotion
 } from "./snapshot/node-motion";
 export {
   createDefaultMaterialTransitionMotion,
@@ -827,6 +829,7 @@ export {
   DEFAULT_NODE_MOTION,
   DEFAULT_NODE_MOTION_PLAYBACK,
   DEFAULT_ONE_WAY_TRANSLATION_MOTION,
+  DEFAULT_SCALE_MOTION,
   getNodeMotionPropertyChannel,
   getNodeMotions,
   hasNodeMotions,
@@ -835,10 +838,12 @@ export {
   NODE_MOTION_KINDS,
   NODE_MOTION_MATERIAL_PROPERTIES,
   NODE_MOTION_PLAYBACK_MODES,
+  NODE_MOTION_SCALE_ORIGINS,
   NODE_MOTION_TRIGGER_KINDS,
   resolveNodeMotionPlayback,
   resolveNodeMotionTrigger,
-  supportsNodeMaterialMotion
+  supportsNodeMaterialMotion,
+  supportsNodeScaleMotion
 } from "./snapshot/node-motion";
 export type { BuildNodeMotionFieldsOptions, NodeMotionFieldId, ResolvedNodeMotionPreviewState } from "./inspector/node-motion";
 export {

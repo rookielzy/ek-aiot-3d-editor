@@ -7,7 +7,7 @@ import { validateLights } from "../lights/validation";
 import { validateMaterialState } from "../materials/validation";
 import { validateAuthoredProblemState } from "../problems/validation";
 import { isJsonCompatible as isJsonValueCompatible, isPlainRecord, type JsonValue } from "./json";
-import { isNodeMotion, isNodeMotionList, supportsNodeMaterialMotion, supportsNodeMotion } from "./node-motion";
+import { isNodeMotion, isNodeMotionList, supportsNodeMotion, supportsNodeMotionKind } from "./node-motion";
 import { isSupportedAssetKind, isVector } from "./primitives";
 import { SNAPSHOT_VERSION, type AssetReference, type SceneImportedGlbNode, type SceneNode, type SceneObject, type SceneSnapshot } from "./types";
 
@@ -317,16 +317,15 @@ function validateNode(id: string, node: unknown, objects: unknown, lights: unkno
     errors.push(`Node ${id} metadata must be JSON-compatible.`);
   }
   if ("motion" in node && (
-    !supportsNodeMotion(sceneNode as SceneNode) ||
     !isNodeMotion(node.motion) ||
-    (node.motion.kind === "material-transition" && !supportsNodeMaterialMotion(sceneNode as SceneNode))
+    !supportsNodeMotionKind(sceneNode as SceneNode, node.motion.kind)
   )) {
     errors.push(`Node ${id} motion must target a supported node and use valid motion parameters.`);
   }
   if ("motions" in node && (
     !supportsNodeMotion(sceneNode as SceneNode) ||
     !isNodeMotionList(node.motions) ||
-    node.motions.some((entry) => entry.kind === "material-transition" && !supportsNodeMaterialMotion(sceneNode as SceneNode))
+    node.motions.some((entry) => !supportsNodeMotionKind(sceneNode as SceneNode, entry.kind))
   )) {
     errors.push(`Node ${id} motions must target a supported node and contain valid motion entries.`);
   }

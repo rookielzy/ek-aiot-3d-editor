@@ -15,11 +15,13 @@ import {
   resolveNodeMotionPlayback,
   resolveNodeMotionTrigger,
   supportsNodeMotion,
+  supportsNodeMotionKind,
   supportsNodeMotionPlayback,
   type NodeMotion,
   type NodeMotionAxis
 } from "../snapshot/node-motion";
 import { NodeMotionMaterialController, type ActiveMaterialMotionTrack } from "./node-motion-material";
+import { computeLocalScalePivot, computeScaleLocalOffset, rotateScaleLocalOffset } from "./node-motion-scale";
 import type { AuthoredCameraView, AuthoredCameraViewInput } from "../cameras/types";
 import type { GltfLoaderAdapter } from "./gltf-loader-adapter";
 import type { RuntimePmremAdapter } from "./pmrem-adapter";
@@ -153,6 +155,11 @@ interface RuntimeNodeMotionBase {
   object: Object3D;
   basePosition: Vector3;
   baseQuaternion: Quaternion;
+  baseScale: Vector3;
+  currentAnimatedPosition: Vector3;
+  currentScaleFactor: number;
+  currentScaleLocalPivot: Vector3;
+  currentScaleLocalOffset: Vector3;
   currentAxisRotation: { axis: NodeMotionAxis; degrees: number } | null;
 }
 
@@ -166,6 +173,10 @@ interface RuntimeMotionTrack {
   startQuaternion: Quaternion;
   targetQuaternion: Quaternion;
   sameAxisStartDegrees: number | null;
+  startScaleFactor: number;
+  scaleLocalPivot: Vector3;
+  startScaleLocalOffset: Vector3 | null;
+  targetScaleLocalOffset: Vector3;
   materialTrack: ActiveMaterialMotionTrack | null;
   firstFrame: number | null;
   active: boolean;
@@ -567,6 +578,9 @@ export class ThreeEditorRuntime implements EditorRuntime {
     const owner = node.kind === "object" ? target?.object : this.projector.objects.getObject(node.ownerObjectId);
     if (!owner || owner.userData.problem || owner.userData.runtimePlaceholder) return "asset-unavailable";
     if (!target || (node.kind === "imported" && node.remap?.status === "unresolved")) return "target-unresolved";
+    if (motion && !supportsNodeMotionKind(node, motion.kind)) {
+      return "unavailable";
+    }
     if (motion?.kind === "material-transition") {
       return this.#previewMaterials.supportsProperty(nodeId, target.object, motion.property)
         ? "ready"
@@ -595,13 +609,7 @@ export class ThreeEditorRuntime implements EditorRuntime {
       : motions.map((motion, index) => ({ index, motion }));
     if (selectedEntries.length === 0) return false;
 
-    const base: RuntimeNodeMotionBase = {
-      nodeId,
-      object,
-      basePosition: object.position.clone(),
-      baseQuaternion: object.quaternion.clone(),
-      currentAxisRotation: null
-    };
+    const base = createRuntimeNodeMotionBase(nodeId, object);
     const channelTracks = new Map<string, RuntimeMotionTrack>();
     for (const entry of selectedEntries) {
       if (this.#getNodeMotionTargetState(nodeId, entry.motion) !== "ready") {
@@ -611,7 +619,13 @@ export class ThreeEditorRuntime implements EditorRuntime {
         }
         continue;
       }
-      const track = createRuntimeMotionTrack(nodeId, entry.index, base, entry.motion, this.#previewMaterials);
+      const track = createRuntimeMotionTrack(
+        nodeId,
+        entry.index,
+        base,
+        entry.motion,
+        { materials: this.#previewMaterials, objects: this.projector.objects, isChannelHandoff: false }
+      );
       if (!track) {
         if (motionIndex !== undefined) {
           this.#previewMaterials.restoreAll();
@@ -644,6 +658,7 @@ export class ThreeEditorRuntime implements EditorRuntime {
     this.#motionPreview = null;
     preview.base.object.position.copy(preview.base.basePosition);
     preview.base.object.quaternion.copy(preview.base.baseQuaternion);
+    preview.base.object.scale.copy(preview.base.baseScale);
     preview.base.object.updateMatrix();
     preview.base.object.updateWorldMatrix(true, true);
     this.#previewMaterials.restoreAll();
@@ -758,13 +773,7 @@ export class ThreeEditorRuntime implements EditorRuntime {
 
     let base = this.#presentationNodeBases.get(nodeId);
     if (!base) {
-      base = {
-        nodeId,
-        object,
-        basePosition: object.position.clone(),
-        baseQuaternion: object.quaternion.clone(),
-        currentAxisRotation: null
-      };
+      base = createRuntimeNodeMotionBase(nodeId, object);
       this.#presentationNodeBases.set(nodeId, base);
     }
 
@@ -783,7 +792,13 @@ export class ThreeEditorRuntime implements EditorRuntime {
       if (supportsNodeMotionPlayback(existing.motion)) {
         const playback = resolveNodeMotionPlayback(existing.motion);
         if (playback.mode === "once" && playback.endBehavior === "reset") {
-          const restarted = createRuntimeMotionTrack(nodeId, motionIndex, base, motion, this.#presentationMaterials);
+          const restarted = createRuntimeMotionTrack(
+            nodeId,
+            motionIndex,
+            base,
+            motion,
+            { materials: this.#presentationMaterials, objects: this.projector.objects, isChannelHandoff: false }
+          );
           if (!restarted) return false;
           this.#presentationTracks.set(trackKey, restarted);
           this.invalidateRender();
@@ -792,7 +807,21 @@ export class ThreeEditorRuntime implements EditorRuntime {
       return true;
     }
 
-    const nextTrack = createRuntimeMotionTrack(nodeId, motionIndex, base, motion, this.#presentationMaterials);
+    const isChannelHandoff = Boolean(
+      existing && (
+        existing.active ||
+        !supportsNodeMotionPlayback(existing.motion) ||
+        resolveNodeMotionPlayback(existing.motion).mode !== "once" ||
+        resolveNodeMotionPlayback(existing.motion).endBehavior !== "reset"
+      )
+    );
+    const nextTrack = createRuntimeMotionTrack(
+      nodeId,
+      motionIndex,
+      base,
+      motion,
+      { materials: this.#presentationMaterials, objects: this.projector.objects, isChannelHandoff }
+    );
     if (!nextTrack) return false;
     this.#presentationTracks.set(trackKey, nextTrack);
     this.invalidateRender();
@@ -874,6 +903,7 @@ export class ThreeEditorRuntime implements EditorRuntime {
     for (const base of this.#presentationNodeBases.values()) {
       base.object.position.copy(base.basePosition);
       base.object.quaternion.copy(base.baseQuaternion);
+      base.object.scale.copy(base.baseScale);
       base.object.updateMatrix();
       base.object.updateWorldMatrix(true, true);
     }
@@ -1582,24 +1612,67 @@ function stepMotionTracks(
   return { continueMotion, updatedObjects };
 }
 
+function createRuntimeNodeMotionBase(nodeId: string, object: Object3D): RuntimeNodeMotionBase {
+  return {
+    nodeId,
+    object,
+    basePosition: object.position.clone(),
+    baseQuaternion: object.quaternion.clone(),
+    baseScale: object.scale.clone(),
+    currentAnimatedPosition: object.position.clone(),
+    currentScaleFactor: 1,
+    currentScaleLocalPivot: new Vector3(0, 0, 0),
+    currentScaleLocalOffset: new Vector3(0, 0, 0),
+    currentAxisRotation: null
+  };
+}
+
+function syncNodeMotionObjectPosition(base: RuntimeNodeMotionBase): void {
+  const pivotOffset = rotateScaleLocalOffset(base.currentScaleLocalOffset, base.object.quaternion);
+  base.object.position.copy(base.currentAnimatedPosition).add(pivotOffset);
+}
+
+function resyncScalePivotPosition(base: RuntimeNodeMotionBase): void {
+  if (base.currentScaleLocalOffset.lengthSq() > 0) {
+    syncNodeMotionObjectPosition(base);
+  }
+}
+
+interface CreateRuntimeMotionTrackOptions {
+  materials: NodeMotionMaterialController;
+  objects: ThreeEditorRuntime["projector"]["objects"];
+  isChannelHandoff: boolean;
+}
+
 function createRuntimeMotionTrack(
   nodeId: string,
   motionIndex: number,
   base: RuntimeNodeMotionBase,
   motion: NodeMotion,
-  materials: NodeMotionMaterialController
+  options: CreateRuntimeMotionTrackOptions
 ): RuntimeMotionTrack | null {
   const cloned = cloneNodeMotion(motion);
-  const startPosition = base.object.position.clone();
+  const startPosition = base.currentAnimatedPosition.clone();
   const targetPosition = base.basePosition.clone();
   const startQuaternion = base.object.quaternion.clone();
   const targetQuaternion = base.baseQuaternion.clone();
   let sameAxisStartDegrees: number | null = null;
+  let startScaleFactor = base.currentScaleFactor;
+  let scaleLocalPivot = new Vector3(0, 0, 0);
+  let startScaleLocalOffset: Vector3 | null = null;
+  let targetScaleLocalOffset = new Vector3(0, 0, 0);
   let materialTrack: ActiveMaterialMotionTrack | null = null;
 
   if (cloned.kind === "material-transition") {
-    materialTrack = materials.beginTrack(nodeId, base.object, cloned);
+    materialTrack = options.materials.beginTrack(nodeId, base.object, cloned);
     if (!materialTrack) return null;
+  } else if (cloned.kind === "scale") {
+    startScaleFactor = options.isChannelHandoff ? base.currentScaleFactor : cloned.fromScale;
+    scaleLocalPivot = computeLocalScalePivot(nodeId, base.object, cloned.origin, options.objects);
+    targetScaleLocalOffset = computeScaleLocalOffset(base.baseScale, scaleLocalPivot, cloned.toScale);
+    if (options.isChannelHandoff && !base.currentScaleLocalPivot.equals(scaleLocalPivot)) {
+      startScaleLocalOffset = base.currentScaleLocalOffset.clone();
+    }
   } else if (cloned.kind === "fixed-rotation") {
     const axis = MOTION_AXES[cloned.axis];
     targetQuaternion.multiply(new Quaternion().setFromAxisAngle(axis, cloned.degrees * DEG_TO_RAD));
@@ -1620,6 +1693,10 @@ function createRuntimeMotionTrack(
     startQuaternion,
     targetQuaternion,
     sameAxisStartDegrees,
+    startScaleFactor,
+    scaleLocalPivot,
+    startScaleLocalOffset,
+    targetScaleLocalOffset,
     materialTrack,
     firstFrame: null,
     active: true
@@ -1643,6 +1720,7 @@ function applyNodeMotionFrame(
     track.base.currentAxisRotation = track.sameAxisStartDegrees !== null
       ? { axis: track.motion.axis, degrees: normalizeAngleDegrees(track.sameAxisStartDegrees + deltaDegrees) }
       : null;
+    resyncScalePivotPosition(track.base);
     return true;
   }
   const playback = supportsNodeMotionPlayback(track.motion)
@@ -1659,10 +1737,33 @@ function applyNodeMotionFrame(
     }
     return active;
   }
+  if (track.motion.kind === "scale") {
+    if (resetToBase) {
+      track.base.currentScaleFactor = 1;
+      track.base.currentScaleLocalPivot.set(0, 0, 0);
+      track.base.currentScaleLocalOffset.set(0, 0, 0);
+      track.base.object.scale.copy(track.base.baseScale);
+      syncNodeMotionObjectPosition(track.base);
+      return active;
+    }
+    const fromFactor = useBaseAsStart ? track.motion.fromScale : track.startScaleFactor;
+    const nextFactor = Math.max(0, fromFactor + (track.motion.toScale - fromFactor) * progress);
+    track.base.currentScaleFactor = nextFactor;
+    track.base.currentScaleLocalPivot.copy(track.scaleLocalPivot);
+    if (!useBaseAsStart && track.startScaleLocalOffset !== null) {
+      track.base.currentScaleLocalOffset.copy(track.startScaleLocalOffset).lerp(track.targetScaleLocalOffset, progress);
+    } else {
+      computeScaleLocalOffset(track.base.baseScale, track.scaleLocalPivot, nextFactor, track.base.currentScaleLocalOffset);
+    }
+    track.base.object.scale.copy(track.base.baseScale).multiplyScalar(nextFactor);
+    syncNodeMotionObjectPosition(track.base);
+    return active;
+  }
   if (track.motion.kind === "fixed-rotation") {
     if (resetToBase) {
       track.base.object.quaternion.copy(track.base.baseQuaternion);
       track.base.currentAxisRotation = { axis: track.motion.axis, degrees: 0 };
+      resyncScalePivotPosition(track.base);
       return active;
     }
     if (useBaseAsStart) {
@@ -1681,13 +1782,16 @@ function applyNodeMotionFrame(
         ? { axis: track.motion.axis, degrees: track.motion.degrees }
         : null;
     }
+    resyncScalePivotPosition(track.base);
     return active;
   }
   if (resetToBase) {
-    track.base.object.position.copy(track.base.basePosition);
+    track.base.currentAnimatedPosition.copy(track.base.basePosition);
+    syncNodeMotionObjectPosition(track.base);
     return active;
   }
   const fromPosition = useBaseAsStart ? track.base.basePosition : track.startPosition;
-  track.base.object.position.copy(fromPosition).lerp(track.targetPosition, progress);
+  track.base.currentAnimatedPosition.copy(fromPosition).lerp(track.targetPosition, progress);
+  syncNodeMotionObjectPosition(track.base);
   return active;
 }

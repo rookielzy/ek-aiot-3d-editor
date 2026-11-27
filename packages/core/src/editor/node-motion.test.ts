@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { BoxGeometry, Color, Mesh, MeshBasicMaterial, MeshStandardMaterial, Vector3 } from "three";
 import { GLTFLoader } from "three/examples/jsm/loaders/GLTFLoader.js";
-import { AssetResolverBridge, attachGlbImportManifestMetadata, createEditor, createGlbImportManifest, getNodeMotions, isNodeMotionTriggerTargetMissing, updateNodeMotionField, validateSceneSnapshot, type Editor, type NodeMotion } from "../index";
+import { AssetResolverBridge, attachGlbImportManifestMetadata, createEditor, createGlbImportManifest, DEFAULT_SCALE_MOTION, getNodeMotionPropertyChannel, getNodeMotions, isNodeMotionTriggerTargetMissing, NODE_MOTION_EASINGS, NODE_MOTION_SCALE_ORIGINS, supportsNodeScaleMotion, updateNodeMotionField, validateSceneSnapshot, type Editor, type NodeMotion, type ScaleMotion } from "../index";
 
 describe("node motion authoring", () => {
   it("commits, validates, copies, removes, and restores motion through Editor", () => {
@@ -1748,6 +1748,570 @@ describe("node motion authoring", () => {
       expect(panel.quaternion.equals(baseQuat)).toBe(true);
     } finally {
       panelMat.dispose();
+      editor.dispose();
+    }
+  });
+
+  it("commits, validates, roundtrips, and rejects inapplicable nodes for scale motions", () => {
+    const gltf = {
+      asset: { version: "2.0" },
+      scenes: [{ nodes: [0, 1] }],
+      nodes: [
+        { name: "Marker" },
+        { name: "SceneCam", camera: 0 }
+      ],
+      cameras: [{ type: "perspective", perspective: { yfov: 0.7, znear: 0.1 } }]
+    };
+    const glb = encodeGlb(gltf);
+    const manifest = createGlbImportManifest({ gltf: { parser: { json: gltf } } });
+    const editor = createEditor();
+    try {
+      editor.dispatch({
+        type: "import-glb",
+        objectId: "poi",
+        expandImportedTargets: true,
+        asset: { id: "poi-asset", source: glb, metadata: attachGlbImportManifestMetadata(undefined, manifest) }
+      });
+      const nodes = Object.values(editor.getSnapshot().nodes);
+      const markerId = nodes.find((node) => node.name === "Marker")!.id;
+      const camId = nodes.find((node) => node.kind === "imported" && node.source?.kind === "camera")!.id;
+
+      expect(NODE_MOTION_SCALE_ORIGINS).toEqual(["center", "bottom", "top", "pivot"]);
+      expect(NODE_MOTION_EASINGS).toContain("ease-out-back");
+      expect(NODE_MOTION_EASINGS).toContain("ease-out-elastic");
+      expect(supportsNodeScaleMotion(editor.getSnapshot().nodes[markerId])).toBe(true);
+      expect(supportsNodeScaleMotion(editor.getSnapshot().nodes.poi)).toBe(true);
+      expect(supportsNodeScaleMotion(editor.getSnapshot().nodes[camId])).toBe(false);
+
+      const popIn: ScaleMotion = {
+        ...DEFAULT_SCALE_MOTION,
+        fromScale: 0,
+        toScale: 1,
+        origin: "bottom",
+        durationSeconds: 0.6,
+        easing: "ease-out-elastic",
+        playback: { mode: "once", delaySeconds: 0.1, endBehavior: "hold" },
+        trigger: { kind: "scene-load" }
+      };
+      const pulse: ScaleMotion = {
+        kind: "scale",
+        fromScale: 1,
+        toScale: 1.25,
+        origin: "center",
+        durationSeconds: 0.8,
+        easing: "ease-out-back",
+        playback: { mode: "ping-pong", delaySeconds: 0, endBehavior: "hold" },
+        trigger: { kind: "click" }
+      };
+      const alertColor: NodeMotion = {
+        kind: "material-transition",
+        property: "color",
+        color: "#ef4444",
+        durationSeconds: 0.5,
+        easing: "linear"
+      };
+      expect(getNodeMotionPropertyChannel(popIn)).toBe("scale");
+
+      expect(editor.dispatch({ type: "set-node-motion", nodeId: markerId, motion: popIn }).ok).toBe(true);
+      expect(editor.getSnapshot().nodes[markerId]).toHaveProperty("motion", popIn);
+
+      // Update to multi-motion (scale + color) and verify undo/redo.
+      expect(editor.dispatch({ type: "set-node-motions", nodeId: markerId, motions: [pulse, alertColor] }).ok).toBe(true);
+      expect(getNodeMotions(editor.getSnapshot().nodes[markerId])).toEqual([pulse, alertColor]);
+      expect(editor.undo().snapshot.nodes[markerId]).toHaveProperty("motion", popIn);
+      expect(getNodeMotions(editor.redo().snapshot.nodes[markerId])).toEqual([pulse, alertColor]);
+
+      // Rejects invalid scale factors, origins, durations, and imported camera targets.
+      const committed = editor.getSnapshot();
+      for (const invalid of [
+        { ...popIn, fromScale: -0.1 },
+        { ...popIn, toScale: -1 },
+        { ...popIn, fromScale: Number.NaN },
+        { ...popIn, toScale: Number.POSITIVE_INFINITY },
+        { ...popIn, durationSeconds: 0 },
+        { ...popIn, origin: "left" as unknown as ScaleMotion["origin"] }
+      ]) {
+        expect(editor.dispatch({ type: "set-node-motion", nodeId: markerId, motion: invalid }).ok).toBe(false);
+      }
+      expect(editor.dispatch({ type: "set-node-motion", nodeId: camId, motion: popIn }).ok).toBe(false);
+      const invalidCameraSnap = JSON.parse(JSON.stringify(editor.serialize()));
+      invalidCameraSnap.nodes[camId].motion = popIn;
+      expect(validateSceneSnapshot(invalidCameraSnap).ok).toBe(false);
+      expect(editor.getSnapshot()).toBe(committed);
+
+      // Export & import .ek3d roundtrip preserves scale + color motions cleanly.
+      const exported = editor.exportProject();
+      expect(exported.ok).toBe(true);
+      const reopened = createEditor();
+      expect(reopened.importProject(exported.packageBytes!).ok).toBe(true);
+      expect(getNodeMotions(reopened.getSnapshot().nodes[markerId])).toEqual([pulse, alertColor]);
+      reopened.dispose();
+    } finally {
+      editor.dispose();
+    }
+  });
+
+  it("previews elastic scale from bottom, top, center, and pivot origins and restores base transform on stop", async () => {
+    const gltf = {
+      asset: { version: "2.0" },
+      scenes: [{ nodes: [0, 2] }],
+      nodes: [
+        { name: "Marker", translation: [0, 2, 0], children: [1] },
+        { name: "MarkerBox" },
+        { name: "OffCenterHost", children: [3] },
+        { name: "OffsetBox", translation: [0, 3, 0] }
+      ]
+    };
+    const glb = encodeGlb(gltf);
+    const manifest = createGlbImportManifest({ gltf: { parser: { json: gltf } } });
+    const editor = createEditor();
+    const frames = new Map<number, FrameRequestCallback>();
+    let handle = 0;
+    const frame = (time: number) => {
+      expect(frames.size).toBe(1);
+      const pending = [...frames.values()][0];
+      frames.clear();
+      pending(time);
+    };
+    try {
+      editor.dispatch({
+        type: "import-glb",
+        objectId: "markers",
+        expandImportedTargets: true,
+        asset: { id: "markers-asset", source: glb, metadata: attachGlbImportManifestMetadata(undefined, manifest) }
+      });
+      const nodes = Object.values(editor.getSnapshot().nodes);
+      const markerId = nodes.find((node) => node.name === "Marker")!.id;
+      const offCenterId = nodes.find((node) => node.name === "OffCenterHost")!.id;
+
+      const runtime = editor.mountRuntime({
+        container: document.createElement("div"),
+        resolver: new AssetResolverBridge(() => ({ uri: "/markers.glb" })),
+        loader: {
+          load: async () => {
+            const scene = (await new GLTFLoader().parseAsync(glb.buffer, "")).scene;
+            for (const name of ["MarkerBox", "OffsetBox"]) {
+              const target = scene.getObjectByName(name)!;
+              const mesh = new Mesh(new BoxGeometry(1, 2, 1), new MeshStandardMaterial());
+              mesh.name = target.name;
+              mesh.position.copy(target.position);
+              target.parent!.add(mesh);
+              target.parent!.remove(target);
+            }
+            return scene;
+          }
+        },
+        rendererFactory: (container) => ({
+          domElement: container.ownerDocument.createElement("canvas"),
+          setSize() {}, render() {}, dispose() {}
+        }),
+        scheduleFrame: (callback) => {
+          frames.set(++handle, callback);
+          return handle;
+        },
+        cancelFrame: (id) => { frames.delete(id); }
+      });
+
+      // 1. Elastic pop-in from bottom origin: scale 0 -> elastic overshoot (>1) -> 1 while bottom stays pinned at Y=1.
+      expect(editor.dispatch({
+        type: "set-node-motion",
+        nodeId: markerId,
+        motion: { kind: "scale", fromScale: 0, toScale: 1, origin: "bottom", durationSeconds: 1, easing: "ease-out-elastic" }
+      }).ok).toBe(true);
+      runtime.pickNode(markerId);
+      await runtime.project();
+      frame(100);
+
+      const marker = runtime.getNodeTarget(markerId)!;
+      const basePos = marker.position.clone();
+      const baseScale = marker.scale.clone();
+
+      expect(runtime.startNodeMotionPreview?.(markerId)).toBe(true);
+      frame(1000); // t=0: collapsed at bottom (Y=1)
+      expect(marker.scale.x).toBeCloseTo(0, 4);
+      expect(marker.position.y).toBeCloseTo(1, 4);
+
+      frame(1150); // t=0.15s: elastic overshoot above 1.0, bottom stays pinned at Y=1
+      expect(marker.scale.y).toBeGreaterThan(1.3);
+      expect(marker.position.y - marker.scale.y).toBeCloseTo(1, 3);
+
+      frame(1300); // t=0.30s: elastic rebound below 1.0, bottom still pinned at Y=1
+      expect(marker.scale.y).toBeLessThan(1);
+      expect(marker.position.y - marker.scale.y).toBeCloseTo(1, 3);
+
+      frame(2000); // t=1.0s: settles at scale 1, position (0,2,0)
+      expect(marker.scale.y).toBeCloseTo(1, 4);
+      expect(marker.position.y).toBeCloseTo(2, 4);
+      expect(frames.size).toBe(0);
+
+      runtime.stopNodeMotionPreview?.();
+      expect(marker.scale.equals(baseScale)).toBe(true);
+      expect(marker.position.equals(basePos)).toBe(true);
+      frame(2100);
+
+      // 2. Ease-out-back enlarge from top origin: top stays pinned at Y=3 and Stop mid-flight restores base transform.
+      expect(editor.dispatch({
+        type: "set-node-motion",
+        nodeId: markerId,
+        motion: { kind: "scale", fromScale: 1, toScale: 1.5, origin: "top", durationSeconds: 1, easing: "ease-out-back" }
+      }).ok).toBe(true);
+      await runtime.project();
+      frame(2200);
+      const markerTop = runtime.getNodeTarget(markerId)!;
+      expect(runtime.startNodeMotionPreview?.(markerId)).toBe(true);
+      frame(3000);
+      frame(3500); // t=0.5s: ease-out-back overshoots target 1.5, top stays pinned at Y=3
+      expect(markerTop.scale.y).toBeGreaterThan(1.52);
+      expect(markerTop.position.y + markerTop.scale.y).toBeCloseTo(3, 3);
+      runtime.stopNodeMotionPreview?.();
+      expect(markerTop.scale.equals(baseScale)).toBe(true);
+      expect(markerTop.position.equals(basePos)).toBe(true);
+      frame(3600);
+
+      // 3. Center vs pivot origin on OffCenterHost (child mesh centered at local Y=3).
+      expect(editor.dispatch({
+        type: "set-node-motions",
+        nodeId: offCenterId,
+        motions: [
+          { kind: "scale", fromScale: 1, toScale: 2, origin: "center", durationSeconds: 1, easing: "linear" },
+          { kind: "scale", fromScale: 1, toScale: 2, origin: "pivot", durationSeconds: 1, easing: "linear" }
+        ]
+      }).ok).toBe(true);
+      runtime.pickNode(offCenterId);
+      await runtime.project();
+      frame(3700);
+      const hostObj = runtime.getNodeTarget(offCenterId)!;
+      expect(runtime.startNodeMotionPreview?.(offCenterId, 0)).toBe(true);
+      frame(4000);
+      frame(5000); // center origin at scale 2 shifts host Y by (1 - 2) * 3 = -3 so child center stays at Y=3
+      expect(hostObj.scale.y).toBeCloseTo(2, 4);
+      expect(hostObj.position.y).toBeCloseTo(-3, 3);
+      runtime.stopNodeMotionPreview?.();
+      expect(hostObj.position.y).toBeCloseTo(0, 4);
+      expect(hostObj.scale.y).toBeCloseTo(1, 4);
+      frame(5100);
+
+      expect(runtime.startNodeMotionPreview?.(offCenterId, 1)).toBe(true);
+      frame(6000);
+      frame(7000); // pivot origin leaves host position at 0
+      expect(hostObj.scale.y).toBeCloseTo(2, 4);
+      expect(hostObj.position.y).toBeCloseTo(0, 4);
+      runtime.stopNodeMotionPreview?.();
+      expect(hostObj.scale.y).toBeCloseTo(1, 4);
+    } finally {
+      editor.dispose();
+    }
+  });
+
+  it("plays scale pop-in and loop in presentation mode in parallel with color, supports scale handoff, and restores on exit", async () => {
+    const gltf = {
+      asset: { version: "2.0" },
+      scenes: [{ nodes: [0, 1, 2] }],
+      nodes: [
+        { name: "Beacon", translation: [0, 1, 0] },
+        { name: "PopMarker", translation: [2, 1, 0] },
+        { name: "TriggerBtn", translation: [-2, 0, 0] }
+      ]
+    };
+    const glb = encodeGlb(gltf);
+    const manifest = createGlbImportManifest({ gltf: { parser: { json: gltf } } });
+    const author = createEditor();
+    const reopened = createEditor();
+    const frames = new Map<number, FrameRequestCallback>();
+    let handle = 0;
+    const frame = (time: number) => {
+      expect(frames.size).toBe(1);
+      const pending = [...frames.values()][0];
+      frames.clear();
+      pending(time);
+    };
+    const beaconMat = new MeshStandardMaterial({ color: "#ffffff" });
+    try {
+      author.dispatch({
+        type: "import-glb",
+        objectId: "markers",
+        expandImportedTargets: true,
+        asset: { id: "markers-asset", source: glb, metadata: attachGlbImportManifestMetadata(undefined, manifest) }
+      });
+      const nodes = Object.values(author.getSnapshot().nodes);
+      const beaconId = nodes.find((node) => node.name === "Beacon")!.id;
+      const popMarkerId = nodes.find((node) => node.name === "PopMarker")!.id;
+      const triggerBtnId = nodes.find((node) => node.name === "TriggerBtn")!.id;
+
+      // Beacon: ping-pong looping scale (scene-load) + color transition (click TriggerBtn) in parallel.
+      expect(author.dispatch({
+        type: "set-node-motions",
+        nodeId: beaconId,
+        motions: [
+          {
+            id: "pulse",
+            kind: "scale",
+            fromScale: 1,
+            toScale: 1.4,
+            origin: "bottom",
+            durationSeconds: 1,
+            easing: "linear",
+            playback: { mode: "ping-pong", delaySeconds: 0, endBehavior: "hold" },
+            trigger: { kind: "scene-load" }
+          },
+          {
+            id: "alarm",
+            kind: "material-transition",
+            property: "color",
+            color: "#ef4444",
+            durationSeconds: 1,
+            easing: "linear",
+            trigger: { kind: "click", targetNodeId: triggerBtnId }
+          }
+        ]
+      }).ok).toBe(true);
+
+      // PopMarker: single elastic pop-in (click TriggerBtn) + shrink handoff motion.
+      expect(author.dispatch({
+        type: "set-node-motions",
+        nodeId: popMarkerId,
+        motions: [
+          {
+            id: "pop-in",
+            kind: "scale",
+            fromScale: 0,
+            toScale: 1,
+            origin: "bottom",
+            durationSeconds: 1,
+            easing: "linear",
+            playback: { mode: "once", delaySeconds: 0, endBehavior: "hold" },
+            trigger: { kind: "click", targetNodeId: triggerBtnId }
+          },
+          {
+            id: "shrink",
+            kind: "scale",
+            fromScale: 1,
+            toScale: 0.2,
+            origin: "bottom",
+            durationSeconds: 1,
+            easing: "linear",
+            playback: { mode: "once", delaySeconds: 0, endBehavior: "hold" }
+          }
+        ]
+      }).ok).toBe(true);
+
+      const exported = author.exportProject();
+      expect(exported.ok).toBe(true);
+      expect(reopened.importProject(exported.packageBytes!).ok).toBe(true);
+
+      const runtime = reopened.mountRuntime({
+        container: document.createElement("div"),
+        resolver: new AssetResolverBridge(() => ({ uri: "/markers.glb" })),
+        loader: {
+          load: async () => {
+            const scene = (await new GLTFLoader().parseAsync(glb.buffer, "")).scene;
+            for (const [name, mat] of [["Beacon", beaconMat], ["PopMarker", new MeshStandardMaterial()], ["TriggerBtn", new MeshStandardMaterial()]] as const) {
+              const target = scene.getObjectByName(name)!;
+              const mesh = new Mesh(new BoxGeometry(1, 2, 1), mat);
+              mesh.name = target.name;
+              mesh.position.copy(target.position);
+              target.parent!.add(mesh);
+              target.parent!.remove(target);
+            }
+            return scene;
+          }
+        },
+        rendererFactory: (container) => ({
+          domElement: container.ownerDocument.createElement("canvas"),
+          setSize() {}, render() {}, dispose() {}
+        }),
+        scheduleFrame: (callback) => {
+          frames.set(++handle, callback);
+          return handle;
+        },
+        cancelFrame: (id) => { frames.delete(id); }
+      });
+      await runtime.project();
+      frame(100);
+
+      const beacon = runtime.getNodeTarget(beaconId) as Mesh;
+      const popMarker = runtime.getNodeTarget(popMarkerId) as Mesh;
+      const beaconBasePos = beacon.position.clone();
+      const beaconBaseScale = beacon.scale.clone();
+      const popBasePos = popMarker.position.clone();
+      const popBaseScale = popMarker.scale.clone();
+
+      // Enter presentation mode: Beacon auto-starts ping-pong scale loop while PopMarker stays at base scale.
+      runtime.setPresentationMode?.(true);
+      frame(1000);
+      frame(1500); // 0.5s: Beacon scale = 1.2, bottom pinned at Y=0 (1 - 1 = 0)
+      expect(beacon.scale.y).toBeCloseTo(1.2, 3);
+      expect(beacon.position.y - beacon.scale.y).toBeCloseTo(0, 3);
+      expect(popMarker.scale.equals(popBaseScale)).toBe(true);
+
+      // Trigger color alarm on Beacon AND pop-in on PopMarker simultaneously.
+      expect(runtime.triggerPresentationNode?.(beaconId, "alarm")).toBe(true);
+      expect(runtime.triggerPresentationNode?.(popMarkerId, "pop-in")).toBe(true);
+      frame(2000); // Beacon at peak 1.4, color & pop-in start (t=0 -> popMarker at scale 0)
+      expect(beacon.scale.y).toBeCloseTo(1.4, 3);
+      expect(popMarker.scale.y).toBeCloseTo(0, 3);
+
+      frame(2500); // Beacon returning to 1.2 AND halfway to #ef4444; PopMarker at 0.5
+      expect(beacon.scale.y).toBeCloseTo(1.2, 3);
+      const expectedMid = new Color("#ffffff").lerp(new Color("#ef4444"), 0.5);
+      expect((beacon.material as MeshStandardMaterial).color.r).toBeCloseTo(expectedMid.r, 2);
+      expect((beacon.material as MeshStandardMaterial).color.g).toBeCloseTo(expectedMid.g, 2);
+      expect(popMarker.scale.y).toBeCloseTo(0.5, 3);
+
+      // Same-channel scale handoff: trigger shrink (to 0.2) while PopMarker is at 0.5 -> smoothly interpolates 0.5 -> 0.2!
+      expect(runtime.triggerPresentationNode?.(popMarkerId, "shrink")).toBe(true);
+      frame(3000); // Beacon back at 1.0, color finished at #ef4444; shrink starts at 0.5 without snapping to 1.0
+      expect(beacon.scale.y).toBeCloseTo(1.0, 3);
+      expect((beacon.material as MeshStandardMaterial).color.getHex()).toBe(0xef4444);
+      expect(popMarker.scale.y).toBeCloseTo(0.5, 3);
+
+      frame(3500); // Halfway through shrink: 0.5 + (0.2 - 0.5) * 0.5 = 0.35; Beacon pulsing back up to 1.2
+      expect(popMarker.scale.y).toBeCloseTo(0.35, 3);
+      expect(beacon.scale.y).toBeCloseTo(1.2, 3);
+
+      frame(4000); // Shrink finished at 0.2 and holds; Beacon keeps looping
+      expect(popMarker.scale.y).toBeCloseTo(0.2, 3);
+      expect(frames.size).toBe(1);
+
+      // Exit presentation mode restores all scales, positions, and materials cleanly.
+      runtime.setPresentationMode?.(false);
+      expect(beacon.scale.equals(beaconBaseScale)).toBe(true);
+      expect(beacon.position.equals(beaconBasePos)).toBe(true);
+      expect(beacon.material).toBe(beaconMat);
+      expect(popMarker.scale.equals(popBaseScale)).toBe(true);
+      expect(popMarker.position.equals(popBasePos)).toBe(true);
+      frame(4100);
+      expect(frames.size).toBe(0);
+    } finally {
+      beaconMat.dispose();
+      author.dispose();
+      reopened.dispose();
+    }
+  });
+
+  it("avoids position teleport on cross-origin scale handoff and respects fromScale after once+reset finishes", async () => {
+    const gltf = {
+      asset: { version: "2.0" },
+      scenes: [{ nodes: [0] }],
+      nodes: [{ name: "Marker", translation: [0, 2, 0] }]
+    };
+    const glb = encodeGlb(gltf);
+    const manifest = createGlbImportManifest({ gltf: { parser: { json: gltf } } });
+    const editor = createEditor();
+    const frames = new Map<number, FrameRequestCallback>();
+    let handle = 0;
+    const frame = (time: number) => {
+      expect(frames.size).toBe(1);
+      const pending = [...frames.values()][0];
+      frames.clear();
+      pending(time);
+    };
+    try {
+      editor.dispatch({
+        type: "import-glb",
+        objectId: "marker-obj",
+        expandImportedTargets: true,
+        asset: { id: "marker-asset", source: glb, metadata: attachGlbImportManifestMetadata(undefined, manifest) }
+      });
+      const markerId = Object.values(editor.getSnapshot().nodes).find((node) => node.name === "Marker")!.id;
+      expect(editor.dispatch({
+        type: "set-node-motions",
+        nodeId: markerId,
+        motions: [
+          {
+            id: "pulse-reset",
+            kind: "scale",
+            fromScale: 1,
+            toScale: 1.5,
+            origin: "bottom",
+            durationSeconds: 1,
+            easing: "linear",
+            playback: { mode: "once", delaySeconds: 0, endBehavior: "reset" }
+          },
+          {
+            id: "pop-in",
+            kind: "scale",
+            fromScale: 0,
+            toScale: 1,
+            origin: "bottom",
+            durationSeconds: 1,
+            easing: "linear",
+            playback: { mode: "once", delaySeconds: 0, endBehavior: "hold" }
+          },
+          {
+            id: "top-enlarge",
+            kind: "scale",
+            fromScale: 1,
+            toScale: 2,
+            origin: "top",
+            durationSeconds: 1,
+            easing: "linear",
+            playback: { mode: "once", delaySeconds: 0, endBehavior: "hold" }
+          }
+        ]
+      }).ok).toBe(true);
+
+      const runtime = editor.mountRuntime({
+        container: document.createElement("div"),
+        resolver: new AssetResolverBridge(() => ({ uri: "/marker.glb" })),
+        loader: {
+          load: async () => {
+            const scene = (await new GLTFLoader().parseAsync(glb.buffer, "")).scene;
+            const target = scene.getObjectByName("Marker")!;
+            const mesh = new Mesh(new BoxGeometry(1, 2, 1), new MeshStandardMaterial());
+            mesh.name = target.name;
+            mesh.position.copy(target.position);
+            target.parent!.add(mesh);
+            target.parent!.remove(target);
+            return scene;
+          }
+        },
+        rendererFactory: (container) => ({
+          domElement: container.ownerDocument.createElement("canvas"),
+          setSize() {}, render() {}, dispose() {}
+        }),
+        scheduleFrame: (callback) => {
+          frames.set(++handle, callback);
+          return handle;
+        },
+        cancelFrame: (id) => { frames.delete(id); }
+      });
+      await runtime.project();
+      frame(100);
+
+      const marker = runtime.getNodeTarget(markerId)!;
+      runtime.setPresentationMode?.(true);
+      frame(200);
+
+      // 1. Complete a once+reset scale motion, then trigger pop-in (0 -> 1): pop-in must start from its fromScale=0!
+      expect(runtime.triggerPresentationNode?.(markerId, "pulse-reset")).toBe(true);
+      frame(1000);
+      frame(1500);
+      expect(marker.scale.y).toBeCloseTo(1.25, 3);
+      frame(2000); // Finished and reset to base scale 1, position Y=2
+      expect(marker.scale.y).toBeCloseTo(1, 4);
+      expect(marker.position.y).toBeCloseTo(2, 4);
+
+      expect(runtime.triggerPresentationNode?.(markerId, "pop-in")).toBe(true);
+      frame(3000); // Starts cleanly at fromScale = 0 (not 1!)
+      expect(marker.scale.y).toBeCloseTo(0, 4);
+      expect(marker.position.y).toBeCloseTo(1, 4);
+      frame(3500); // Mid-flight: scale = 0.5, bottom origin offset -> position Y = 2 + (1 - 0.5)*(-1) = 1.5
+      expect(marker.scale.y).toBeCloseTo(0.5, 4);
+      expect(marker.position.y).toBeCloseTo(1.5, 4);
+
+      // 2. Cross-origin handoff (bottom -> top) mid-flight: position at progress=0 must NOT teleport!
+      const posBeforeHandoff = marker.position.y;
+      expect(runtime.triggerPresentationNode?.(markerId, "top-enlarge")).toBe(true);
+      frame(3600); // progress=0: stays at exact scale 0.5 and position Y=1.5
+      expect(marker.scale.y).toBeCloseTo(0.5, 4);
+      expect(marker.position.y).toBeCloseTo(posBeforeHandoff, 4);
+      frame(4600); // progress=1: arrives at scale 2 with top origin pinned at Y=3 -> position Y = 2 + (1 - 2)*(+1) = 1
+      expect(marker.scale.y).toBeCloseTo(2, 4);
+      expect(marker.position.y).toBeCloseTo(1, 4);
+
+      runtime.setPresentationMode?.(false);
+    } finally {
       editor.dispose();
     }
   });

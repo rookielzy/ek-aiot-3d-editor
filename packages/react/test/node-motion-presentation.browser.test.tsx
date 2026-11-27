@@ -574,6 +574,179 @@ describe("node motion click-open-door browser acceptance", () => {
       document.body.innerHTML = "";
     }
   }, 60000);
+
+  it("authors elastic scale motion, previews and resets, and plays pop-in and looping scale in parallel with color across React and Vue", async () => {
+    await page.viewport(1440, 900);
+    installStyles("node-motion-scale-styles", [
+      ReactWorkbenchStyles,
+      ReactInspectorStyles,
+      VueWorkbenchStyles,
+      VueInspectorStyles
+    ]);
+
+    const glb = createScaleSceneGlb();
+    const author = createEditor();
+    const imported = await author.importGlbAsset({
+      objectId: "markers",
+      name: "Markers",
+      expandImportedTargets: true,
+      loader: new ThreeGltfLoaderAdapter(),
+      asset: { id: "markers-glb", kind: "glb", label: "markers.glb", source: glb }
+    });
+    expect(imported.ok, "import scale scene GLB").toBe(true);
+    const nodes = Object.values(author.getSnapshot().nodes);
+    const beaconId = nodes.find((node) => node.kind === "imported" && node.source?.kind === "node" && node.name === "Beacon")!.id;
+    const triggerBtnId = nodes.find((node) => node.kind === "imported" && node.source?.kind === "node" && node.name === "TriggerButton")!.id;
+    const popMarkerId = nodes.find((node) => node.kind === "imported" && node.source?.kind === "node" && node.name === "PopMarker")!.id;
+
+    // 1. Author scale motion via React Workbench UI, preview elastic pop-in, and verify Stop resets base transform.
+    const authorHost = await mountFrameworkHost("react", author, "en");
+    cleanup = authorHost.cleanup;
+    await waitForCondition(
+      () => author.getRuntime()?.getNodeMotionPreviewState?.(beaconId) === "ready",
+      "Beacon runtime target ready"
+    );
+
+    await clickTreeItem(authorHost.host, "Beacon");
+    await clickByText(authorHost.host, "Motion");
+    await clickByText(authorHost.host, "Add scale");
+    await waitForCondition(() => getNodeMotions(author.getSnapshot().nodes[beaconId]).length === 1, "scale motion added on Beacon");
+
+    await selectComboboxOption(authorHost.host, "Scale origin", "bottom");
+    const durationInput = findSpinbutton(authorHost.host, "Duration (s)");
+    await userEvent.clear(durationInput);
+    await userEvent.fill(durationInput, "0.6");
+    await userEvent.keyboard("{Enter}");
+    await waitForCondition(() => {
+      const m = getNodeMotions(author.getSnapshot().nodes[beaconId])[0];
+      return m?.kind === "scale" && m.origin === "bottom" && m.durationSeconds === 0.6 && m.easing === "ease-out-elastic";
+    }, "Beacon elastic scale committed");
+
+    // Preview elastic scale and verify overshoot (> 1.05) then clean Stop reset.
+    const authorBeacon = author.getRuntime()!.getNodeTarget(beaconId)!;
+    const authorBeaconBasePos = authorBeacon.position.clone();
+    const authorBeaconBaseScale = authorBeacon.scale.clone();
+    let observedOvershoot = false;
+    await clickByText(authorHost.host, "Preview");
+    await waitForCondition(() => {
+      if (authorBeacon.scale.y > 1.05) observedOvershoot = true;
+      return observedOvershoot;
+    }, "Beacon elastic preview overshoots above 1.05");
+    await clickByText(authorHost.host, "Stop");
+    await waitForCondition(
+      () =>
+        authorBeacon.scale.distanceTo(authorBeaconBaseScale) < 0.001 &&
+        authorBeacon.position.distanceTo(authorBeaconBasePos) < 0.001,
+      "Beacon preview stop restores base scale and position"
+    );
+
+    // Update Beacon to looping ping-pong scale + parallel color transition on scene-load.
+    expect(author.dispatch({
+      type: "set-node-motions",
+      nodeId: beaconId,
+      motions: [
+        {
+          kind: "scale",
+          fromScale: 1,
+          toScale: 1.35,
+          origin: "bottom",
+          durationSeconds: 0.25,
+          easing: "ease-out-back",
+          playback: { mode: "ping-pong", delaySeconds: 0, endBehavior: "hold" },
+          trigger: { kind: "scene-load" }
+        },
+        {
+          kind: "material-transition",
+          property: "color",
+          color: "#ef4444",
+          durationSeconds: 0.2,
+          easing: "linear",
+          trigger: { kind: "scene-load" }
+        }
+      ]
+    }).ok).toBe(true);
+
+    // Configure PopMarker for single elastic pop-in triggered by clicking TriggerButton.
+    expect(author.dispatch({
+      type: "set-node-motion",
+      nodeId: popMarkerId,
+      motion: {
+        kind: "scale",
+        fromScale: 0,
+        toScale: 1.2,
+        origin: "bottom",
+        durationSeconds: 0.25,
+        easing: "ease-out-elastic",
+        playback: { mode: "once", delaySeconds: 0, endBehavior: "hold" },
+        trigger: { kind: "click", targetNodeId: triggerBtnId }
+      }
+    }).ok).toBe(true);
+
+    const exported = author.exportProject();
+    expect(exported.ok, "export scale .ek3d").toBe(true);
+    const packageBytes = new Uint8Array(exported.packageBytes!);
+    authorHost.cleanup();
+    cleanup = null;
+    document.body.innerHTML = "";
+
+    // 2. Reopen exact .ek3d in both React (en) and Vue (zh-CN) hosts and verify presentation mode.
+    for (const [framework, locale] of [["react", "en"], ["vue", "zh-CN"]] as const) {
+      const reopened = createEditor();
+      expect(reopened.importProject(new Uint8Array(packageBytes)).ok, `${framework} import scale .ek3d`).toBe(true);
+
+      const mounted = await mountFrameworkHost(framework, reopened, locale);
+      cleanup = mounted.cleanup;
+      const runtime = reopened.getRuntime()!;
+      await waitForCondition(() => runtime.getNodeMotionPreviewState?.(beaconId) === "ready", `${framework} scale scene ready`);
+
+      const beaconObj = runtime.getNodeTarget(beaconId)!;
+      const beaconMesh = findFirstMesh(beaconObj)!;
+      const beaconBaseMat = beaconMesh.material;
+      const beaconBasePos = beaconObj.position.clone();
+      const beaconBaseScale = beaconObj.scale.clone();
+      const popObj = runtime.getNodeTarget(popMarkerId)!;
+      const popBasePos = popObj.position.clone();
+      const popBaseScale = popObj.scale.clone();
+      const snapshotBefore = reopened.getSnapshot();
+      const canvas = mounted.host.querySelector("canvas")!;
+
+      // Enter presentation mode: Beacon loops scale AND changes color in parallel; PopMarker waits for TriggerButton click.
+      await clickByText(mounted.host, locale === "en" ? "Presentation mode" : "展示模式");
+      await waitForCondition(() => Boolean(runtime.isPresentationMode?.()), `${framework} presentation mode active`);
+      await waitForCondition(
+        () =>
+          beaconObj.scale.y > 1.1 &&
+          (beaconMesh.material as MeshStandardMaterial).color.getHex() === 0xef4444,
+        `${framework} Beacon scales and changes color in parallel`
+      );
+      expect(popObj.scale.distanceTo(popBaseScale), `${framework} PopMarker waits for click`).toBeLessThan(0.01);
+
+      // Click TriggerButton (centered at origin) -> PopMarker plays single elastic pop-in to 1.2 and holds!
+      const rect = canvas.getBoundingClientRect();
+      await userEvent.click(canvas, { position: { x: Math.round(rect.width / 2), y: Math.round(rect.height / 2) } });
+      await waitForCondition(
+        () => Math.abs(popObj.scale.y - 1.2) < 0.05,
+        `${framework} TriggerButton click pops PopMarker to 1.2`
+      );
+      await waitFrames(4);
+      expect(popObj.scale.y).toBeCloseTo(1.2, 1);
+      expect(reopened.getSnapshot()).toBe(snapshotBefore);
+
+      // Exit presentation mode restores transforms and edit material cleanly.
+      await clickByText(mounted.host, locale === "en" ? "Exit presentation" : "退出展示");
+      await waitForCondition(() => !runtime.isPresentationMode?.(), `${framework} exit presentation mode`);
+      expect(beaconObj.scale.distanceTo(beaconBaseScale)).toBeLessThan(0.001);
+      expect(beaconObj.position.distanceTo(beaconBasePos)).toBeLessThan(0.001);
+      expect(beaconMesh.material).toBe(beaconBaseMat);
+      expect(popObj.scale.distanceTo(popBaseScale)).toBeLessThan(0.001);
+      expect(popObj.position.distanceTo(popBasePos)).toBeLessThan(0.001);
+      expect(reopened.getSnapshot()).toBe(snapshotBefore);
+
+      mounted.cleanup();
+      cleanup = null;
+      document.body.innerHTML = "";
+    }
+  }, 60000);
 });
 
 async function mountFrameworkHost(
@@ -656,6 +829,17 @@ function createParallelSceneGlb(): Uint8Array<ArrayBuffer> {
     { name: "DoorLeafMesh", mesh: 0 },
     { name: "IndicatorMesh", mesh: 0 }
   ], [0, 1, 2], "CellPartMesh");
+}
+
+function createScaleSceneGlb(): Uint8Array<ArrayBuffer> {
+  return buildQuadAssemblyGlb(0.7, [
+    { name: "Beacon", translation: [-2, 0, 0], children: [3] },
+    { name: "TriggerButton", translation: [0, 0, 0], children: [4] },
+    { name: "PopMarker", translation: [2, 0, 0], children: [5] },
+    { name: "BeaconMesh", mesh: 0 },
+    { name: "TriggerButtonMesh", mesh: 0 },
+    { name: "PopMarkerMesh", mesh: 0 }
+  ], [0, 1, 2], "MarkerPartMesh");
 }
 
 function findFirstMesh(root: { traverse(fn: (obj: unknown) => void): void }): Mesh | null {

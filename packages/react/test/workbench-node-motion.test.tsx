@@ -4,7 +4,8 @@ import {
   verifyWorkbenchMultiMotionAndMaterial,
   verifyWorkbenchNodeMotion,
   verifyWorkbenchOneWayMotionAndTriggers,
-  verifyWorkbenchPresentationRoundtrip
+  verifyWorkbenchPresentationRoundtrip,
+  verifyWorkbenchScaleMotion
 } from "../../test/workbench-node-motion";
 import { EditorWorkbench } from "../src/components/EditorWorkbench";
 import { selectInspectorOption } from "./support/inspector-controls";
@@ -34,6 +35,14 @@ it("restores a door .ek3d project and plays click-to-open in React presentation 
 
 it("authors multiple motions and material transitions with parallel playback in the React Workbench", async () => {
   await verifyWorkbenchMultiMotionAndMaterial(
+    "en",
+    (props, host) => render(<EditorWorkbench {...props} />, { container: host }),
+    (trigger, value) => selectInspectorOption(trigger, value)
+  );
+});
+
+it("authors scale motion with origin, elastic easing, and parallel color playback in the React Workbench", async () => {
+  await verifyWorkbenchScaleMotion(
     "en",
     (props, host) => render(<EditorWorkbench {...props} />, { container: host }),
     (trigger, value) => selectInspectorOption(trigger, value)

@@ -1015,3 +1015,216 @@ export async function verifyWorkbenchMultiMotionAndMaterial(
     host.remove();
   }
 }
+
+export async function verifyWorkbenchScaleMotion(
+  locale: SupportedLocale,
+  mountWorkbench: (props: {
+    editor: Editor;
+    resolver: AssetResolverBridge;
+    loader: GltfLoaderAdapter;
+    rendererFactory(container: HTMLElement): RendererLike;
+    defaultLocale: SupportedLocale;
+  }, host: HTMLElement) => { unmount(): void },
+  selectOption: (trigger: HTMLElement, value: string) => void | Promise<void>
+) {
+  window.localStorage.removeItem("ek-aiot.workbench.locale");
+  const editor = createEditor();
+  const glbBytes = new Uint8Array([103, 108, 84, 70]);
+  editor.dispatch({
+    type: "import-glb", objectId: "markers", name: "Markers", expandImportedTargets: true,
+    asset: { id: "markers-asset", source: glbBytes, metadata: glbMetadata(["Beacon", "TriggerButton"]) }
+  });
+  const nodes = Object.values(editor.getSnapshot().nodes);
+  const beaconId = nodes.find((node) => node.name === "Beacon")!.id;
+  const buttonId = nodes.find((node) => node.name === "TriggerButton")!.id;
+  const host = document.createElement("div");
+  document.body.append(host);
+  const beaconMat = new MeshStandardMaterial({ color: "#ffffff" });
+  const view = mountWorkbench({
+    editor,
+    resolver: new AssetResolverBridge((asset) => ({ uri: `/${asset.id}.glb` })),
+    loader: {
+      load: async () => {
+        const model = new Group();
+        const beacon = new Mesh(new BoxGeometry(1, 2, 1), beaconMat);
+        beacon.name = "Beacon";
+        beacon.position.set(-2, 1, 0);
+        const button = new Mesh(new BoxGeometry(1.5, 1.5, 0.2), new MeshStandardMaterial());
+        button.name = "TriggerButton";
+        model.add(beacon, button);
+        return model;
+      }
+    },
+    rendererFactory: (container) => {
+      container.getBoundingClientRect = () => new DOMRect(0, 0, 240, 240);
+      Object.defineProperty(container, "clientWidth", { configurable: true, value: 240 });
+      Object.defineProperty(container, "clientHeight", { configurable: true, value: 240 });
+      const canvas = container.ownerDocument.createElement("canvas");
+      Object.defineProperty(canvas, "clientWidth", { configurable: true, value: 240 });
+      Object.defineProperty(canvas, "clientHeight", { configurable: true, value: 240 });
+      canvas.setPointerCapture = () => {};
+      canvas.releasePointerCapture = () => {};
+      return { domElement: canvas, setSize() {}, render() {}, dispose() {} };
+    },
+    defaultLocale: locale
+  }, host);
+  const labels = locale === "en"
+    ? {
+      inspector: "Scene inspector",
+      tab: "Motion",
+      addScale: "Add scale",
+      addMaterial: "Add material transition",
+      fromScale: "Start scale",
+      toScale: "Target scale",
+      scaleOrigin: "Scale origin",
+      duration: "Duration (s)",
+      easing: "Easing",
+      playbackMode: "Playback",
+      trigger: "Trigger",
+      triggerTarget: "Trigger object",
+      invalidScale: "Enter a finite scale factor of zero or greater.",
+      preview: "Preview",
+      stop: "Stop",
+      enterPresentation: "Presentation mode",
+      exitPresentation: "Exit presentation"
+    }
+    : {
+      inspector: "场景检查器",
+      tab: "动效",
+      addScale: "添加缩放",
+      addMaterial: "添加材质过渡",
+      fromScale: "起始缩放",
+      toScale: "目标缩放",
+      scaleOrigin: "缩放原点",
+      duration: "时长 (秒)",
+      easing: "缓动",
+      playbackMode: "播放方式",
+      trigger: "触发方式",
+      triggerTarget: "触发对象",
+      invalidScale: "请输入有限且大于等于零的缩放倍率。",
+      preview: "预览",
+      stop: "停止",
+      enterPresentation: "展示模式",
+      exitPresentation: "退出展示"
+    };
+
+  try {
+    const ui = within(host);
+    const inspector = within(ui.getByRole("complementary", { name: labels.inspector, exact: true }));
+    const tree = within(ui.getByRole("tree"));
+    await waitFor(() => expect(editor.getRuntime()?.getNodeMotionPreviewState?.(beaconId)).toBe("ready"));
+    fireEvent.click(tree.getByRole("treeitem", { name: "Beacon" }));
+    fireEvent.click(await inspector.findByRole("tab", { name: labels.tab, exact: true }));
+    const motionPanel = await inspector.findByRole("tabpanel", { name: labels.tab, exact: true });
+    const motion = within(motionPanel);
+
+    // Add scale motion and verify elastic defaults.
+    fireEvent.click(motion.getByRole("button", { name: labels.addScale, exact: true }));
+    const fromInput = () => motion.getByRole<HTMLInputElement>("spinbutton", { name: labels.fromScale, exact: true });
+    const toInput = () => motion.getByRole<HTMLInputElement>("spinbutton", { name: labels.toScale, exact: true });
+    await waitFor(() => expect(fromInput().value).toBe("0"));
+    expect(toInput().value).toBe("1");
+    expect(editor.getSnapshot().nodes[beaconId]).toHaveProperty("motion", {
+      kind: "scale",
+      fromScale: 0,
+      toScale: 1,
+      origin: "center",
+      durationSeconds: 1,
+      easing: "ease-out-elastic"
+    });
+
+    // Reject negative scale factor.
+    fireEvent.input(fromInput(), { target: { value: "-0.5" } });
+    fireEvent.keyDown(fromInput(), { key: "Enter" });
+    expect((await motion.findByRole("alert")).textContent).toBe(labels.invalidScale);
+    expect(editor.getSnapshot().nodes[beaconId]).toHaveProperty("motion.fromScale", 0);
+
+    // Configure bottom origin, 0.15s duration, and preview elastic scale + clean Stop reset.
+    await selectOption(motion.getByRole("combobox", { name: labels.scaleOrigin, exact: true }), "bottom");
+    const durationInput = motion.getByRole<HTMLInputElement>("spinbutton", { name: labels.duration, exact: true });
+    fireEvent.input(durationInput, { target: { value: "0.15" } });
+    fireEvent.keyDown(durationInput, { key: "Enter" });
+    await waitFor(() => expect(editor.getSnapshot().nodes[beaconId]).toHaveProperty("motion", {
+      kind: "scale",
+      fromScale: 0,
+      toScale: 1,
+      origin: "bottom",
+      durationSeconds: 0.15,
+      easing: "ease-out-elastic"
+    }));
+
+    const beaconObj = editor.getRuntime()!.getNodeTarget(beaconId) as Mesh;
+    const basePos = beaconObj.position.clone();
+    const baseScale = beaconObj.scale.clone();
+    fireEvent.click(motion.getByRole("button", { name: labels.preview, exact: true }));
+    await waitFor(() => expect(motion.getByRole<HTMLButtonElement>("button", { name: labels.stop, exact: true }).disabled).toBe(false));
+    expect(fromInput().disabled).toBe(true);
+    fireEvent.click(motion.getByRole("button", { name: labels.stop, exact: true }));
+    await waitFor(() => expect(fromInput().disabled).toBe(false));
+    expect(beaconObj.scale.equals(baseScale)).toBe(true);
+    expect(beaconObj.position.equals(basePos)).toBe(true);
+
+    // Configure looping scale (1 -> 1.35, ping-pong, ease-out-back, scene-load) + parallel color transition on click.
+    fireEvent.input(fromInput(), { target: { value: "1" } });
+    fireEvent.keyDown(fromInput(), { key: "Enter" });
+    fireEvent.input(toInput(), { target: { value: "1.35" } });
+    fireEvent.keyDown(toInput(), { key: "Enter" });
+    await selectOption(motion.getByRole("combobox", { name: labels.easing, exact: true }), "ease-out-back");
+    await selectOption(motion.getByRole("combobox", { name: labels.playbackMode, exact: true }), "ping-pong");
+    await selectOption(motion.getByRole("combobox", { name: labels.trigger, exact: true }), "scene-load");
+
+    fireEvent.click(motion.getByRole("button", { name: labels.addMaterial, exact: true }));
+    await waitFor(() => expect(getNodeMotions(editor.getSnapshot().nodes[beaconId])).toHaveLength(2));
+    const cards = () => [...motionPanel.querySelectorAll<HTMLElement>("[data-motion-index]")];
+    const matCard = within(cards()[1]!);
+    const matDuration = matCard.getByRole<HTMLInputElement>("spinbutton", { name: labels.duration, exact: true });
+    fireEvent.input(matDuration, { target: { value: "0.15" } });
+    fireEvent.keyDown(matDuration, { key: "Enter" });
+    await selectOption(matCard.getByRole("combobox", { name: labels.triggerTarget, exact: true }), buttonId);
+    await waitFor(() => expect(getNodeMotions(editor.getSnapshot().nodes[beaconId])[1]).toMatchObject({
+      kind: "material-transition",
+      property: "color",
+      durationSeconds: 0.15,
+      trigger: { kind: "click", targetNodeId: buttonId }
+    }));
+
+    // Export & import .ek3d preserves both motions cleanly.
+    const exported = editor.exportProject();
+    expect(exported.ok).toBe(true);
+    const reopened = createEditor();
+    expect(reopened.importProject(exported.packageBytes!).ok).toBe(true);
+    expect(getNodeMotions(reopened.getSnapshot().nodes[beaconId])).toHaveLength(2);
+    expect(getNodeMotions(reopened.getSnapshot().nodes[beaconId])[0]).toMatchObject({
+      kind: "scale",
+      fromScale: 1,
+      toScale: 1.35,
+      origin: "bottom",
+      easing: "ease-out-back",
+      playback: { mode: "ping-pong" },
+      trigger: { kind: "scene-load" }
+    });
+    reopened.dispose();
+
+    // Presentation mode: Beacon loops scale on scene-load and turns red in parallel on TriggerButton click.
+    const runtime = editor.getRuntime()!;
+    const canvas = host.querySelector("canvas")!;
+    fireEvent.click(ui.getByRole("button", { name: labels.enterPresentation, exact: true }));
+    await waitFor(() => expect(runtime.isPresentationMode?.()).toBe(true));
+    await waitFor(() => expect(beaconObj.scale.y).toBeGreaterThan(1.05), { timeout: 3000 });
+    fireEvent.pointerDown(canvas, { clientX: 120, clientY: 120, button: 0, pointerId: 31 });
+    fireEvent.pointerUp(canvas, { clientX: 120, clientY: 120, button: 0, pointerId: 31 });
+    await waitFor(() => expect((beaconObj.material as MeshStandardMaterial).color.getHex()).toBe(0xef4444), { timeout: 3000 });
+
+    // Exit presentation mode restores scale, position, and original material cleanly.
+    fireEvent.click(ui.getByRole("button", { name: labels.exitPresentation, exact: true }));
+    await waitFor(() => expect(runtime.isPresentationMode?.()).toBe(false));
+    expect(beaconObj.scale.equals(baseScale)).toBe(true);
+    expect(beaconObj.position.equals(basePos)).toBe(true);
+    expect(beaconObj.material).toBe(beaconMat);
+  } finally {
+    view.unmount();
+    editor.dispose();
+    beaconMat.dispose();
+    host.remove();
+  }
+}

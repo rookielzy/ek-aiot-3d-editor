@@ -5,7 +5,8 @@ import {
   verifyWorkbenchMultiMotionAndMaterial,
   verifyWorkbenchNodeMotion,
   verifyWorkbenchOneWayMotionAndTriggers,
-  verifyWorkbenchPresentationRoundtrip
+  verifyWorkbenchPresentationRoundtrip,
+  verifyWorkbenchScaleMotion
 } from "../../test/workbench-node-motion";
 import EditorWorkbench from "../src/components/EditorWorkbench.vue";
 import { selectInspectorOption } from "./support/inspector-controls";
@@ -38,6 +39,15 @@ it("restores a door .ek3d project and plays click-to-open in Vue presentation mo
 
 it("authors multiple motions and material transitions with parallel playback in the Vue Workbench", async () => {
   await verifyWorkbenchMultiMotionAndMaterial(
+    "zh-CN",
+    (props, host) =>
+      mount(EditorWorkbench, { attachTo: host, props: { ...props, editor: markRaw(props.editor), resolver: markRaw(props.resolver) } }),
+    (trigger, value) => selectInspectorOption(new DOMWrapper(trigger), value)
+  );
+});
+
+it("authors scale motion with origin, elastic easing, and parallel color playback in the Vue Workbench", async () => {
+  await verifyWorkbenchScaleMotion(
     "zh-CN",
     (props, host) =>
       mount(EditorWorkbench, { attachTo: host, props: { ...props, editor: markRaw(props.editor), resolver: markRaw(props.resolver) } }),

@@ -3,8 +3,8 @@ import {
   cloneNodeMotion,
   cloneNodeMotions,
   getNodeMotions,
-  supportsNodeMaterialMotion,
   supportsNodeMotion,
+  supportsNodeMotionKind,
   supportsNodeMotionTriggerTarget,
   type NodeMotion
 } from "../snapshot/node-motion";
@@ -31,8 +31,8 @@ export function applySetNodeMotions(snapshot: SceneSnapshot, command: SetNodeMot
     )
   );
   for (const motion of command.motions) {
-    if (motion.kind === "material-transition" && !supportsNodeMaterialMotion(node)) {
-      throw new Error(`Node ${command.nodeId} does not support material transition motions.`);
+    if (!supportsNodeMotionKind(node, motion.kind)) {
+      throw new Error(`Node ${command.nodeId} does not support ${motion.kind} motions.`);
     }
     validateMotionTriggerTarget(snapshot, motion, previousTargetIds);
   }

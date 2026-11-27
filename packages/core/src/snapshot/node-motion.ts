@@ -6,9 +6,20 @@ export const NODE_MOTION_AXES = ["x", "y", "z"] as const;
 
 export type NodeMotionAxis = (typeof NODE_MOTION_AXES)[number];
 
-export const NODE_MOTION_EASINGS = ["linear", "ease-in", "ease-out", "ease-in-out"] as const;
+export const NODE_MOTION_EASINGS = [
+  "linear",
+  "ease-in",
+  "ease-out",
+  "ease-in-out",
+  "ease-out-back",
+  "ease-out-elastic"
+] as const;
 
 export type NodeMotionEasing = (typeof NODE_MOTION_EASINGS)[number];
+
+export const NODE_MOTION_SCALE_ORIGINS = ["center", "bottom", "top", "pivot"] as const;
+
+export type NodeMotionScaleOrigin = (typeof NODE_MOTION_SCALE_ORIGINS)[number];
 
 export const NODE_MOTION_PLAYBACK_MODES = ["once", "loop", "ping-pong"] as const;
 
@@ -48,7 +59,8 @@ export const NODE_MOTION_KINDS = [
   "ping-pong-translation",
   "fixed-rotation",
   "one-way-translation",
-  "material-transition"
+  "material-transition",
+  "scale"
 ] as const;
 
 export type NodeMotionKind = (typeof NODE_MOTION_KINDS)[number];
@@ -56,6 +68,7 @@ export type NodeMotionKind = (typeof NODE_MOTION_KINDS)[number];
 export type NodeMotionPropertyChannel =
   | "rotation"
   | "position"
+  | "scale"
   | "material.color"
   | "material.highlight"
   | "material.opacity";
@@ -112,17 +125,31 @@ export interface MaterialTransitionMotion {
   trigger?: NodeMotionTrigger;
 }
 
+export interface ScaleMotion {
+  id?: string;
+  kind: "scale";
+  fromScale: number;
+  toScale: number;
+  origin: NodeMotionScaleOrigin;
+  durationSeconds: number;
+  easing: NodeMotionEasing;
+  playback?: NodeMotionPlayback;
+  trigger?: NodeMotionTrigger;
+}
+
 export type BoundedNodeMotion =
   | FixedRotationMotion
   | OneWayTranslationMotion
-  | MaterialTransitionMotion;
+  | MaterialTransitionMotion
+  | ScaleMotion;
 
 export type NodeMotion =
   | ContinuousSpinMotion
   | PingPongTranslationMotion
   | FixedRotationMotion
   | OneWayTranslationMotion
-  | MaterialTransitionMotion;
+  | MaterialTransitionMotion
+  | ScaleMotion;
 
 export const DEFAULT_NODE_MOTION_PLAYBACK: Readonly<NodeMotionPlayback> = Object.freeze({
   mode: "once",
@@ -171,6 +198,15 @@ export const DEFAULT_MATERIAL_TRANSITION_MOTION: Readonly<MaterialTransitionMoti
   easing: "ease-in-out"
 });
 
+export const DEFAULT_SCALE_MOTION: Readonly<ScaleMotion> = Object.freeze({
+  kind: "scale",
+  fromScale: 0,
+  toScale: 1,
+  origin: "center",
+  durationSeconds: 1,
+  easing: "ease-out-elastic"
+});
+
 export const DEFAULT_NODE_MOTION: Readonly<NodeMotion> = DEFAULT_CONTINUOUS_SPIN_MOTION;
 
 export function createDefaultMaterialTransitionMotion(
@@ -203,17 +239,32 @@ export function createDefaultNodeMotion(kind: NodeMotionKind): NodeMotion {
   if (kind === "fixed-rotation") return { ...DEFAULT_FIXED_ROTATION_MOTION };
   if (kind === "one-way-translation") return { ...DEFAULT_ONE_WAY_TRANSLATION_MOTION };
   if (kind === "material-transition") return createDefaultMaterialTransitionMotion("color");
+  if (kind === "scale") return { ...DEFAULT_SCALE_MOTION };
   return { ...DEFAULT_CONTINUOUS_SPIN_MOTION };
 }
 
-export function supportsNodeMotion(node: SceneNode | undefined): node is SceneObjectNode | SceneImportedGlbNode {
+function isRenderableMotionNode(node: SceneNode | undefined): boolean {
   return node?.kind === "object" || (node?.kind === "imported" &&
-    (node.source?.kind === "node" || node.source?.kind === "mesh" || node.source?.kind === "camera"));
+    (node.source?.kind === "node" || node.source?.kind === "mesh"));
+}
+
+export function supportsNodeMotion(node: SceneNode | undefined): node is SceneObjectNode | SceneImportedGlbNode {
+  return isRenderableMotionNode(node) || (node?.kind === "imported" && node.source?.kind === "camera");
 }
 
 export function supportsNodeMaterialMotion(node: SceneNode | undefined): boolean {
-  return node?.kind === "object" || (node?.kind === "imported" &&
-    (node.source?.kind === "node" || node.source?.kind === "mesh"));
+  return isRenderableMotionNode(node);
+}
+
+export function supportsNodeScaleMotion(node: SceneNode | undefined): boolean {
+  return isRenderableMotionNode(node);
+}
+
+export function supportsNodeMotionKind(node: SceneNode | undefined, kind: NodeMotionKind): boolean {
+  if (!supportsNodeMotion(node)) return false;
+  if (kind === "material-transition") return supportsNodeMaterialMotion(node);
+  if (kind === "scale") return supportsNodeScaleMotion(node);
+  return true;
 }
 
 export function supportsNodeMotionTriggerTarget(node: SceneNode | undefined): boolean {
@@ -224,7 +275,8 @@ export function supportsNodeMotionTriggerTarget(node: SceneNode | undefined): bo
 export function supportsNodeMotionPlayback(motion: NodeMotion): motion is BoundedNodeMotion {
   return motion.kind === "fixed-rotation" ||
     motion.kind === "one-way-translation" ||
-    motion.kind === "material-transition";
+    motion.kind === "material-transition" ||
+    motion.kind === "scale";
 }
 
 export function getNodeMotionPropertyChannel(motion: NodeMotion): NodeMotionPropertyChannel {
@@ -235,6 +287,8 @@ export function getNodeMotionPropertyChannel(motion: NodeMotion): NodeMotionProp
     case "ping-pong-translation":
     case "one-way-translation":
       return "position";
+    case "scale":
+      return "scale";
     case "material-transition":
       return `material.${motion.property}`;
   }
@@ -357,6 +411,14 @@ export function isNodeMotionMaterialProperty(value: unknown): value is NodeMotio
   return NODE_MOTION_MATERIAL_PROPERTIES.some((property) => property === value);
 }
 
+export function isNodeMotionScaleOrigin(value: unknown): value is NodeMotionScaleOrigin {
+  return NODE_MOTION_SCALE_ORIGINS.some((origin) => origin === value);
+}
+
+export function isNodeMotionScaleFactor(value: unknown): value is number {
+  return isFiniteRange(value, 0, Number.POSITIVE_INFINITY);
+}
+
 function isFiniteNonZeroNumber(value: unknown): value is number {
   return typeof value === "number" && Number.isFinite(value) && value !== 0;
 }
@@ -427,6 +489,16 @@ export function evaluateNodeMotionEasing(easing: NodeMotionEasing, progress: num
   if (easing === "linear") return t;
   if (easing === "ease-in") return t * t * t;
   if (easing === "ease-out") return 1 - (1 - t) ** 3;
+  if (easing === "ease-out-back") {
+    const c1 = 1.70158;
+    const c3 = c1 + 1;
+    return 1 + c3 * (t - 1) ** 3 + c1 * (t - 1) ** 2;
+  }
+  if (easing === "ease-out-elastic") {
+    if (t === 0 || t === 1) return t;
+    const c4 = (2 * Math.PI) / 3;
+    return 2 ** (-10 * t) * Math.sin((t * 10 - 0.75) * c4) + 1;
+  }
   return (1 - Math.cos(Math.PI * t)) / 2;
 }
 
@@ -502,6 +574,15 @@ export function isNodeMotion(value: unknown): value is NodeMotion {
     }
     return false;
   }
+  if (value.kind === "scale") {
+    if ("playback" in value && !isNodeMotionPlayback(value.playback)) return false;
+    return isNodeMotionScaleFactor(value.fromScale) &&
+      isNodeMotionScaleFactor(value.toScale) &&
+      isNodeMotionScaleOrigin(value.origin) &&
+      isNodeMotionDuration(value.durationSeconds) &&
+      isNodeMotionEasing(value.easing) &&
+      hasOnlyKeys(value, ["id", "kind", "fromScale", "toScale", "origin", "durationSeconds", "easing", "playback", "trigger"]);
+  }
   if (!isNodeMotionAxis(value.axis)) return false;
   if (value.kind === "continuous-spin") {
     return isNodeMotionSpeed(value.degreesPerSecond) &&
@@ -574,7 +655,16 @@ export function areNodeMotionsEqual(left: NodeMotion | undefined, right: NodeMot
       left.easing === right.easing &&
       areNodeMotionPlaybacksEqual(left.playback, right.playback);
   }
-  if (right.kind === "material-transition" || left.axis !== right.axis) return false;
+  if (left.kind === "scale") {
+    return right.kind === "scale" &&
+      left.fromScale === right.fromScale &&
+      left.toScale === right.toScale &&
+      left.origin === right.origin &&
+      left.durationSeconds === right.durationSeconds &&
+      left.easing === right.easing &&
+      areNodeMotionPlaybacksEqual(left.playback, right.playback);
+  }
+  if (right.kind === "material-transition" || right.kind === "scale" || left.axis !== right.axis) return false;
   if (left.kind === "continuous-spin") {
     return right.kind === "continuous-spin" && left.degreesPerSecond === right.degreesPerSecond;
   }
