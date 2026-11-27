@@ -1,6 +1,6 @@
 <template>
-  <main ref="root" :class="rootClassName" :data-desktop="desktop" :style="panelStyle" tabindex="0" :aria-label="context.i18n.t('reactWorkbench.shell.main.label')">
-    <nav class="ek-workbench__navigation" :aria-label="context.i18n.t('reactWorkbench.leftPanel.nav.label')">
+  <main ref="root" :class="rootClassName" :data-desktop="desktop" :data-mode="presentationMode ? 'presentation' : 'edit'" :style="panelStyle" tabindex="0" :aria-label="context.i18n.t('reactWorkbench.shell.main.label')">
+    <nav v-if="!presentationMode" class="ek-workbench__navigation" :aria-label="context.i18n.t('reactWorkbench.leftPanel.nav.label')">
       <span class="ek-workbench__brand" aria-hidden="true">ek<span>.</span></span>
       <button v-for="view in panelViews" :key="view.id" type="button" class="ek-workbench__nav-button"
         :aria-label="`${context.i18n.t(`reactWorkbench.leftPanel.nav.${view.id}`)} ${view.count}`"
@@ -17,7 +17,9 @@
         :context="context"
         :show-locale-switcher="showLocaleSwitcher"
         :locale-switcher-disabled="localeSwitcherDisabled"
+        :presentation-mode="presentationMode"
         @project-problems="setProjectProblems"
+        @toggle-presentation-mode="presentationMode = !presentationMode"
       />
       <div v-if="$slots.toolbar" class="ek-workbench__toolbar-region">
         <slot name="toolbar" v-bind="context" />
@@ -25,7 +27,7 @@
     </div>
 
     <section class="ek-workbench__viewport-shell" :aria-label="context.i18n.t('reactWorkbench.shell.viewport.label')">
-      <div class="ek-workbench__panel-toggles">
+      <div v-if="!presentationMode" class="ek-workbench__panel-toggles">
         <button type="button" :aria-controls="`${panelId}-left`" :aria-expanded="!leftCollapsed"
           :aria-label="context.i18n.t(leftCollapsed ? 'reactWorkbench.shell.left.expand' : 'reactWorkbench.shell.left.collapse')"
           @click="leftCollapsed = !leftCollapsed">{{ leftCollapsed ? "»" : "«" }}</button>
@@ -33,7 +35,7 @@
           :aria-label="context.i18n.t(rightCollapsed ? 'reactWorkbench.shell.right.expand' : 'reactWorkbench.shell.right.collapse')"
           @click="rightCollapsed = !rightCollapsed">{{ rightCollapsed ? "«" : "»" }}</button>
       </div>
-      <WorkbenchViewportTools v-if="showDefaultToolbar" :context="context"
+      <WorkbenchViewportTools v-if="!presentationMode && showDefaultToolbar" :context="context"
         :marquee-selection-enabled="marqueeSelectionEnabled"
         @toggle-marquee-selection="marqueeSelectionEnabled = !marqueeSelectionEnabled" />
       <EditorViewport
@@ -45,16 +47,17 @@
         :class="viewportClassName ? `ek-workbench__viewport ${viewportClassName}` : 'ek-workbench__viewport'"
         @runtime-ready="emit('runtimeReady', $event)"
       />
-      <div v-if="context.model.hierarchy.totalCount === 0" class="ek-workbench__empty-viewport">
+      <div v-if="!presentationMode && context.model.hierarchy.totalCount === 0" class="ek-workbench__empty-viewport">
         <strong>{{ context.i18n.t("reactWorkbench.shell.empty.title") }}</strong>
         <p>{{ context.i18n.t("reactWorkbench.shell.empty.description") }}</p>
       </div>
-      <DataPreviewControls :context="context" />
-      <div v-if="objectOperationNotice" class="ek-workbench__object-operation-notice" role="status">
+      <DataPreviewControls v-if="!presentationMode" :context="context" />
+      <div v-if="!presentationMode && objectOperationNotice" class="ek-workbench__object-operation-notice" role="status">
         <span>{{ objectOperationNotice }}</span>
         <button type="button" :aria-label="context.i18n.t('reactWorkbench.nodeOperation.dismiss')" @click="objectOperationNotice = null">{{ context.i18n.t("reactWorkbench.nodeOperation.dismiss") }}</button>
       </div>
       <DataDetailCard
+        v-if="!presentationMode"
         :context="context"
         :focus-field="dataFieldFocus?.nodeId === context.selection.nodeId ? dataFieldFocus : null"
       />
@@ -62,7 +65,7 @@
         <slot name="viewportOverlay" v-bind="context" />
       </div>
     </section>
-    <aside :id="`${panelId}-left`" :hidden="leftCollapsed" class="ek-workbench__side-panel" :aria-label="context.i18n.t('reactWorkbench.shell.projectPanel.label')">
+    <aside v-if="!presentationMode" :id="`${panelId}-left`" :hidden="leftCollapsed" class="ek-workbench__side-panel" :aria-label="context.i18n.t('reactWorkbench.shell.projectPanel.label')">
       <slot v-if="$slots.leftPanel" name="leftPanel" v-bind="context" />
       <slot v-else-if="$slots.sidePanel" name="sidePanel" v-bind="context" />
       <WorkbenchLeftPanel
@@ -78,11 +81,11 @@
       />
     </aside>
 
-    <WorkbenchPanelResize v-if="desktop && !leftCollapsed" side="left" :panel-id="`${panelId}-left`"
+    <WorkbenchPanelResize v-if="!presentationMode && desktop && !leftCollapsed" side="left" :panel-id="`${panelId}-left`"
       :label="context.i18n.t('reactWorkbench.shell.left.resize')" :width="leftWidth" :minimum="220" :maximum="maximum" @resize="setLeftWidth" />
-    <WorkbenchPanelResize v-if="desktop && !rightCollapsed" side="right" :panel-id="`${panelId}-right`"
+    <WorkbenchPanelResize v-if="!presentationMode && desktop && !rightCollapsed" side="right" :panel-id="`${panelId}-right`"
       :label="context.i18n.t('reactWorkbench.shell.right.resize')" :width="rightWidth" :minimum="260" :maximum="maximum" @resize="setRightWidth" />
-    <aside :id="`${panelId}-right`" :hidden="rightCollapsed" class="ek-workbench__right-panel" :aria-label="context.i18n.t('reactWorkbench.shell.inspectorPanel.label')">
+    <aside v-if="!presentationMode" :id="`${panelId}-right`" :hidden="rightCollapsed" class="ek-workbench__right-panel" :aria-label="context.i18n.t('reactWorkbench.shell.inspectorPanel.label')">
       <slot v-if="$slots.rightPanel" name="rightPanel" v-bind="context" />
       <InspectorView
         v-else
@@ -102,7 +105,7 @@
       />
     </aside>
 
-    <footer class="ek-workbench__status" :aria-label="context.i18n.t('reactWorkbench.shell.status.label')">
+    <footer v-if="!presentationMode" class="ek-workbench__status" :aria-label="context.i18n.t('reactWorkbench.shell.status.label')">
       <slot v-if="$slots.status" name="status" v-bind="context" />
       <WorkbenchStatusBar v-else ref="statusBar" :context="context" @locate="locateProblem" />
     </footer>
@@ -110,7 +113,7 @@
 </template>
 
 <script setup lang="ts">
-import { computed, getCurrentInstance, onBeforeUnmount, onMounted, ref, toRef, useId } from "vue";
+import { computed, getCurrentInstance, onBeforeUnmount, onMounted, ref, toRef, useId, watch } from "vue";
 import { buildWorkbenchModel, resolveEditorShortcut, type EditorAction, type EditorRuntimeOptions, type Problem } from "@ek-aiot/3d-editor-core";
 import { useWorkbench, type ResolvedWorkbenchContext } from "../composables/use-workbench";
 import { useDataDisplayRealtime } from "../composables/use-data-display-realtime";
@@ -237,6 +240,21 @@ const currentRuntime = computed(() => workbench.runtime.value);
 const rootClassName = computed(() => props.class ? `ek-workbench ${props.class}` : "ek-workbench");
 const interactions = computed(() => !hasProp("interactions") || props.interactions === undefined ? DEFAULT_WORKBENCH_INTERACTIONS : props.interactions);
 const marqueeSelectionEnabled = ref(false);
+const presentationMode = ref(false);
+watch(currentRuntime, (runtime, _previous, onCleanup) => {
+  if (!runtime) return;
+  runtime.setPresentationMode?.(presentationMode.value);
+  const unsubscribe = runtime.subscribePresentationMode?.(() => {
+    presentationMode.value = Boolean(runtime.isPresentationMode?.());
+  });
+  onCleanup(() => {
+    unsubscribe?.();
+    runtime.setPresentationMode?.(false);
+  });
+}, { immediate: true });
+watch(presentationMode, (enabled) => {
+  currentRuntime.value?.setPresentationMode?.(enabled);
+});
 const resolvedInteractions = computed(() =>
   interactions.value === DEFAULT_WORKBENCH_INTERACTIONS
     ? { ...DEFAULT_WORKBENCH_INTERACTIONS, marqueeSelection: marqueeSelectionEnabled.value }
@@ -351,6 +369,7 @@ function kebabCase(value: string): string {
 
 function onKeyDown(event: KeyboardEvent): void {
   if (event.defaultPrevented || event.isComposing || event.keyCode === 229) return;
+  if (presentationMode.value) return;
   // The teleported menu handles its own keys. Pointer entry can also leave focus on its trigger.
   if (event.target instanceof Element && event.target.closest('[aria-haspopup="menu"][data-state="open"]')) return;
   const resolution = resolveEditorShortcut({

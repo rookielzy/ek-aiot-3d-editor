@@ -1,9 +1,9 @@
 import { act, fireEvent, waitFor, within } from "@testing-library/react";
-import { BoxGeometry, Group, Mesh, MeshBasicMaterial } from "three";
+import { BoxGeometry, Group, Mesh, MeshBasicMaterial, Vector3 } from "three";
 import { expect } from "vitest";
 import {
   AssetResolverBridge, attachGlbImportManifestMetadata, createEditor, createGlbImportManifest,
-  type Editor, type GltfLoaderAdapter, type RendererLike, type SupportedLocale
+  type Editor, type GltfLoaderAdapter, type NodeMotion, type RendererLike, type SupportedLocale
 } from "@ek-aiot/3d-editor-core";
 
 export async function verifyWorkbenchNodeMotion(
@@ -62,17 +62,25 @@ export async function verifyWorkbenchNodeMotion(
       tab: "Motion",
       add: "Add continuous spin",
       addPingPong: "Add ping-pong translation",
+      addFixedRotation: "Add fixed-angle rotation",
       kind: "Motion type",
+      localAxis: "Local axis",
       parentAxis: "Parent axis",
       speed: "Speed (°/s)",
+      degrees: "Target angle (°)",
       distance: "Distance (units)",
       duration: "One-way duration (s)",
+      fixedDuration: "Duration (s)",
+      easing: "Easing",
+      invalidDegrees: "Enter a finite, nonzero target angle. Use a negative value to rotate in the opposite direction.",
       invalidDistance: "Enter a finite, nonzero distance. Use a negative value to move in the opposite direction.",
       invalidDuration: "Enter a finite duration greater than zero.",
       preview: "Preview",
       stop: "Stop",
       transform: "Transform",
       remove: "Remove",
+      enterPresentation: "Presentation mode",
+      exitPresentation: "Exit presentation",
       missing: "The GLB target could not be resolved for preview."
     }
     : {
@@ -80,17 +88,25 @@ export async function verifyWorkbenchNodeMotion(
       tab: "动效",
       add: "添加持续自转",
       addPingPong: "添加往返移动",
+      addFixedRotation: "添加定角旋转",
       kind: "动效类型",
+      localAxis: "局部轴",
       parentAxis: "父级轴",
       speed: "转速 (°/秒)",
+      degrees: "目标角度 (°)",
       distance: "位移 (场景单位)",
       duration: "单程时长 (秒)",
+      fixedDuration: "时长 (秒)",
+      easing: "缓动",
+      invalidDegrees: "请输入有限的非零目标角度。负值表示反方向旋转。",
       invalidDistance: "请输入有限的非零位移。负值表示沿该轴反方向移动。",
-      invalidDuration: "请输入有限且大于零的单程时长。",
+      invalidDuration: "请输入有限且大于零的时长。",
       preview: "预览",
       stop: "停止",
       transform: "变换",
       remove: "移除",
+      enterPresentation: "展示模式",
+      exitPresentation: "退出展示",
       missing: "无法解析 GLB 子节点，暂时无法预览。"
     };
   try {
@@ -109,8 +125,10 @@ export async function verifyWorkbenchNodeMotion(
     const combobox = (name: string) => motion.getByRole<HTMLElement>("combobox", { name, exact: true });
     const numberInput = (name: string) => motion.getByRole<HTMLInputElement>("spinbutton", { name, exact: true });
     const speed = () => numberInput(labels.speed);
+    const degrees = () => numberInput(labels.degrees);
     const distance = () => numberInput(labels.distance);
     const duration = () => numberInput(labels.duration);
+    const fixedDuration = () => numberInput(labels.fixedDuration);
     fireEvent.click(button(labels.add));
     await waitFor(() => expect(speed().value).toBe("90"));
 
@@ -204,16 +222,92 @@ export async function verifyWorkbenchNodeMotion(
     fireEvent.click(motionTab);
     await waitFor(() => expect(distance().disabled).toBe(false));
 
-    // Unresolved GLB target retains its saved motion and can be removed; ping-pong can also be added directly.
-    fireEvent.click(tree.getByRole("treeitem", { name: "Missing blade" }));
-    await waitFor(() => expect(speed().value).toBe("30"));
-    await motion.findByText(labels.missing);
-    expect(button(labels.preview).disabled).toBe(true);
-    fireEvent.click(button(labels.remove));
+    // Switch to fixed-angle rotation, validate fields (axis, target angle, duration, easing), preview & stop.
+    await selectOption(combobox(labels.kind), "fixed-rotation");
+    await waitFor(() => expect(degrees().value).toBe("90"));
+    expect(fixedDuration().value).toBe("1");
+    expect(editor.getSnapshot().nodes[bladeId]).toHaveProperty("motion", {
+      kind: "fixed-rotation",
+      axis: "y",
+      degrees: 90,
+      durationSeconds: 1,
+      easing: "ease-in-out"
+    });
+    fireEvent.input(degrees(), { target: { value: "0" } });
+    fireEvent.keyDown(degrees(), { key: "Enter" });
+    expect((await motion.findByRole("alert")).textContent).toBe(labels.invalidDegrees);
+    expect(editor.getSnapshot().nodes[bladeId]).toHaveProperty("motion.degrees", 90);
+    fireEvent.input(degrees(), { target: { value: "-90" } });
+    fireEvent.keyDown(degrees(), { key: "Enter" });
+    await waitFor(() => expect(editor.getSnapshot().nodes[bladeId]).toHaveProperty("motion.degrees", -90));
+    fireEvent.input(degrees(), { target: { value: "90" } });
+    fireEvent.keyDown(degrees(), { key: "Enter" });
+    await waitFor(() => expect(editor.getSnapshot().nodes[bladeId]).toHaveProperty("motion.degrees", 90));
+    fireEvent.input(fixedDuration(), { target: { value: "1.5" } });
+    fireEvent.keyDown(fixedDuration(), { key: "Enter" });
+    await waitFor(() => expect(editor.getSnapshot().nodes[bladeId]).toHaveProperty("motion.durationSeconds", 1.5));
+    await selectOption(combobox(labels.easing), "ease-out");
+    await selectOption(combobox(labels.localAxis), "z");
+    await waitFor(() => expect(editor.getSnapshot().nodes[bladeId]).toHaveProperty("motion", {
+      kind: "fixed-rotation",
+      axis: "z",
+      degrees: 90,
+      durationSeconds: 1.5,
+      easing: "ease-out"
+    }));
+    fireEvent.click(button(labels.preview));
+    await waitFor(() => expect(button(labels.stop).disabled).toBe(false));
+    expect(degrees().disabled).toBe(true);
+    expect(fixedDuration().disabled).toBe(true);
+    fireEvent.click(button(labels.stop));
+    await waitFor(() => expect(degrees().disabled).toBe(false));
+
+    // Enter presentation mode from the toolbar: edit controls hide, runtime enters presentation mode, and exit restores them.
+    const snapshotBeforePresentation = editor.getSnapshot();
+    const enterButton = ui.getByRole("button", { name: labels.enterPresentation, exact: true });
+    fireEvent.click(enterButton);
+    await waitFor(() => expect(editor.getRuntime()?.isPresentationMode?.()).toBe(true));
+    expect(ui.queryByRole("complementary", { name: labels.inspector, exact: true })).toBeNull();
+    expect(ui.queryByRole("tree")).toBeNull();
+    // Dragging the viewport in presentation mode does not trigger or mutate selection.
+    fireEvent.pointerDown(canvas, { clientX: 120, clientY: 120, button: 0, pointerId: 2 });
+    fireEvent.pointerMove(canvas, { clientX: 160, clientY: 120, button: 0, buttons: 1, pointerId: 2 });
+    fireEvent.pointerUp(canvas, { clientX: 160, clientY: 120, button: 0, pointerId: 2 });
+    // Clicking the door in presentation mode leaves durable snapshot untouched.
+    fireEvent.pointerDown(canvas, { clientX: 120, clientY: 120, button: 0, pointerId: 3 });
+    fireEvent.pointerUp(canvas, { clientX: 120, clientY: 120, button: 0, pointerId: 3 });
+    expect(editor.getSnapshot()).toBe(snapshotBeforePresentation);
+    const exitButton = ui.getByRole("button", { name: labels.exitPresentation, exact: true });
+    fireEvent.click(exitButton);
+    await waitFor(() => expect(editor.getRuntime()?.isPresentationMode?.()).toBe(false));
+    expect(ui.getByRole("complementary", { name: labels.inspector, exact: true })).toBeTruthy();
+    expect(ui.getByRole("tree")).toBeTruthy();
+    expect(editor.getSnapshot()).toBe(snapshotBeforePresentation);
+
+    // Unresolved GLB target retains its saved motion and can be removed; fixed-rotation and ping-pong can be added directly.
+    const treeAfterExit = within(ui.getByRole("tree"));
+    fireEvent.click(treeAfterExit.getByRole("treeitem", { name: "Missing blade" }));
+    const inspectorAfterExit = within(ui.getByRole("complementary", { name: labels.inspector, exact: true }));
+    fireEvent.click(await inspectorAfterExit.findByRole("tab", { name: labels.tab, exact: true }));
+    const motionAfterExit = within(await inspectorAfterExit.findByRole("tabpanel", { name: labels.tab, exact: true }));
+    await waitFor(() => expect(motionAfterExit.getByRole<HTMLInputElement>("spinbutton", { name: labels.speed, exact: true }).value).toBe("30"));
+    await motionAfterExit.findByText(labels.missing);
+    expect(motionAfterExit.getByRole<HTMLButtonElement>("button", { name: labels.preview, exact: true }).disabled).toBe(true);
+    fireEvent.click(motionAfterExit.getByRole("button", { name: labels.remove, exact: true }));
     await waitFor(() => expect(editor.getSnapshot().nodes[missingId]).not.toHaveProperty("motion"));
-    fireEvent.click(button(labels.addPingPong));
-    await waitFor(() => expect(distance().value).toBe("1"));
-    expect(duration().value).toBe("2");
+    fireEvent.click(motionAfterExit.getByRole("button", { name: labels.addFixedRotation, exact: true }));
+    await waitFor(() => expect(editor.getSnapshot().nodes[missingId]).toHaveProperty("motion", {
+      kind: "fixed-rotation",
+      axis: "y",
+      degrees: 90,
+      durationSeconds: 1,
+      easing: "ease-in-out"
+    }));
+    fireEvent.click(motionAfterExit.getByRole("button", { name: labels.remove, exact: true }));
+    await waitFor(() => expect(editor.getSnapshot().nodes[missingId]).not.toHaveProperty("motion"));
+    fireEvent.click(motionAfterExit.getByRole("button", { name: labels.addPingPong, exact: true }));
+    await waitFor(() => expect(motionAfterExit.getByRole<HTMLInputElement>("spinbutton", { name: labels.distance, exact: true }).value).toBe("1"));
+    expect(motionAfterExit.getByRole<HTMLInputElement>("spinbutton", { name: labels.duration, exact: true }).value).toBe("2");
     expect(editor.getSnapshot().nodes[missingId]).toHaveProperty("motion", {
       kind: "ping-pong-translation",
       axis: "x",
@@ -221,10 +315,11 @@ export async function verifyWorkbenchNodeMotion(
       durationSeconds: 2
     });
     expect(editor.getSnapshot().nodes[bladeId]).toHaveProperty("motion", {
-      kind: "ping-pong-translation",
+      kind: "fixed-rotation",
       axis: "z",
-      distance: -1.5,
-      durationSeconds: 1.5
+      degrees: 90,
+      durationSeconds: 1.5,
+      easing: "ease-out"
     });
   } finally {
     view.unmount();
@@ -237,4 +332,168 @@ function glbMetadata(names: string[]) {
   return attachGlbImportManifestMetadata(undefined, createGlbImportManifest({
     gltf: { parser: { json: { scenes: [{ nodes: names.map((_, index) => index) }], nodes: names.map((name) => ({ name })) } } }
   }));
+}
+
+export function createDoorProjectPackage(): {
+  packageBytes: Uint8Array;
+  doorLeafId: string;
+  spinNodeId: string;
+  pingPongNodeId: string;
+  legacyPackageBytes: Uint8Array;
+} {
+  const doorAuthor = createEditor();
+  const doorPayload = new Uint8Array([103, 108, 84, 70]);
+  doorAuthor.dispatch({
+    type: "import-glb",
+    objectId: "door",
+    name: "Door",
+    expandImportedTargets: true,
+    asset: { id: "door-asset", source: doorPayload, metadata: glbMetadata(["DoorLeaf", "DoorFrame"]) }
+  });
+  const doorLeafId = Object.values(doorAuthor.getSnapshot().nodes).find((node) => node.name === "DoorLeaf")!.id;
+  const doorMotion: NodeMotion = {
+    kind: "fixed-rotation",
+    axis: "y",
+    degrees: 90,
+    durationSeconds: 0.2,
+    easing: "ease-in-out"
+  };
+  expect(doorAuthor.dispatch({ type: "set-node-motion", nodeId: doorLeafId, motion: doorMotion }).ok).toBe(true);
+  const doorExport = doorAuthor.exportProject();
+  expect(doorExport.ok).toBe(true);
+  const packageBytes = new Uint8Array(doorExport.packageBytes!);
+  doorAuthor.dispose();
+
+  const legacyAuthor = createEditor();
+  legacyAuthor.dispatch({
+    type: "import-glb",
+    objectId: "machine",
+    name: "Machine",
+    expandImportedTargets: true,
+    asset: { id: "machine-asset", source: doorPayload, metadata: glbMetadata(["Blade", "Carriage"]) }
+  });
+  const spinNodeId = Object.values(legacyAuthor.getSnapshot().nodes).find((node) => node.name === "Blade")!.id;
+  const pingPongNodeId = Object.values(legacyAuthor.getSnapshot().nodes).find((node) => node.name === "Carriage")!.id;
+  expect(legacyAuthor.dispatch({
+    type: "set-node-motion",
+    nodeId: spinNodeId,
+    motion: { kind: "continuous-spin", axis: "y", degreesPerSecond: 90 }
+  }).ok).toBe(true);
+  expect(legacyAuthor.dispatch({
+    type: "set-node-motion",
+    nodeId: pingPongNodeId,
+    motion: { kind: "ping-pong-translation", axis: "x", distance: 1, durationSeconds: 1 }
+  }).ok).toBe(true);
+  const legacyExport = legacyAuthor.exportProject();
+  expect(legacyExport.ok).toBe(true);
+  const legacyPackageBytes = new Uint8Array(legacyExport.packageBytes!);
+  legacyAuthor.dispose();
+
+  return { packageBytes, doorLeafId, spinNodeId, pingPongNodeId, legacyPackageBytes };
+}
+
+export async function verifyWorkbenchPresentationRoundtrip(
+  locale: SupportedLocale,
+  mountWorkbench: (props: {
+    editor: Editor;
+    resolver: AssetResolverBridge;
+    loader: GltfLoaderAdapter;
+    rendererFactory(container: HTMLElement): RendererLike;
+    defaultLocale: SupportedLocale;
+  }, host: HTMLElement) => { unmount(): void }
+) {
+  window.localStorage.removeItem("ek-aiot.workbench.locale");
+  const { packageBytes, doorLeafId, spinNodeId, pingPongNodeId, legacyPackageBytes } = createDoorProjectPackage();
+  const editor = createEditor();
+  expect(editor.importProject(packageBytes).ok).toBe(true);
+  const host = document.createElement("div");
+  document.body.append(host);
+  const view = mountWorkbench({
+    editor,
+    resolver: new AssetResolverBridge((asset) => ({ uri: `/${asset.id}.glb` })),
+    loader: {
+      load: async () => {
+        const model = new Group();
+        const leaf = new Mesh(new BoxGeometry(1.5, 2, 0.2), new MeshBasicMaterial());
+        leaf.name = "DoorLeaf";
+        const frame = new Mesh(new BoxGeometry(0.2, 2, 0.2), new MeshBasicMaterial());
+        frame.name = "DoorFrame";
+        frame.position.set(3, 0, 0);
+        model.add(leaf, frame);
+        return model;
+      }
+    },
+    rendererFactory: (container) => {
+      container.getBoundingClientRect = () => new DOMRect(0, 0, 240, 240);
+      Object.defineProperty(container, "clientWidth", { configurable: true, value: 240 });
+      Object.defineProperty(container, "clientHeight", { configurable: true, value: 240 });
+      const canvas = container.ownerDocument.createElement("canvas");
+      Object.defineProperty(canvas, "clientWidth", { configurable: true, value: 240 });
+      Object.defineProperty(canvas, "clientHeight", { configurable: true, value: 240 });
+      canvas.setPointerCapture = () => {};
+      canvas.releasePointerCapture = () => {};
+      return { domElement: canvas, setSize() {}, render() {}, dispose() {} };
+    },
+    defaultLocale: locale
+  }, host);
+  const labels = locale === "en"
+    ? {
+      inspector: "Scene inspector",
+      enterPresentation: "Presentation mode",
+      exitPresentation: "Exit presentation"
+    }
+    : {
+      inspector: "场景检查器",
+      enterPresentation: "展示模式",
+      exitPresentation: "退出展示"
+    };
+
+  try {
+    const ui = within(host);
+    await waitFor(() => expect(editor.getRuntime()?.getNodeMotionPreviewState?.(doorLeafId)).toBe("ready"));
+    const runtime = editor.getRuntime()!;
+    const leaf = runtime.getNodeTarget(doorLeafId)!;
+    const baseQuat = leaf.quaternion.clone();
+    const snapshotBefore = editor.getSnapshot();
+    const canvas = host.querySelector("canvas")!;
+
+    // Edit controls are available in edit mode.
+    expect(ui.getByRole("complementary", { name: labels.inspector, exact: true })).toBeTruthy();
+
+    // Enter presentation mode, verify edit controls hide, drag does not trigger, click opens door to 90° and holds.
+    fireEvent.click(ui.getByRole("button", { name: labels.enterPresentation, exact: true }));
+    await waitFor(() => expect(runtime.isPresentationMode?.()).toBe(true));
+    expect(ui.queryByRole("complementary", { name: labels.inspector, exact: true })).toBeNull();
+
+    // Camera drag must not open the door.
+    fireEvent.pointerDown(canvas, { clientX: 120, clientY: 120, button: 0, pointerId: 1 });
+    fireEvent.pointerMove(canvas, { clientX: 165, clientY: 120, button: 0, buttons: 1, pointerId: 1 });
+    fireEvent.pointerUp(canvas, { clientX: 165, clientY: 120, button: 0, pointerId: 1 });
+    expect(leaf.quaternion.angleTo(baseQuat) * (180 / Math.PI)).toBeLessThan(0.5);
+
+    // Click the door to play 90° rotation and hold open.
+    fireEvent.pointerDown(canvas, { clientX: 120, clientY: 120, button: 0, pointerId: 2 });
+    fireEvent.pointerUp(canvas, { clientX: 120, clientY: 120, button: 0, pointerId: 2 });
+    await waitFor(() => {
+      expect(new Vector3(1, 0, 0).applyQuaternion(leaf.quaternion).z).toBeCloseTo(-1, 1);
+    }, { timeout: 3000 });
+    expect(editor.getSnapshot()).toBe(snapshotBefore);
+
+    // Exit presentation mode restores base pose and edit controls.
+    fireEvent.click(ui.getByRole("button", { name: labels.exitPresentation, exact: true }));
+    await waitFor(() => expect(runtime.isPresentationMode?.()).toBe(false));
+    expect(leaf.quaternion.equals(baseQuat)).toBe(true);
+    expect(ui.getByRole("complementary", { name: labels.inspector, exact: true })).toBeTruthy();
+
+    // Legacy continuous-spin and ping-pong-translation projects still import and remain previewable.
+    act(() => {
+      expect(editor.importProject(legacyPackageBytes).ok).toBe(true);
+    });
+    expect(editor.getSnapshot().nodes[spinNodeId]).toHaveProperty("motion.kind", "continuous-spin");
+    expect(editor.getSnapshot().nodes[pingPongNodeId]).toHaveProperty("motion.kind", "ping-pong-translation");
+  } finally {
+    view.unmount();
+    editor.dispose();
+    host.remove();
+  }
 }

@@ -1,6 +1,6 @@
 import { render } from "@testing-library/react";
 import { it } from "vitest";
-import { verifyWorkbenchNodeMotion } from "../../test/workbench-node-motion";
+import { verifyWorkbenchNodeMotion, verifyWorkbenchPresentationRoundtrip } from "../../test/workbench-node-motion";
 import { EditorWorkbench } from "../src/components/EditorWorkbench";
 import { selectInspectorOption } from "./support/inspector-controls";
 
@@ -9,5 +9,12 @@ it("authors, switches, and stops node motion in the React Workbench", async () =
     "en",
     (props, host) => render(<EditorWorkbench {...props} />, { container: host }),
     (trigger, value) => selectInspectorOption(trigger, value)
+  );
+});
+
+it("restores a door .ek3d project and plays click-to-open in React presentation mode", async () => {
+  await verifyWorkbenchPresentationRoundtrip(
+    "en",
+    (props, host) => render(<EditorWorkbench {...props} />, { container: host })
   );
 });

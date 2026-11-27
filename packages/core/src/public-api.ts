@@ -796,8 +796,8 @@ export {
   buildTransformSection
 } from "./inspector/transform";
 export { createEmptySnapshot, createTransform } from "./snapshot/defaults";
-export type { ContinuousSpinMotion, NodeMotion, NodeMotionAxis, NodeMotionKind, PingPongTranslationMotion } from "./snapshot/node-motion";
-export { createDefaultNodeMotion, DEFAULT_NODE_MOTION, NODE_MOTION_KINDS } from "./snapshot/node-motion";
+export type { ContinuousSpinMotion, FixedRotationMotion, NodeMotion, NodeMotionAxis, NodeMotionEasing, NodeMotionKind, PingPongTranslationMotion } from "./snapshot/node-motion";
+export { createDefaultNodeMotion, DEFAULT_FIXED_ROTATION_MOTION, DEFAULT_NODE_MOTION, NODE_MOTION_EASINGS, NODE_MOTION_KINDS } from "./snapshot/node-motion";
 export type { NodeMotionFieldId } from "./inspector/node-motion";
 export {
   buildNodeMotionFields,

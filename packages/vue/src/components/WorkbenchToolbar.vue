@@ -16,6 +16,14 @@
       <span class="ek-workbench__toolbar-status-label">{{ t("reactWorkbench.toolbar.status.label") }}</span>
       {{ projectStatusLabel }}
     </span>
+    <button
+      type="button"
+      :class="['ek-workbench__command-button', { 'ek-workbench__command-button--primary': presentationMode }]"
+      :aria-pressed="presentationMode"
+      @click="emit('togglePresentationMode')"
+    >
+      {{ t(presentationMode ? "reactWorkbench.toolbar.presentation.exit" : "reactWorkbench.toolbar.presentation.enter") }}
+    </button>
     <label v-if="showLocaleSwitcher" class="ek-workbench__locale-switcher">
       <span>{{ t("reactWorkbench.toolbar.locale.switch.label") }}</span>
       <select
@@ -62,10 +70,12 @@ const props = defineProps<{
   context: ResolvedWorkbenchContext;
   showLocaleSwitcher?: boolean;
   localeSwitcherDisabled?: boolean;
+  presentationMode?: boolean;
 }>();
 
 const emit = defineEmits<{
   projectProblems: [problems: Problem[]];
+  togglePresentationMode: [];
 }>();
 
 const fileInput = ref<HTMLInputElement | null>(null);
@@ -75,6 +85,7 @@ const projectStatus = ref<ProjectActionStatus>({
 });
 const showLocaleSwitcher = computed(() => props.showLocaleSwitcher ?? true);
 const localeSwitcherDisabled = computed(() => props.localeSwitcherDisabled ?? false);
+const presentationMode = computed(() => props.presentationMode ?? false);
 const nextLocale = computed(() => props.context.i18n.locale === "en" ? "zh-CN" : "en");
 const t = (message: Parameters<ResolvedWorkbenchContext["i18n"]["t"]>[0], values?: WorkbenchMessageValues) => props.context.i18n.t(message, values);
 const projectStatusLabel = computed(() => projectStatus.value.message

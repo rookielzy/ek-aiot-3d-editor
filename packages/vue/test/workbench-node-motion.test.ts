@@ -1,7 +1,7 @@
 import { DOMWrapper, mount } from "@vue/test-utils";
 import { markRaw } from "vue";
 import { it } from "vitest";
-import { verifyWorkbenchNodeMotion } from "../../test/workbench-node-motion";
+import { verifyWorkbenchNodeMotion, verifyWorkbenchPresentationRoundtrip } from "../../test/workbench-node-motion";
 import EditorWorkbench from "../src/components/EditorWorkbench.vue";
 import { selectInspectorOption } from "./support/inspector-controls";
 
@@ -11,5 +11,13 @@ it("authors, switches, and stops node motion in the Vue Workbench", async () => 
     (props, host) =>
       mount(EditorWorkbench, { attachTo: host, props: { ...props, editor: markRaw(props.editor), resolver: markRaw(props.resolver) } }),
     (trigger, value) => selectInspectorOption(new DOMWrapper(trigger), value)
+  );
+});
+
+it("restores a door .ek3d project and plays click-to-open in Vue presentation mode", async () => {
+  await verifyWorkbenchPresentationRoundtrip(
+    "zh-CN",
+    (props, host) =>
+      mount(EditorWorkbench, { attachTo: host, props: { ...props, editor: markRaw(props.editor), resolver: markRaw(props.resolver) } })
   );
 });

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { Vector3 } from "three";
+import { BoxGeometry, Mesh, MeshBasicMaterial, Vector3 } from "three";
 import { GLTFLoader } from "three/examples/jsm/loaders/GLTFLoader.js";
 import { AssetResolverBridge, attachGlbImportManifestMetadata, createEditor, createGlbImportManifest, updateNodeMotionField, type Editor, type NodeMotion } from "../index";
 
@@ -79,6 +79,150 @@ describe("node motion authoring", () => {
     expect(duplicated.snapshot.nodes["slider-copy"]).toHaveProperty("motion", reversed);
     expect(createEditor({ snapshot: JSON.parse(JSON.stringify(editor.serialize())) }).getSnapshot().nodes.slider)
       .toHaveProperty("motion", reversed);
+  });
+
+  it("validates fixed rotation, switches kinds with single undo, and restores through Editor", () => {
+    const editor = createEditor();
+    editor.dispatch({ type: "import-glb", objectId: "door", asset: { id: "door-asset" } });
+    const spin: NodeMotion = { kind: "continuous-spin", axis: "y", degreesPerSecond: 90 };
+    const doorOpen: NodeMotion = { kind: "fixed-rotation", axis: "y", degrees: 90, durationSeconds: 1, easing: "ease-in-out" };
+    const doorReverse: NodeMotion = { kind: "fixed-rotation", axis: "z", degrees: -120, durationSeconds: 2.5, easing: "ease-out" };
+
+    expect(editor.dispatch({ type: "set-node-motion", nodeId: "door", motion: spin }).ok).toBe(true);
+    expect(editor.dispatch({ type: "set-node-motion", nodeId: "door", motion: doorOpen }).ok).toBe(true);
+    expect(editor.getSnapshot().nodes.door).toHaveProperty("motion", doorOpen);
+    expect(editor.undo().snapshot.nodes.door).toHaveProperty("motion", spin);
+    expect(editor.redo().snapshot.nodes.door).toHaveProperty("motion", doorOpen);
+
+    expect(editor.dispatch({ type: "set-node-motion", nodeId: "door", motion: doorReverse }).ok).toBe(true);
+    expect(updateNodeMotionField(doorReverse, "motion.kind", "fixed-rotation")).toBe(doorReverse);
+    expect(updateNodeMotionField(doorReverse, "motion.degrees", "90")).toEqual({ ...doorReverse, degrees: 90 });
+    expect(updateNodeMotionField(doorReverse, "motion.duration", "1.5")).toEqual({ ...doorReverse, durationSeconds: 1.5 });
+    expect(updateNodeMotionField(doorReverse, "motion.easing", "linear")).toEqual({ ...doorReverse, easing: "linear" });
+    expect(updateNodeMotionField(doorReverse, "motion.degrees", "0")).toBeNull();
+    expect(updateNodeMotionField(doorReverse, "motion.easing", "bounce")).toBeNull();
+
+    const committed = editor.getSnapshot();
+    for (const degrees of [0, NaN, Infinity, -Infinity]) {
+      expect(editor.dispatch({
+        type: "set-node-motion", nodeId: "door", motion: { ...doorReverse, degrees }
+      }).ok).toBe(false);
+    }
+    for (const durationSeconds of [0, -1, NaN, Infinity]) {
+      expect(editor.dispatch({
+        type: "set-node-motion", nodeId: "door", motion: { ...doorReverse, durationSeconds }
+      }).ok).toBe(false);
+    }
+    expect(editor.dispatch({
+      type: "set-node-motion",
+      nodeId: "door",
+      motion: { ...doorReverse, easing: "bounce" as never }
+    }).ok).toBe(false);
+    expect(editor.getSnapshot()).toBe(committed);
+
+    const duplicated = editor.dispatch({ type: "duplicate-objects", objectIds: ["door"], objectIdMap: { door: "door-copy" } });
+    expect(duplicated.ok).toBe(true);
+    expect(duplicated.snapshot.nodes["door-copy"]).toHaveProperty("motion", doorReverse);
+    expect(createEditor({ snapshot: JSON.parse(JSON.stringify(editor.serialize())) }).getSnapshot().nodes.door)
+      .toHaveProperty("motion", doorReverse);
+  });
+
+  it("rotates a GLB door leaf to 90 degrees with easing in edit preview, holds until stopped, and restores base pose", async () => {
+    const gltf = {
+      asset: { version: "2.0" },
+      scenes: [{ nodes: [0, 1] }],
+      nodes: [
+        { name: "DoorLeaf", translation: [0.5, 0, 0] },
+        { name: "DoorFrame", translation: [0, 0, 0] }
+      ]
+    };
+    const glb = encodeGlb(gltf);
+    const manifest = createGlbImportManifest({ gltf: { parser: { json: gltf } } });
+    const editor = createEditor();
+    const reopened = createEditor();
+    const { frames, mount, frame } = createMotionRuntimeHarness(glb, "/door.glb");
+    try {
+      editor.dispatch({
+        type: "import-glb", objectId: "door", expandImportedTargets: true,
+        asset: { id: "door-asset", source: glb, metadata: attachGlbImportManifestMetadata(undefined, manifest) }
+      });
+      const leafId = Object.values(editor.getSnapshot().nodes).find((node) => node.name === "DoorLeaf")!.id;
+      const frameId = Object.values(editor.getSnapshot().nodes).find((node) => node.name === "DoorFrame")!.id;
+      const motion: NodeMotion = { kind: "fixed-rotation", axis: "y", degrees: 90, durationSeconds: 2, easing: "ease-in-out" };
+      editor.dispatch({ type: "set-node-motion", nodeId: leafId, motion });
+      const runtime = mount(editor);
+      runtime.pickNode(leafId);
+      await runtime.project();
+      const leaf = runtime.getNodeTarget(leafId)!;
+      const frameObj = runtime.getNodeTarget(frameId)!;
+      const baseQuat = leaf.quaternion.clone();
+      const framePose = frameObj.matrix.clone();
+      frame(100);
+      expect(frames.size).toBe(0);
+
+      const snapshot = editor.getSnapshot();
+      const history = editor.getHistoryState();
+      expect(runtime.startNodeMotionPreview?.(leafId)).toBe(true);
+      frame(1000);
+      expect(leaf.quaternion.equals(baseQuat)).toBe(true);
+
+      // Quarter way (0.5s / 2s): ease-in-out progresses slower than linear (22.5 deg).
+      frame(1500);
+      const quarterDeg = leaf.quaternion.angleTo(baseQuat) * (180 / Math.PI);
+      expect(quarterDeg).toBeGreaterThan(0);
+      expect(quarterDeg).toBeLessThan(22.5);
+
+      // Halfway (1s / 2s): ease-in-out is at 45 deg.
+      frame(2000);
+      expect(leaf.quaternion.angleTo(baseQuat) * (180 / Math.PI)).toBeCloseTo(45, 3);
+
+      // Completed (2s / 2s): reaches 90 deg, holds, stops scheduling rAF while staying in playing preview state.
+      frame(3000);
+      expect(new Vector3(1, 0, 0).applyQuaternion(leaf.quaternion).z).toBeCloseTo(-1);
+      expect(new Vector3(1, 0, 0).applyQuaternion(leaf.quaternion).x).toBeCloseTo(0);
+      expect(frameObj.matrix).toEqual(framePose);
+      expect(frames.size).toBe(0);
+      expect(runtime.getNodeMotionPreviewState?.(leafId)).toBe("playing");
+      expect(editor.dispatch({ type: "set-node-transform", nodeId: leafId, transform: { rotation: [0, 0.5, 0] } }).ok).toBe(false);
+      expect(editor.dispatch({ type: "set-node-motion", nodeId: leafId, motion: null }).ok).toBe(false);
+
+      // Exporting during preview still preserves the edit base pose and motion config.
+      const exported = editor.exportProject();
+      expect(exported.ok).toBe(true);
+      expect(reopened.importProject(exported.packageBytes!).ok).toBe(true);
+      expect(reopened.getSnapshot().nodes[leafId]).toMatchObject({ motion });
+      expect(reopened.getSnapshot().nodes[leafId]).not.toHaveProperty("transform");
+      expect(editor.getSnapshot()).toBe(snapshot);
+      expect(editor.getHistoryState()).toEqual(history);
+
+      // Stopping restores base pose cleanly.
+      runtime.stopNodeMotionPreview?.();
+      expect(leaf.quaternion.equals(baseQuat)).toBe(true);
+      expect(runtime.getNodeMotionPreviewState?.(leafId)).toBe("ready");
+      frame(3016);
+      expect(frames.size).toBe(0);
+
+      // Verify linear, ease-in, and ease-out curves at the midpoint (1s / 2s).
+      for (const [easing, check] of [
+        ["linear", (deg: number) => expect(deg).toBeCloseTo(45, 3)],
+        ["ease-in", (deg: number) => { expect(deg).toBeGreaterThan(0); expect(deg).toBeLessThan(30); }],
+        ["ease-out", (deg: number) => { expect(deg).toBeGreaterThan(60); expect(deg).toBeLessThan(90); }]
+      ] as const) {
+        expect(editor.dispatch({ type: "set-node-motion", nodeId: leafId, motion: { ...motion, easing } }).ok).toBe(true);
+        await runtime.project();
+        frame(4000);
+        expect(runtime.startNodeMotionPreview?.(leafId)).toBe(true);
+        frame(5000);
+        frame(6000);
+        check(leaf.quaternion.angleTo(baseQuat) * (180 / Math.PI));
+        runtime.stopNodeMotionPreview?.();
+        expect(leaf.quaternion.equals(baseQuat)).toBe(true);
+        frame(6016);
+      }
+    } finally {
+      editor.dispose();
+      reopened.dispose();
+    }
   });
 
   it("spins a GLB blade around its local axis and restores the base pose on preview exit", async () => {
@@ -339,6 +483,204 @@ describe("node motion authoring", () => {
       expect(freshCarriage.position.x).toBeCloseTo(2);
       expect(freshCarriage.getWorldPosition(new Vector3()).z).toBeCloseTo(-2);
       reopened.dispose();
+      expect(frames.size).toBe(0);
+    } finally {
+      editor.dispose();
+      reopened.dispose();
+    }
+  });
+
+  it("plays click-triggered door rotation in presentation mode, ignores camera drags, and restores base pose on exit", async () => {
+    const gltf = {
+      asset: { version: "2.0" },
+      scenes: [{ nodes: [0, 2] }],
+      nodes: [
+        { name: "DoorLeaf", children: [1] },
+        { name: "DoorPanelMesh" },
+        { name: "DoorFrame", translation: [2, 0, 0] }
+      ]
+    };
+    const glb = encodeGlb(gltf);
+    const manifest = createGlbImportManifest({ gltf: { parser: { json: gltf } } });
+    const editor = createEditor();
+    const reopened = createEditor();
+    const frames = new Map<number, FrameRequestCallback>();
+    let handle = 0;
+    const frame = (time: number) => {
+      expect(frames.size).toBe(1);
+      const pending = [...frames.values()][0];
+      frames.clear();
+      pending(time);
+    };
+    let mountedCanvas: HTMLCanvasElement | null = null;
+    const mountInteractive = (host: Editor) => {
+      const container = document.createElement("div");
+      container.getBoundingClientRect = () => new DOMRect(0, 0, 240, 240);
+      return host.mountRuntime({
+        container,
+        interactions: { camera: true, pointerSelection: true, marqueeSelection: true, selectionVisuals: true, viewportHelpers: true },
+        resolver: new AssetResolverBridge(() => ({ uri: "/door.glb" })),
+        loader: {
+          load: async () => {
+            const scene = (await new GLTFLoader().parseAsync(glb.buffer, "")).scene;
+            const panelNode = scene.getObjectByName("DoorPanelMesh")!;
+            const mesh = new Mesh(new BoxGeometry(1.5, 2, 0.2), new MeshBasicMaterial());
+            mesh.name = panelNode.name;
+            panelNode.parent!.add(mesh);
+            panelNode.parent!.remove(panelNode);
+            return scene;
+          }
+        },
+        rendererFactory: (hostContainer) => {
+          const canvas = hostContainer.ownerDocument.createElement("canvas");
+          canvas.setPointerCapture = () => {};
+          canvas.releasePointerCapture = () => {};
+          mountedCanvas = canvas;
+          return { domElement: canvas, setSize() {}, render() {}, dispose() {} };
+        },
+        scheduleFrame: (callback) => {
+          frames.set(++handle, callback);
+          return handle;
+        },
+        cancelFrame: (id) => { frames.delete(id); }
+      });
+    };
+    try {
+      editor.dispatch({
+        type: "import-glb", objectId: "door", expandImportedTargets: true,
+        asset: { id: "door-asset", source: glb, metadata: attachGlbImportManifestMetadata(undefined, manifest) }
+      });
+      const leafId = Object.values(editor.getSnapshot().nodes).find((node) => node.name === "DoorLeaf")!.id;
+      const motion: NodeMotion = { kind: "fixed-rotation", axis: "y", degrees: 90, durationSeconds: 1, easing: "ease-in-out" };
+      expect(editor.dispatch({ type: "set-node-motion", nodeId: leafId, motion }).ok).toBe(true);
+
+      // Export .ek3d and reopen in a fresh editor before entering presentation mode.
+      const exported = editor.exportProject();
+      expect(exported.ok).toBe(true);
+      expect(reopened.importProject(exported.packageBytes!).ok).toBe(true);
+
+      const runtime = mountInteractive(reopened);
+      await runtime.project();
+      frame(100);
+      expect(frames.size).toBe(0);
+
+      const leaf = runtime.getNodeTarget(leafId)!;
+      const baseQuat = leaf.quaternion.clone();
+      const canvas = mountedCanvas!;
+      const snapshotBefore = reopened.getSnapshot();
+      const historyBefore = reopened.getHistoryState();
+
+      // Enter presentation mode: stops preview eligibility, preserves snapshot/history, subscribes cleanly.
+      const modeEvents: boolean[] = [];
+      const unsubscribe = runtime.subscribePresentationMode?.(() => {
+        modeEvents.push(Boolean(runtime.isPresentationMode?.()));
+      });
+      runtime.setPresentationMode?.(true);
+      expect(runtime.isPresentationMode?.()).toBe(true);
+      expect(modeEvents).toEqual([true]);
+      expect(runtime.startNodeMotionPreview?.(leafId)).toBe(false);
+      frame(200);
+      expect(frames.size).toBe(0);
+
+      // Camera drag across the door (even looping back to the start point) must NOT trigger door opening.
+      canvas.dispatchEvent(new MouseEvent("pointerdown", { clientX: 120, clientY: 120, button: 0, bubbles: true }));
+      canvas.dispatchEvent(new MouseEvent("pointermove", { clientX: 160, clientY: 120, button: 0, buttons: 1, bubbles: true }));
+      canvas.dispatchEvent(new MouseEvent("pointerup", { clientX: 160, clientY: 120, button: 0, bubbles: true }));
+      expect(frames.size).toBe(0);
+      expect(leaf.quaternion.equals(baseQuat)).toBe(true);
+      canvas.dispatchEvent(new MouseEvent("pointerdown", { clientX: 120, clientY: 120, button: 0, bubbles: true }));
+      canvas.dispatchEvent(new MouseEvent("pointermove", { clientX: 150, clientY: 120, button: 0, buttons: 1, bubbles: true }));
+      canvas.dispatchEvent(new MouseEvent("pointermove", { clientX: 120, clientY: 120, button: 0, buttons: 1, bubbles: true }));
+      canvas.dispatchEvent(new MouseEvent("pointerup", { clientX: 120, clientY: 120, button: 0, bubbles: true }));
+      expect(frames.size).toBe(0);
+      expect(leaf.quaternion.equals(baseQuat)).toBe(true);
+
+      // Clean click on the door panel mesh resolves ancestor DoorLeaf and starts opening without selecting it.
+      canvas.dispatchEvent(new MouseEvent("pointerdown", { clientX: 120, clientY: 120, button: 0, bubbles: true }));
+      canvas.dispatchEvent(new MouseEvent("pointerup", { clientX: 120, clientY: 120, button: 0, bubbles: true }));
+      expect(reopened.getSnapshot()).toBe(snapshotBefore);
+      expect(reopened.getHistoryState()).toEqual(historyBefore);
+      expect(reopened.getSnapshot().selection.nodeId).toBeNull();
+
+      // Door opens smoothly to 90 degrees and holds.
+      frame(1000);
+      expect(leaf.quaternion.equals(baseQuat)).toBe(true);
+      frame(1500);
+      expect(leaf.quaternion.angleTo(baseQuat) * (180 / Math.PI)).toBeCloseTo(45, 3);
+      frame(2000);
+      expect(new Vector3(1, 0, 0).applyQuaternion(leaf.quaternion).z).toBeCloseTo(-1);
+      expect(frames.size).toBe(0);
+
+      // Clicking again while held open keeps it open at 90 degrees without snapping back.
+      expect(runtime.triggerPresentationClickFromPointer?.({ clientX: 120, clientY: 120 })).toBe(leafId);
+      expect(new Vector3(1, 0, 0).applyQuaternion(leaf.quaternion).z).toBeCloseTo(-1);
+
+      // Project export during presentation mode still saves edit base pose.
+      const exportedDuringPresentation = reopened.exportProject();
+      expect(exportedDuringPresentation.ok).toBe(true);
+      const checkReopened = createEditor();
+      expect(checkReopened.importProject(exportedDuringPresentation.packageBytes!).ok).toBe(true);
+      expect(checkReopened.getSnapshot().nodes[leafId]).toMatchObject({ motion });
+      expect(checkReopened.getSnapshot().nodes[leafId]).not.toHaveProperty("transform");
+      checkReopened.dispose();
+
+      // Exiting presentation mode restores edit base pose and stops all playback.
+      runtime.setPresentationMode?.(false);
+      expect(runtime.isPresentationMode?.()).toBe(false);
+      expect(modeEvents).toEqual([true, false]);
+      expect(leaf.quaternion.equals(baseQuat)).toBe(true);
+      expect(reopened.getSnapshot()).toBe(snapshotBefore);
+      expect(reopened.getHistoryState()).toEqual(historyBefore);
+      frame(2100);
+      expect(frames.size).toBe(0);
+      unsubscribe?.();
+
+      // Presentation-only hosts with pointerSelection disabled still trigger click-to-open in presentation mode.
+      const viewerContainer = document.createElement("div");
+      viewerContainer.getBoundingClientRect = () => new DOMRect(0, 0, 240, 240);
+      let viewerCanvas: HTMLCanvasElement | null = null;
+      const viewerRuntime = reopened.mountRuntime({
+        container: viewerContainer,
+        interactions: { camera: true, pointerSelection: false },
+        resolver: new AssetResolverBridge(() => ({ uri: "/door.glb" })),
+        loader: {
+          load: async () => {
+            const scene = (await new GLTFLoader().parseAsync(glb.buffer, "")).scene;
+            const panelNode = scene.getObjectByName("DoorPanelMesh")!;
+            const mesh = new Mesh(new BoxGeometry(1.5, 2, 0.2), new MeshBasicMaterial());
+            mesh.name = panelNode.name;
+            panelNode.parent!.add(mesh);
+            panelNode.parent!.remove(panelNode);
+            return scene;
+          }
+        },
+        rendererFactory: (hostContainer) => {
+          const domCanvas = hostContainer.ownerDocument.createElement("canvas");
+          domCanvas.setPointerCapture = () => {};
+          domCanvas.releasePointerCapture = () => {};
+          viewerCanvas = domCanvas;
+          return { domElement: domCanvas, setSize() {}, render() {}, dispose() {} };
+        },
+        scheduleFrame: (callback) => {
+          frames.set(++handle, callback);
+          return handle;
+        },
+        cancelFrame: (id) => { frames.delete(id); }
+      });
+      await viewerRuntime.project();
+      frame(3000);
+      viewerRuntime.setPresentationMode?.(true);
+      frame(3100);
+      const viewerLeaf = viewerRuntime.getNodeTarget(leafId)!;
+      const viewerBase = viewerLeaf.quaternion.clone();
+      viewerCanvas!.dispatchEvent(new MouseEvent("pointerdown", { clientX: 120, clientY: 120, button: 0, bubbles: true }));
+      viewerCanvas!.dispatchEvent(new MouseEvent("pointerup", { clientX: 120, clientY: 120, button: 0, bubbles: true }));
+      frame(4000);
+      frame(5000);
+      expect(new Vector3(1, 0, 0).applyQuaternion(viewerLeaf.quaternion).z).toBeCloseTo(-1);
+      viewerRuntime.setPresentationMode?.(false);
+      expect(viewerLeaf.quaternion.equals(viewerBase)).toBe(true);
+      frame(5100);
       expect(frames.size).toBe(0);
     } finally {
       editor.dispose();

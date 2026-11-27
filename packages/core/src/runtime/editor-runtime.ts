@@ -7,7 +7,7 @@ import type { SelectionMode } from "../selection/selection";
 import type { EditorStore } from "../editor/store";
 import type { SceneSnapshot } from "../snapshot/types";
 import { isDataDisplayAnchor } from "../snapshot/nodes";
-import { supportsNodeMotion, type NodeMotion } from "../snapshot/node-motion";
+import { evaluateNodeMotionEasing, supportsNodeMotion, type NodeMotion } from "../snapshot/node-motion";
 import type { AuthoredCameraView, AuthoredCameraViewInput } from "../cameras/types";
 import type { GltfLoaderAdapter } from "./gltf-loader-adapter";
 import type { RuntimePmremAdapter } from "./pmrem-adapter";
@@ -113,6 +113,11 @@ export interface EditorRuntime {
   subscribeNodeMotionPreview?(subscriber: RuntimeProjectionSubscriber): Unsubscribe;
   startNodeMotionPreview?(nodeId: string): boolean;
   stopNodeMotionPreview?(): void;
+  isPresentationMode?(): boolean;
+  setPresentationMode?(enabled: boolean): void;
+  subscribePresentationMode?(subscriber: RuntimeProjectionSubscriber): Unsubscribe;
+  triggerPresentationNode?(nodeId: string): boolean;
+  triggerPresentationClickFromPointer?(input: Pick<RuntimePointerSelectionInput, "clientX" | "clientY">): string | null;
   setTransformEnabled?(enabled: boolean, allowDataDisplays?: boolean): void;
   dispose(): void;
   readonly disposed: boolean;
@@ -132,6 +137,26 @@ interface ActiveNodeMotionPreview {
   baseQuaternion: Quaternion;
   firstFrame: number | null;
 }
+
+interface ActivePresentationMotion extends ActiveNodeMotionPreview {
+  active: boolean;
+}
+
+const PRESENTATION_HIDDEN_HELPERS: ViewportHelperStateSnapshot = {
+  visibility: {
+    grid: false,
+    floor: false,
+    axes: false,
+    selectionBounds: false,
+    hover: false,
+    snapFeedback: false,
+    lightGizmos: false,
+    lightTargets: false,
+    shadowCameras: false
+  },
+  hoverNodeId: null,
+  snapFeedback: IDLE_VIEWPORT_SNAP_FEEDBACK
+};
 
 export interface RuntimeProblemSnapshot {
   version: number;
@@ -184,6 +209,10 @@ export class ThreeEditorRuntime implements EditorRuntime {
   #pendingFrame: number | null = null;
   #motionPreview: ActiveNodeMotionPreview | null = null;
   #motionPreviewSubscribers = new Set<RuntimeProjectionSubscriber>();
+  #presentationMode = false;
+  #presentationPointerListenersMounted = false;
+  #presentationMotions = new Map<string, ActivePresentationMotion>();
+  #presentationModeSubscribers = new Set<RuntimeProjectionSubscriber>();
   #projectedSnapshot: SceneSnapshot | null = null;
   #unsubscribe: (() => void) | null = null;
   #unsubscribeSnap: (() => void) | null = null;
@@ -193,7 +222,7 @@ export class ThreeEditorRuntime implements EditorRuntime {
   #problemVersion = 0;
   #disposed = false;
   #projectGeneration = 0;
-  #pointerStart: { clientX: number; clientY: number; button: number } | null = null;
+  #pointerStart: { clientX: number; clientY: number; button: number; moved: boolean } | null = null;
   #marqueeStart: {
     clientX: number;
     clientY: number;
@@ -209,7 +238,7 @@ export class ThreeEditorRuntime implements EditorRuntime {
     this.invalidateRender();
   };
   #handlePointerDown = (event: PointerEvent) => {
-    if (!this.#anchorPick && this.#interactions.marqueeSelection && event.button === this.#interactions.marqueeSelection.button && !this.#transformControls?.dragging) {
+    if (!this.#presentationMode && !this.#anchorPick && this.#interactions.marqueeSelection && event.button === this.#interactions.marqueeSelection.button && !this.#transformControls?.dragging) {
       const viewport = this.#viewportMetrics();
       const point = this.#clientPointToContainerPoint(event.clientX, event.clientY, viewport);
       this.#marqueeStart = {
@@ -229,31 +258,40 @@ export class ThreeEditorRuntime implements EditorRuntime {
       this.#marqueeSelectionState?.start(point, this.#marqueeStart.mode);
     }
 
-    if (!this.#interactions.pointerSelection || event.button !== this.#interactions.pointerSelection.button) {
+    const pointerOptions = this.#effectivePointerClickOptions();
+    if (!pointerOptions || event.button !== pointerOptions.button) {
       return;
     }
     this.#pointerStart = {
       clientX: event.clientX,
       clientY: event.clientY,
-      button: event.button
+      button: event.button,
+      moved: false
     };
   };
   #handlePointerUp = (event: PointerEvent) => {
-    if (this.#marqueeStart && event.button === this.#marqueeStart.button) {
+    if (!this.#presentationMode && this.#marqueeStart && event.button === this.#marqueeStart.button) {
       const handled = this.#completeMarquee(event);
       if (handled) {
         return;
       }
     }
 
-    const options = this.#interactions.pointerSelection;
+    const options = this.#effectivePointerClickOptions();
     const pointerStart = this.#pointerStart;
     this.#pointerStart = null;
     if (!options || !pointerStart || event.button !== pointerStart.button) {
       return;
     }
     const distance = Math.hypot(event.clientX - pointerStart.clientX, event.clientY - pointerStart.clientY);
-    if (distance > options.clickTolerance) {
+    if (pointerStart.moved || distance > options.clickTolerance) {
+      return;
+    }
+    if (this.#presentationMode) {
+      this.triggerPresentationClickFromPointer({
+        clientX: event.clientX,
+        clientY: event.clientY
+      });
       return;
     }
     this.selectFromPointer({
@@ -264,6 +302,18 @@ export class ThreeEditorRuntime implements EditorRuntime {
     });
   };
   #handlePointerMove = (event: PointerEvent) => {
+    const pointerOptions = this.#effectivePointerClickOptions();
+    if (pointerOptions && this.#pointerStart && !this.#pointerStart.moved) {
+      const distance = Math.hypot(event.clientX - this.#pointerStart.clientX, event.clientY - this.#pointerStart.clientY);
+      if (distance > pointerOptions.clickTolerance) {
+        this.#pointerStart.moved = true;
+      }
+    }
+
+    if (this.#presentationMode) {
+      return;
+    }
+
     if (this.#marqueeStart) {
       this.#updateMarquee(event);
       if (this.#marqueeDragging) {
@@ -330,6 +380,7 @@ export class ThreeEditorRuntime implements EditorRuntime {
     this.#projectedSnapshot = null;
     if (this.#motionPreview) this.stopNodeMotionPreview();
     else this.#notifyMotionPreview();
+    this.#restorePresentationMotions();
     this.#cancelMarquee();
     this.#pointerStart = null;
     // Authored materials must be clean before the material projector reads them;
@@ -344,8 +395,13 @@ export class ThreeEditorRuntime implements EditorRuntime {
     this.#syncRendererShadowMap();
     this.#clearStaleViewportHelperTargets();
     this.#syncSelectionVisuals();
-    this.#viewportHelpers?.sync();
-    this.#lightHelpers?.sync();
+    if (this.#presentationMode) {
+      this.#viewportHelpers?.setState(PRESENTATION_HIDDEN_HELPERS);
+      this.#lightHelpers?.setState(PRESENTATION_HIDDEN_HELPERS);
+    } else {
+      this.#viewportHelpers?.sync();
+      this.#lightHelpers?.sync();
+    }
     this.#transformControls?.sync(snapshot);
     this.invalidateRender();
     this.#publishProblems();
@@ -370,8 +426,13 @@ export class ThreeEditorRuntime implements EditorRuntime {
   }
 
   getNodeMotionPreviewState(nodeId: string): NodeMotionPreviewState {
-    if (this.#disposed) return "unavailable";
+    if (this.#disposed || this.#presentationMode) return "unavailable";
     if (this.#motionPreview?.nodeId === nodeId) return "playing";
+    return this.#getNodeMotionTargetState(nodeId);
+  }
+
+  #getNodeMotionTargetState(nodeId: string): Exclude<NodeMotionPreviewState, "playing"> {
+    if (this.#disposed) return "unavailable";
     if (!this.#projectedSnapshot) return "loading";
     const node = this.#projectedSnapshot.nodes[nodeId];
     if (!supportsNodeMotion(node)) return "unavailable";
@@ -389,7 +450,7 @@ export class ThreeEditorRuntime implements EditorRuntime {
 
   startNodeMotionPreview(nodeId: string): boolean {
     const snapshot = this.#store.getSnapshot();
-    if (snapshot.selection.nodeId !== nodeId || snapshot.selection.nodeIds.length !== 1 ||
+    if (this.#presentationMode || snapshot.selection.nodeId !== nodeId || snapshot.selection.nodeIds.length !== 1 ||
       this.#transformControls?.dragging || this.getNodeMotionPreviewState(nodeId) !== "ready") return false;
     const node = snapshot.nodes[nodeId];
     const object = this.getNodeTarget(nodeId);
@@ -423,8 +484,128 @@ export class ThreeEditorRuntime implements EditorRuntime {
     this.#notifyMotionPreview();
   }
 
+  isPresentationMode(): boolean {
+    return this.#presentationMode;
+  }
+
+  setPresentationMode(enabled: boolean): void {
+    if (this.#disposed || this.#presentationMode === enabled) return;
+    this.#presentationMode = enabled;
+    if (enabled) {
+      this.stopNodeMotionPreview();
+      this.#finishAnchorPick(null);
+      this.#cancelMarquee();
+      this.#pointerStart = null;
+      this.#syncPresentationPointerListeners(true);
+      this.#viewportHelpers?.setState(PRESENTATION_HIDDEN_HELPERS);
+      this.#lightHelpers?.setState(PRESENTATION_HIDDEN_HELPERS);
+    } else {
+      this.#restorePresentationMotions();
+      this.#syncPresentationPointerListeners(false);
+      if (this.#currentHelperSnapshot) {
+        this.#viewportHelpers?.setState(this.#currentHelperSnapshot);
+        this.#lightHelpers?.setState(this.#currentHelperSnapshot);
+      }
+      this.#syncRendererShadowMap();
+    }
+    this.#syncSelectionVisuals();
+    this.setTransformEnabled(this.#transformEnabled, this.#allowDataDisplays);
+    this.invalidateRender();
+    this.#notifyMotionPreview();
+    this.#notifyPresentationMode();
+  }
+
+  #effectivePointerClickOptions() {
+    if (this.#interactions.pointerSelection) {
+      return this.#interactions.pointerSelection;
+    }
+    if (this.#presentationMode) {
+      return { button: 0, clickTolerance: 4, defaultMode: "replace" as const };
+    }
+    return null;
+  }
+
+  #syncPresentationPointerListeners(enabled: boolean): void {
+    const hasEditPointerDown = Boolean(this.#interactions.pointerSelection || this.#interactions.marqueeSelection);
+    const hasEditPointerMove = Boolean(this.#interactions.viewportHelpers || this.#interactions.marqueeSelection || this.#interactions.pointerSelection);
+    if (enabled && !this.#presentationPointerListenersMounted) {
+      if (!hasEditPointerDown) {
+        this.#renderer.domElement.addEventListener("pointerdown", this.#handlePointerDown, true);
+        this.#renderer.domElement.addEventListener("pointerup", this.#handlePointerUp);
+        this.#renderer.domElement.addEventListener("pointercancel", this.#handlePointerCancel);
+      }
+      if (!hasEditPointerMove) {
+        this.#renderer.domElement.addEventListener("pointermove", this.#handlePointerMove);
+      }
+      this.#presentationPointerListenersMounted = true;
+    } else if (!enabled && this.#presentationPointerListenersMounted) {
+      if (!hasEditPointerDown) {
+        this.#renderer.domElement.removeEventListener("pointerdown", this.#handlePointerDown, true);
+        this.#renderer.domElement.removeEventListener("pointerup", this.#handlePointerUp);
+        this.#renderer.domElement.removeEventListener("pointercancel", this.#handlePointerCancel);
+      }
+      if (!hasEditPointerMove) {
+        this.#renderer.domElement.removeEventListener("pointermove", this.#handlePointerMove);
+      }
+      this.#presentationPointerListenersMounted = false;
+    }
+  }
+
+  subscribePresentationMode(subscriber: RuntimeProjectionSubscriber): Unsubscribe {
+    this.#presentationModeSubscribers.add(subscriber);
+    return () => { this.#presentationModeSubscribers.delete(subscriber); };
+  }
+
+  triggerPresentationNode(nodeId: string): boolean {
+    if (this.#disposed || !this.#presentationMode || !this.#projectedSnapshot) return false;
+    if (this.#getNodeMotionTargetState(nodeId) !== "ready") return false;
+    const node = this.#projectedSnapshot.nodes[nodeId];
+    const object = this.getNodeTarget(nodeId);
+    if (!supportsNodeMotion(node) || !node.motion || !object) return false;
+    if (this.#presentationMotions.has(nodeId)) return true;
+    this.#presentationMotions.set(nodeId, {
+      nodeId,
+      object,
+      motion: { ...node.motion },
+      basePosition: object.position.clone(),
+      baseQuaternion: object.quaternion.clone(),
+      firstFrame: null,
+      active: true
+    });
+    this.invalidateRender();
+    return true;
+  }
+
+  triggerPresentationClickFromPointer(input: Pick<RuntimePointerSelectionInput, "clientX" | "clientY">): string | null {
+    if (this.#disposed || !this.#presentationMode || !this.#projectedSnapshot) return null;
+    let nodeId = this.#hitNodeFromPointer(input.clientX, input.clientY);
+    while (nodeId) {
+      const node = this.#projectedSnapshot.nodes[nodeId];
+      if (supportsNodeMotion(node) && node.motion) {
+        return this.triggerPresentationNode(nodeId) ? nodeId : null;
+      }
+      nodeId = node?.parentId ?? null;
+    }
+    return null;
+  }
+
+  #restorePresentationMotions(): void {
+    if (this.#presentationMotions.size === 0) return;
+    for (const track of this.#presentationMotions.values()) {
+      track.object.position.copy(track.basePosition);
+      track.object.quaternion.copy(track.baseQuaternion);
+      track.object.updateMatrix();
+      track.object.updateWorldMatrix(true, true);
+    }
+    this.#presentationMotions.clear();
+  }
+
   #notifyMotionPreview(): void {
     for (const subscriber of this.#motionPreviewSubscribers) subscriber();
+  }
+
+  #notifyPresentationMode(): void {
+    for (const subscriber of this.#presentationModeSubscribers) subscriber();
   }
 
   setTransformEnabled(enabled: boolean, allowDataDisplays = false): void {
@@ -433,7 +614,10 @@ export class ThreeEditorRuntime implements EditorRuntime {
     }
     this.#transformEnabled = enabled;
     this.#allowDataDisplays = allowDataDisplays;
-    this.#transformControls?.setEnabled(!this.#anchorPick && !this.#motionPreview && enabled, !this.#anchorPick && allowDataDisplays);
+    this.#transformControls?.setEnabled(
+      !this.#presentationMode && !this.#anchorPick && !this.#motionPreview && enabled,
+      !this.#presentationMode && !this.#anchorPick && allowDataDisplays
+    );
     this.#transformControls?.sync(this.#store.getSnapshot());
   }
 
@@ -544,18 +728,31 @@ export class ThreeEditorRuntime implements EditorRuntime {
       }
       this.#controls?.update();
       const preview = this.#motionPreview;
+      let continueMotion = false;
       if (preview) {
         preview.firstFrame ??= time;
-        applyNodeMotionPreviewFrame(preview, time);
+        continueMotion = applyNodeMotionFrame(preview, time);
         preview.object.updateMatrix();
         preview.object.updateWorldMatrix(true, true);
         this.#syncSelectionVisuals();
         this.#syncRendererShadowMap();
+      } else if (this.#presentationMotions.size > 0) {
+        let updated = false;
+        for (const track of this.#presentationMotions.values()) {
+          if (!track.active) continue;
+          track.firstFrame ??= time;
+          track.active = applyNodeMotionFrame(track, time);
+          track.object.updateMatrix();
+          track.object.updateWorldMatrix(true, true);
+          updated = true;
+          if (track.active) continueMotion = true;
+        }
+        if (updated) this.#syncRendererShadowMap();
       }
       // A non-attenuated perspective sprite is sized in view-space at unit depth.
       this.projector.resizeDataDisplays(2 / ((this.#container.clientHeight || 1) * this.camera.projectionMatrix.elements[5]));
       this.#renderer.render(this.scene, this.camera);
-      if (this.#motionPreview) this.invalidateRender();
+      if (continueMotion) this.invalidateRender();
     });
   }
 
@@ -616,7 +813,11 @@ export class ThreeEditorRuntime implements EditorRuntime {
 
     this.#disposed = true;
     this.stopNodeMotionPreview();
+    this.#restorePresentationMotions();
+    this.#syncPresentationPointerListeners(false);
+    this.#presentationMode = false;
     this.#motionPreviewSubscribers.clear();
+    this.#presentationModeSubscribers.clear();
     this.#projectedSnapshot = null;
     this.#finishAnchorPick(null);
     this.#projectGeneration += 1;
@@ -705,10 +906,12 @@ export class ThreeEditorRuntime implements EditorRuntime {
       }
       this.#unsubscribeViewportHelpers = this.#viewportHelperState?.subscribe((snapshot) => {
         this.#currentHelperSnapshot = snapshot;
-        this.#viewportHelpers?.setState(snapshot);
-        this.#lightHelpers?.setState(snapshot);
-        this.#syncSelectionVisuals();
-        this.invalidateRender();
+        if (!this.#presentationMode) {
+          this.#viewportHelpers?.setState(snapshot);
+          this.#lightHelpers?.setState(snapshot);
+          this.#syncSelectionVisuals();
+          this.invalidateRender();
+        }
       }) ?? null;
       if (!this.#viewportHelperState && this.#currentHelperSnapshot) {
         this.#lightHelpers.setState(this.#currentHelperSnapshot);
@@ -750,7 +953,7 @@ export class ThreeEditorRuntime implements EditorRuntime {
       this.#renderer.domElement.ownerDocument?.addEventListener("keydown", this.#handleKeyDown);
     }
 
-    if (this.#interactions.viewportHelpers || this.#interactions.marqueeSelection) {
+    if (this.#interactions.viewportHelpers || this.#interactions.marqueeSelection || this.#interactions.pointerSelection) {
       this.#renderer.domElement.addEventListener("pointermove", this.#handlePointerMove);
       this.#renderer.domElement.addEventListener("pointerleave", this.#handlePointerLeave);
     }
@@ -968,7 +1171,7 @@ export class ThreeEditorRuntime implements EditorRuntime {
     if (!this.#interactions.selectionVisuals) {
       return;
     }
-    if (this.#currentHelperSnapshot?.visibility.selectionBounds === false) {
+    if (this.#presentationMode || this.#currentHelperSnapshot?.visibility.selectionBounds === false) {
       this.#selectionVisuals?.dispose();
       this.#selectionVisuals = null;
       return;
@@ -1062,21 +1265,33 @@ function clamp(value: number, min: number, max: number): number {
   return Math.min(Math.max(value, min), max);
 }
 
-function applyNodeMotionPreviewFrame(preview: ActiveNodeMotionPreview, time: number): void {
-  const start = preview.firstFrame ?? time;
-  if (preview.motion.kind === "continuous-spin") {
-    const period = 360_000 / Math.abs(preview.motion.degreesPerSecond);
+/** Applies a single motion frame and returns whether further frames must be scheduled. */
+function applyNodeMotionFrame(track: ActiveNodeMotionPreview, time: number): boolean {
+  const start = track.firstFrame ?? time;
+  if (track.motion.kind === "continuous-spin") {
+    const period = 360_000 / Math.abs(track.motion.degreesPerSecond);
     const elapsed = Math.max(0, time - start) % period;
-    const radians = elapsed * (preview.motion.degreesPerSecond / 1000) * (Math.PI / 180);
-    preview.object.quaternion.copy(preview.baseQuaternion);
-    preview.object.rotateOnAxis(MOTION_AXES[preview.motion.axis], radians);
-    return;
+    const radians = elapsed * (track.motion.degreesPerSecond / 1000) * (Math.PI / 180);
+    track.object.quaternion.copy(track.baseQuaternion);
+    track.object.rotateOnAxis(MOTION_AXES[track.motion.axis], radians);
+    return true;
   }
-  const legMs = preview.motion.durationSeconds * 1000;
+  if (track.motion.kind === "fixed-rotation") {
+    const durationMs = track.motion.durationSeconds * 1000;
+    const rawProgress = clamp(Math.max(0, time - start) / durationMs, 0, 1);
+    const eased = evaluateNodeMotionEasing(track.motion.easing, rawProgress);
+    const radians = track.motion.degrees * eased * (Math.PI / 180);
+    track.object.quaternion.copy(track.baseQuaternion);
+    track.object.rotateOnAxis(MOTION_AXES[track.motion.axis], radians);
+    return rawProgress < 1;
+  }
+  const legMs = track.motion.durationSeconds * 1000;
   const elapsed = Math.max(0, time - start) % (legMs * 2);
-  const progress = (1 - Math.cos((Math.PI * elapsed) / legMs)) / 2;
-  preview.object.position.copy(preview.basePosition).addScaledVector(
-    MOTION_AXES[preview.motion.axis],
-    preview.motion.distance * progress
+  const legProgress = elapsed <= legMs ? elapsed / legMs : 2 - elapsed / legMs;
+  const progress = evaluateNodeMotionEasing("ease-in-out", legProgress);
+  track.object.position.copy(track.basePosition).addScaledVector(
+    MOTION_AXES[track.motion.axis],
+    track.motion.distance * progress
   );
+  return true;
 }

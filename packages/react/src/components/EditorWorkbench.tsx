@@ -132,12 +132,30 @@ export function EditorWorkbench({
   const [objectOperationNotice, setObjectOperationNotice] = useState<string | null>(null);
   const panels = useWorkbenchPanelWidths(rootRef);
   const [marqueeSelectionEnabled, setMarqueeSelectionEnabled] = useState(false);
+  const [presentationMode, setPresentationMode] = useState(false);
   const resolvedInteractions = useMemo(() => {
     if (interactions !== DEFAULT_WORKBENCH_INTERACTIONS) {
       return interactions;
     }
     return { ...DEFAULT_WORKBENCH_INTERACTIONS, marqueeSelection: marqueeSelectionEnabled };
   }, [interactions, marqueeSelectionEnabled]);
+
+  useEffect(() => {
+    const runtime = workbench.runtime;
+    if (!runtime) return;
+    runtime.setPresentationMode?.(presentationMode);
+    const unsubscribe = runtime.subscribePresentationMode?.(() => {
+      setPresentationMode(Boolean(runtime.isPresentationMode?.()));
+    });
+    return () => {
+      unsubscribe?.();
+      runtime.setPresentationMode?.(false);
+    };
+  }, [workbench.runtime]);
+
+  useEffect(() => {
+    workbench.runtime?.setPresentationMode?.(presentationMode);
+  }, [workbench.runtime, presentationMode]);
 
   useEffect(() => {
     if (pendingDisposeRef.current?.dispose === workbench.dispose) {
@@ -170,6 +188,9 @@ export function EditorWorkbench({
       if (closeTopLayer(event)) {
         return;
       }
+      if (presentationMode) {
+        return;
+      }
       const resolution = resolveEditorShortcut({
         key: event.key,
         code: event.code,
@@ -192,7 +213,7 @@ export function EditorWorkbench({
     return () => {
       root.removeEventListener("keydown", onKeyDown);
     };
-  }, [workbench]);
+  }, [workbench, presentationMode]);
 
   const t = workbench.i18n.t;
 
@@ -272,17 +293,20 @@ export function EditorWorkbench({
       "--ek-workbench-right-width": rightCollapsed ? "0px" : `${panels.rightWidth}px`,
       "--ek-workbench-left-handle": leftCollapsed ? "0px" : "6px",
       "--ek-workbench-right-handle": rightCollapsed ? "0px" : "6px"
-    } as CSSProperties} data-desktop={panels.desktop} tabIndex={0} aria-label={t("reactWorkbench.shell.main.label")}>
-      <WorkbenchNavigation
-        context={workbench}
-        activeView={activeView}
-        collapsed={leftCollapsed}
-        panelId={`${panelId}-left`}
-        onSelect={(view) => {
-          setActiveView(view);
-          setLeftCollapsed(view === activeView ? !leftCollapsed : false);
-        }}
-      />
+    } as CSSProperties} data-desktop={panels.desktop} data-mode={presentationMode ? "presentation" : "edit"} tabIndex={0} aria-label={t("reactWorkbench.shell.main.label")}>
+      {dataDisplays.readers}
+      {!presentationMode ? (
+        <WorkbenchNavigation
+          context={workbench}
+          activeView={activeView}
+          collapsed={leftCollapsed}
+          panelId={`${panelId}-left`}
+          onSelect={(view) => {
+            setActiveView(view);
+            setLeftCollapsed(view === activeView ? !leftCollapsed : false);
+          }}
+        />
+      ) : null}
       {hasToolbar ? (
         <div className="ek-workbench__toolbar">
           {showDefaultToolbar ? (
@@ -291,28 +315,32 @@ export function EditorWorkbench({
               onProjectProblems={(problems) => setProjectFeedback({ editor: session.editor, problems })}
               showLocaleSwitcher={showLocaleSwitcher}
               localeSwitcherDisabled={localeSwitcherDisabled}
+              presentationMode={presentationMode}
+              onTogglePresentationMode={() => setPresentationMode((enabled) => !enabled)}
             />
           ) : null}
           {toolbar ? <div className="ek-workbench__toolbar-region">{toolbar(actionContext)}</div> : null}
         </div>
       ) : null}
       <section className="ek-workbench__viewport-shell" aria-label={t("reactWorkbench.shell.viewport.label")}>
-        <div className="ek-workbench__panel-toggles">
-          <button
-            type="button"
-            aria-controls={`${panelId}-left`}
-            aria-expanded={!leftCollapsed}
-            aria-label={t(leftCollapsed ? "reactWorkbench.shell.left.expand" : "reactWorkbench.shell.left.collapse")}
-            onClick={() => setLeftCollapsed(!leftCollapsed)}
-          >{leftCollapsed ? "»" : "«"}</button>
-          <button
-            type="button"
-            aria-controls={`${panelId}-right`}
-            aria-expanded={!rightCollapsed}
-            aria-label={t(rightCollapsed ? "reactWorkbench.shell.right.expand" : "reactWorkbench.shell.right.collapse")}
-            onClick={() => setRightCollapsed(!rightCollapsed)}
-          >{rightCollapsed ? "«" : "»"}</button>
-        </div>
+        {!presentationMode ? (
+          <div className="ek-workbench__panel-toggles">
+            <button
+              type="button"
+              aria-controls={`${panelId}-left`}
+              aria-expanded={!leftCollapsed}
+              aria-label={t(leftCollapsed ? "reactWorkbench.shell.left.expand" : "reactWorkbench.shell.left.collapse")}
+              onClick={() => setLeftCollapsed(!leftCollapsed)}
+            >{leftCollapsed ? "»" : "«"}</button>
+            <button
+              type="button"
+              aria-controls={`${panelId}-right`}
+              aria-expanded={!rightCollapsed}
+              aria-label={t(rightCollapsed ? "reactWorkbench.shell.right.expand" : "reactWorkbench.shell.right.collapse")}
+              onClick={() => setRightCollapsed(!rightCollapsed)}
+            >{rightCollapsed ? "«" : "»"}</button>
+          </div>
+        ) : null}
         <EditorViewport
           editor={workbench.editor}
           resolver={resolver}
@@ -322,7 +350,7 @@ export function EditorWorkbench({
           onRuntimeReady={onRuntimeReady}
           className={viewportClassName ? `ek-workbench__viewport ${viewportClassName}` : "ek-workbench__viewport"}
         />
-        {workbench.model.hierarchy.empty ? (
+        {!presentationMode && workbench.model.hierarchy.empty ? (
           <div className="ek-workbench__empty-viewport">
             <strong>{t("reactWorkbench.shell.empty.title")}</strong>
             <p>{t("reactWorkbench.shell.empty.description")}</p>
@@ -333,15 +361,15 @@ export function EditorWorkbench({
           </div>
         ) : null}
         {viewportOverlay ? <div className="ek-workbench__overlay">{viewportOverlay(actionContext)}</div> : null}
-        {showDefaultToolbar ? (
+        {!presentationMode && showDefaultToolbar ? (
           <WorkbenchViewportTools
             context={actionContext}
             marqueeSelectionEnabled={marqueeSelectionEnabled}
             onToggleMarqueeSelection={() => setMarqueeSelectionEnabled((enabled) => !enabled)}
           />
         ) : null}
-        <DataPreviewControls context={workbench} />
-        {objectOperationNotice ? (
+        {!presentationMode ? <DataPreviewControls context={workbench} /> : null}
+        {!presentationMode && objectOperationNotice ? (
           <div className="ek-workbench__object-operation-notice" role="status">
             <span>{objectOperationNotice}</span>
             <button
@@ -351,32 +379,36 @@ export function EditorWorkbench({
             >{t("reactWorkbench.nodeOperation.dismiss")}</button>
           </div>
         ) : null}
-        <DataDetailCard
-          context={workbench}
-          locate={dataDetailFocus?.nodeId === workbench.selection.nodeId
-            ? dataDetailFocus
-            : null}
-        />
-      </section>
-      <aside id={`${panelId}-left`} hidden={leftCollapsed} className="ek-workbench__side-panel" aria-label={t("reactWorkbench.shell.projectPanel.label")}>
-        {renderLeftPanel ? renderLeftPanel(actionContext) : (
-          <WorkbenchLeftPanel
+        {!presentationMode ? (
+          <DataDetailCard
             context={workbench}
-            activeView={activeView}
-            dataLocate={dataLocate}
-            onDataLocateHandled={() => setDataLocate(null)}
-            onLocateObject={(nodeId) => {
-              setDataDetailFocus(null);
-              setActiveView("scene");
-              setLeftCollapsed(false);
-              setPanelFocus({ kind: "node", nodeId });
-            }}
-            focus={panelFocus}
-            onFocusHandled={() => setPanelFocus(null)}
+            locate={dataDetailFocus?.nodeId === workbench.selection.nodeId
+              ? dataDetailFocus
+              : null}
           />
-        )}
-      </aside>
-      {panels.desktop && !leftCollapsed ? (
+        ) : null}
+      </section>
+      {!presentationMode ? (
+        <aside id={`${panelId}-left`} hidden={leftCollapsed} className="ek-workbench__side-panel" aria-label={t("reactWorkbench.shell.projectPanel.label")}>
+          {renderLeftPanel ? renderLeftPanel(actionContext) : (
+            <WorkbenchLeftPanel
+              context={workbench}
+              activeView={activeView}
+              dataLocate={dataLocate}
+              onDataLocateHandled={() => setDataLocate(null)}
+              onLocateObject={(nodeId) => {
+                setDataDetailFocus(null);
+                setActiveView("scene");
+                setLeftCollapsed(false);
+                setPanelFocus({ kind: "node", nodeId });
+              }}
+              focus={panelFocus}
+              onFocusHandled={() => setPanelFocus(null)}
+            />
+          )}
+        </aside>
+      ) : null}
+      {!presentationMode && panels.desktop && !leftCollapsed ? (
         <WorkbenchPanelResize
           side="left"
           label={t("reactWorkbench.shell.left.resize")}
@@ -387,29 +419,30 @@ export function EditorWorkbench({
           onResize={panels.setLeftWidth}
         />
       ) : null}
-      <aside id={`${panelId}-right`} hidden={rightCollapsed} className="ek-workbench__right-panel" aria-label={t("reactWorkbench.shell.inspectorPanel.label")}>
-        {dataDisplays.readers}
-        {rightPanel ? rightPanel(actionContext) : (
-          <InspectorView
-            editor={workbench.editor}
-            snapshot={workbench.snapshot}
-            inspector={workbench.inspector}
-            setActiveLightId={workbench.setActiveLightId}
-            setActiveCameraViewId={workbench.setActiveCameraViewId}
-            camera={workbench.camera}
-            dataContext={workbench}
-            dataDisplays={dataDisplays}
-            runtime={workbench.runtime}
-            visible={!rightCollapsed}
-            i18n={workbench.i18n}
-            onReplaceAsset={(assetId, file) => {
-              void workbench.replaceAsset({ assetId, source: file, label: file.name, mimeType: file.type });
-            }}
-            className={inspectorClassName}
-          />
-        )}
-      </aside>
-      {panels.desktop && !rightCollapsed ? (
+      {!presentationMode ? (
+        <aside id={`${panelId}-right`} hidden={rightCollapsed} className="ek-workbench__right-panel" aria-label={t("reactWorkbench.shell.inspectorPanel.label")}>
+          {rightPanel ? rightPanel(actionContext) : (
+            <InspectorView
+              editor={workbench.editor}
+              snapshot={workbench.snapshot}
+              inspector={workbench.inspector}
+              setActiveLightId={workbench.setActiveLightId}
+              setActiveCameraViewId={workbench.setActiveCameraViewId}
+              camera={workbench.camera}
+              dataContext={workbench}
+              dataDisplays={dataDisplays}
+              runtime={workbench.runtime}
+              visible={!rightCollapsed}
+              i18n={workbench.i18n}
+              onReplaceAsset={(assetId, file) => {
+                void workbench.replaceAsset({ assetId, source: file, label: file.name, mimeType: file.type });
+              }}
+              className={inspectorClassName}
+            />
+          )}
+        </aside>
+      ) : null}
+      {!presentationMode && panels.desktop && !rightCollapsed ? (
         <WorkbenchPanelResize
           side="right"
           label={t("reactWorkbench.shell.right.resize")}
@@ -420,11 +453,13 @@ export function EditorWorkbench({
           onResize={panels.setRightWidth}
         />
       ) : null}
-      <footer className="ek-workbench__status" aria-label={t("reactWorkbench.shell.status.label")}>
-        {status ? status(workbench) : (
-          <WorkbenchStatusBar context={workbench} onLocateProblem={locateProblem} />
-        )}
-      </footer>
+      {!presentationMode ? (
+        <footer className="ek-workbench__status" aria-label={t("reactWorkbench.shell.status.label")}>
+          {status ? status(workbench) : (
+            <WorkbenchStatusBar context={workbench} onLocateProblem={locateProblem} />
+          )}
+        </footer>
+      ) : null}
     </main>
   );
 }

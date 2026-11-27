@@ -76,6 +76,12 @@ import {
   snapNumber,
   validateDataConnectionDraft,
   validateSceneSnapshot,
+  DEFAULT_FIXED_ROTATION_MOTION,
+  NODE_MOTION_EASINGS,
+  NODE_MOTION_KINDS,
+  type FixedRotationMotion,
+  type NodeMotionEasing,
+  type EditorRuntime,
   type AdvancedEditorOperations,
   type AssetWorkspacePayloadSummary,
   type AssetWorkspaceReferenceKind,
@@ -797,6 +803,13 @@ describe("core public API", () => {
     expect(readonlyMarqueeSelection?.get().status).toBe("idle");
     expect(structuralEditorWithoutViewportHelpers.viewportHelpers).toBeUndefined();
     expect(structuralEditorWithoutViewportHelpers.marqueeSelection).toBeUndefined();
+    const fixedRotation: FixedRotationMotion = DEFAULT_FIXED_ROTATION_MOTION;
+    const motionEasing: NodeMotionEasing = "ease-in-out";
+    const runtimeContract: Pick<EditorRuntime, "isPresentationMode" | "setPresentationMode" | "subscribePresentationMode" | "triggerPresentationNode" | "triggerPresentationClickFromPointer"> = {};
+    expect(NODE_MOTION_KINDS).toContain("fixed-rotation");
+    expect(NODE_MOTION_EASINGS).toContain(motionEasing);
+    expect(fixedRotation.degrees).toBe(90);
+    expect(runtimeContract).toEqual({});
     expect(buildEnvironmentSharedAssetPreset({ id: "hdr-a", kind: "hdr" }).ok).toBe(true);
     expect(buildEnvironmentWithConservativeLightsPreset(createEmptySnapshot(), { type: "set-environment", environment: { background: { source: { kind: "none" } } } }).ok).toBe(true);
     expect(new EditorViewportHelperState({ grid: true }).get().visibility.grid).toBe(true);

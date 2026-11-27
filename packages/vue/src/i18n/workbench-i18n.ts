@@ -53,6 +53,8 @@ const EN_WORKBENCH_MESSAGES = {
   "problem.project.project.export.asset.missing.detail": "Asset reference {assetId} is missing. Restore it before a complete export.",
 
   "reactWorkbench.toolbar.project.menu": "Project menu",
+  "reactWorkbench.toolbar.presentation.enter": "Presentation mode",
+  "reactWorkbench.toolbar.presentation.exit": "Exit presentation",
   "reactWorkbench.toolbar.status.opening": "Opening project...",
   "reactWorkbench.toolbar.status.exporting": "Exporting project...",
   "reactWorkbench.toolbar.status.openedPartial": "Opened partial project {fileName}",
@@ -1389,6 +1391,8 @@ const ZH_CN_WORKBENCH_MESSAGES = {
   "problem.project.project.export.asset.missing.detail": "资源引用 {assetId} 缺失。请先恢复资源，再完整导出。",
 
   "reactWorkbench.toolbar.project.menu": "项目菜单",
+  "reactWorkbench.toolbar.presentation.enter": "展示模式",
+  "reactWorkbench.toolbar.presentation.exit": "退出展示",
   "reactWorkbench.toolbar.status.opening": "正在打开项目…",
   "reactWorkbench.toolbar.status.exporting": "正在导出项目…",
   "reactWorkbench.toolbar.status.openedPartial": "已打开不完整项目 {fileName}",
