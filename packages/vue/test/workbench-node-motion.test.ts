@@ -9,6 +9,7 @@ import {
   verifyWorkbenchMultiMotionAndMaterial,
   verifyWorkbenchNodeMotion,
   verifyWorkbenchOneWayMotionAndTriggers,
+  verifyWorkbenchParticleMotion,
   verifyWorkbenchPathMotion,
   verifyWorkbenchPresentationRoundtrip,
   verifyWorkbenchScaleMotion,
@@ -108,6 +109,15 @@ it("authors explode and reassemble with part offsets, stagger, toggle playback, 
 
 it("authors scan light and flow indicator with live speed/color data rules in the Vue Workbench", async () => {
   await verifyWorkbenchScanLightAndFlow(
+    "zh-CN",
+    (props, host) =>
+      mount(EditorWorkbench, { attachTo: host, props: { ...props, editor: markRaw(props.editor), resolver: markRaw(props.resolver) } }),
+    (trigger, value) => selectInspectorOption(new DOMWrapper(trigger), value)
+  );
+}, 20_000);
+
+it("authors particle emission parameters, previews steam, and toggles start/stop in the Vue Workbench", async () => {
+  await verifyWorkbenchParticleMotion(
     "zh-CN",
     (props, host) =>
       mount(EditorWorkbench, { attachTo: host, props: { ...props, editor: markRaw(props.editor), resolver: markRaw(props.resolver) } }),

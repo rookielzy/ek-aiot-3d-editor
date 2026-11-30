@@ -6,6 +6,7 @@ import { collectNodeSubtreeIds } from "../snapshot/hierarchy";
 import {
   createDefaultMaterialTransitionMotion,
   createDefaultNodeMotion,
+  createDefaultParticleMotion,
   DEFAULT_NODE_MOTION_DATA_TRIGGER,
   formatGlbClipRef,
   getCompatibleLookAtForwardAxes,
@@ -43,6 +44,12 @@ import {
   isNodeMotionMaterialProperty,
   isNodeMotionOneWayDistance,
   isNodeMotionOpacity,
+  isNodeMotionParticleAction,
+  isNodeMotionParticleCount,
+  isNodeMotionParticleEmissionRange,
+  isNodeMotionParticleLifetime,
+  isNodeMotionParticlePreset,
+  isNodeMotionParticleSpeed,
   isNodeMotionPathForwardAxis,
   isNodeMotionPathProgress,
   isNodeMotionPathSpeed,
@@ -56,6 +63,7 @@ import {
   isNodeMotionSpeed,
   isNodeMotionTriggerKind,
   isNumericOnlyDataOperator,
+  isParticleDirection,
   isTargetConstraintMotion,
   isTriggerableNodeMotion,
   isValidNodeMotionDataPropertyKey,
@@ -71,6 +79,9 @@ import {
   NODE_MOTION_KINDS,
   NODE_MOTION_LOOK_AT_AXES,
   NODE_MOTION_MATERIAL_PROPERTIES,
+  NODE_MOTION_PARTICLE_ACTIONS,
+  NODE_MOTION_PARTICLE_MAX_COUNT,
+  NODE_MOTION_PARTICLE_PRESETS,
   NODE_MOTION_PATH_FORWARD_AXES,
   NODE_MOTION_PATH_TIMING_MODES,
   NODE_MOTION_PLAYBACK_MODES,
@@ -81,6 +92,7 @@ import {
   resolveNodeMotionDataSourceNodeId,
   resolveNodeMotionExplodeAction,
   resolveNodeMotionFlowTarget,
+  resolveNodeMotionParticleAction,
   resolveNodeMotionPathTarget,
   resolveNodeMotionPlayback,
   resolveNodeMotionTrigger,
@@ -113,6 +125,8 @@ import {
   type NodeMotionKind,
   type NodeMotionLookAtAxis,
   type NodeMotionMaterialProperty,
+  type NodeMotionParticleAction,
+  type NodeMotionParticlePreset,
   type NodeMotionPathForwardAxis,
   type NodeMotionPathTimingMode,
   type NodeMotionPlayback,
@@ -121,6 +135,7 @@ import {
   type NodeMotionScanDirection,
   type NodeMotionTriggerKind,
   type NumericDataMappingMotion,
+  type ParticleDirection,
   type PathMotion,
   type PathWaypoint
 } from "../snapshot/node-motion";
@@ -170,6 +185,15 @@ export type NodeMotionFieldId =
   | "motion.flowDirection"
   | "motion.flowSpeed"
   | "motion.flowMotion"
+  | "motion.particlePreset"
+  | "motion.particleAction"
+  | "motion.emissionRange"
+  | "motion.particleCount"
+  | "motion.particleLifetime"
+  | "motion.particleSpeed"
+  | "motion.directionX"
+  | "motion.directionY"
+  | "motion.directionZ"
   | "motion.playbackMode"
   | "motion.delay"
   | "motion.endBehavior"
@@ -208,6 +232,7 @@ export const NODE_MOTION_KIND_ACTIONS = [
   { kind: "explode", titleKey: "inspector.motion.explode", addKey: "inspector.motion.addExplode" },
   { kind: "scan-light", titleKey: "inspector.motion.scanLight", addKey: "inspector.motion.addScanLight" },
   { kind: "flow-indicator", titleKey: "inspector.motion.flowIndicator", addKey: "inspector.motion.addFlowIndicator" },
+  { kind: "particle", titleKey: "inspector.motion.particle", addKey: "inspector.motion.addParticle" },
   { kind: "data-mapping", titleKey: "inspector.motion.dataMapping", addKey: "inspector.motion.addDataMapping" }
 ] as const;
 
@@ -612,6 +637,87 @@ export function buildNodeMotionFields(
       ...triggerFields
     ];
   }
+  if (motion.kind === "particle") {
+    return [
+      kindField,
+      {
+        ...selectField(
+          "motion.particlePreset",
+          "Particle type",
+          motion.preset,
+          NODE_MOTION_PARTICLE_PRESETS.map(motionParticlePresetOption),
+          locked
+        ),
+        id: "motion.particlePreset" as const
+      },
+      {
+        ...selectField(
+          "motion.particleAction",
+          "Emission action",
+          resolveNodeMotionParticleAction(motion),
+          NODE_MOTION_PARTICLE_ACTIONS.map(motionParticleActionOption),
+          locked
+        ),
+        id: "motion.particleAction" as const
+      },
+      {
+        ...numberField("motion.emissionRange", "Emission range (units)", motion.emissionRange, {
+          disabled: locked,
+          min: 0,
+          step: 0.1
+        }),
+        id: "motion.emissionRange" as const
+      },
+      {
+        ...numberField("motion.particleCount", "Particle count", motion.count, {
+          disabled: locked,
+          min: 1,
+          max: NODE_MOTION_PARTICLE_MAX_COUNT,
+          step: 1
+        }),
+        id: "motion.particleCount" as const
+      },
+      {
+        ...numberField("motion.particleLifetime", "Lifetime (s)", motion.lifetimeSeconds, {
+          disabled: locked,
+          min: 0.1,
+          step: 0.1
+        }),
+        id: "motion.particleLifetime" as const
+      },
+      {
+        ...numberField("motion.particleSpeed", "Speed (units/s)", motion.speed, {
+          disabled: locked,
+          min: 0,
+          step: 0.1
+        }),
+        id: "motion.particleSpeed" as const
+      },
+      {
+        ...numberField("motion.directionX", "Direction X", motion.direction[0], {
+          disabled: locked,
+          step: 0.1
+        }),
+        id: "motion.directionX" as const
+      },
+      {
+        ...numberField("motion.directionY", "Direction Y", motion.direction[1], {
+          disabled: locked,
+          step: 0.1
+        }),
+        id: "motion.directionY" as const
+      },
+      {
+        ...numberField("motion.directionZ", "Direction Z", motion.direction[2], {
+          disabled: locked,
+          step: 0.1
+        }),
+        id: "motion.directionZ" as const
+      },
+      { ...colorField("motion.color", "Particle color", motion.color, locked), id: "motion.color" as const },
+      ...triggerFields
+    ];
+  }
   if (motion.kind === "ping-pong-translation") {
     return [
       kindField,
@@ -983,6 +1089,63 @@ export function updateNodeMotionField(
     const value = Number(input);
     if (field === "motion.flowSpeed") {
       return isNodeMotionFlowSpeed(value) ? { ...motion, speed: value } : null;
+    }
+    return null;
+  }
+  if (motion.kind === "particle") {
+    if (field === "motion.particlePreset") {
+      if (!isNodeMotionParticlePreset(input)) return null;
+      if (input === motion.preset) return motion;
+      const prevDefaults = createDefaultParticleMotion(motion.preset);
+      const nextDefaults = createDefaultParticleMotion(input);
+      const matchesPrevDir =
+        motion.direction[0] === prevDefaults.direction[0] &&
+        motion.direction[1] === prevDefaults.direction[1] &&
+        motion.direction[2] === prevDefaults.direction[2];
+      return {
+        ...motion,
+        preset: input,
+        color: motion.color === prevDefaults.color ? nextDefaults.color : motion.color,
+        direction: matchesPrevDir
+          ? [nextDefaults.direction[0], nextDefaults.direction[1], nextDefaults.direction[2]]
+          : [motion.direction[0], motion.direction[1], motion.direction[2]]
+      };
+    }
+    if (field === "motion.particleAction") {
+      if (!isNodeMotionParticleAction(input)) return null;
+      if (input === "toggle") {
+        const { action: _removed, ...rest } = motion;
+        return rest;
+      }
+      return { ...motion, action: input };
+    }
+    if (field === "motion.color") {
+      const color = input.trim().toLowerCase();
+      return isColorString(color) ? { ...motion, color } : null;
+    }
+    if (input.trim() === "") return null;
+    const value = Number(input);
+    if (field === "motion.emissionRange") {
+      return isNodeMotionParticleEmissionRange(value) ? { ...motion, emissionRange: value } : null;
+    }
+    if (field === "motion.particleCount") {
+      return isNodeMotionParticleCount(value) ? { ...motion, count: value } : null;
+    }
+    if (field === "motion.particleLifetime") {
+      return isNodeMotionParticleLifetime(value) ? { ...motion, lifetimeSeconds: value } : null;
+    }
+    if (field === "motion.particleSpeed") {
+      return isNodeMotionParticleSpeed(value) ? { ...motion, speed: value } : null;
+    }
+    if (field === "motion.directionX" || field === "motion.directionY" || field === "motion.directionZ") {
+      if (!isFiniteNumber(value)) return null;
+      const axisIndex = field === "motion.directionX" ? 0 : field === "motion.directionY" ? 1 : 2;
+      const nextDirection: ParticleDirection = [
+        axisIndex === 0 ? value : motion.direction[0],
+        axisIndex === 1 ? value : motion.direction[1],
+        axisIndex === 2 ? value : motion.direction[2]
+      ];
+      return isParticleDirection(nextDirection) ? { ...motion, direction: nextDirection } : null;
     }
     return null;
   }
@@ -1593,6 +1756,13 @@ export function getNodeMotionFieldProblemKey(field: NodeMotionFieldId, motion?: 
   if (field === "motion.bandLength") return "inspector.motion.invalidBandLength" as const;
   if (field === "motion.scanSpeed") return "inspector.motion.invalidScanSpeed" as const;
   if (field === "motion.flowSpeed") return "inspector.motion.invalidFlowSpeed" as const;
+  if (field === "motion.emissionRange") return "inspector.motion.invalidEmissionRange" as const;
+  if (field === "motion.particleCount") return "inspector.motion.invalidParticleCount" as const;
+  if (field === "motion.particleLifetime") return "inspector.motion.invalidParticleLifetime" as const;
+  if (field === "motion.particleSpeed") return "inspector.motion.invalidParticleSpeed" as const;
+  if (field === "motion.directionX" || field === "motion.directionY" || field === "motion.directionZ") {
+    return "inspector.motion.invalidParticleDirection" as const;
+  }
   if (field === "motion.inputMin" || field === "motion.inputMax") return "inspector.motion.invalidDataRange" as const;
   if (field === "motion.outputMin" || field === "motion.outputMax") return "inspector.motion.invalidDataOutput" as const;
   if (field === "motion.dataValue") return "inspector.motion.invalidDataValue" as const;
@@ -2517,6 +2687,7 @@ function motionKindOption(kind: NodeMotionKind) {
     explode: "Explode & reassemble",
     "scan-light": "Surface scan light",
     "flow-indicator": "Flow indicator",
+    particle: "Particle emitter",
     "data-mapping": "Real-time mapping"
   };
   return motionDescriptorOption("kind", kind, labels[kind], "kind");
@@ -2612,6 +2783,24 @@ function motionExplodeActionOption(action: NodeMotionExplodeAction) {
   return motionDescriptorOption("explodeAction", action, labels[action], "action");
 }
 
+function motionParticlePresetOption(preset: NodeMotionParticlePreset) {
+  const labels: Record<NodeMotionParticlePreset, string> = {
+    steam: "Steam",
+    droplets: "Water droplets",
+    smoke: "Smoke"
+  };
+  return motionDescriptorOption("particlePreset", preset, labels[preset], "preset");
+}
+
+function motionParticleActionOption(action: NodeMotionParticleAction) {
+  const labels: Record<NodeMotionParticleAction, string> = {
+    toggle: "Start / stop toggle",
+    start: "Start emission",
+    stop: "Stop emission"
+  };
+  return motionDescriptorOption("particleAction", action, labels[action], "action");
+}
+
 export const NODE_MOTION_INSPECTOR_MESSAGES = {
   en: {
     "inspector.motion.tab": "Motion",
@@ -2628,6 +2817,7 @@ export const NODE_MOTION_INSPECTOR_MESSAGES = {
     "inspector.motion.addExplode": "Add explode & reassemble",
     "inspector.motion.addScanLight": "Add scan light",
     "inspector.motion.addFlowIndicator": "Add flow indicator",
+    "inspector.motion.addParticle": "Add particle emitter",
     "inspector.motion.addDataMapping": "Add real-time mapping",
     "inspector.motion.spin": "Continuous spin",
     "inspector.motion.pingPong": "Ping-pong translation",
@@ -2642,6 +2832,7 @@ export const NODE_MOTION_INSPECTOR_MESSAGES = {
     "inspector.motion.explode": "Explode & reassemble",
     "inspector.motion.scanLight": "Surface scan light",
     "inspector.motion.flowIndicator": "Flow indicator",
+    "inspector.motion.particle": "Particle emitter",
     "inspector.motion.dataMapping": "Real-time mapping",
     "inspector.motion.waypoints": "Waypoints",
     "inspector.motion.addWaypoint": "Add waypoint",
@@ -2709,6 +2900,11 @@ export const NODE_MOTION_INSPECTOR_MESSAGES = {
     "inspector.motion.invalidBandLength": "Enter a band length percentage greater than 0 and up to 100.",
     "inspector.motion.invalidScanSpeed": "Enter a finite scan speed greater than zero.",
     "inspector.motion.invalidFlowSpeed": "Enter a finite flow speed of zero or greater.",
+    "inspector.motion.invalidEmissionRange": "Enter a finite emission range of zero or greater.",
+    "inspector.motion.invalidParticleCount": "Enter an integer particle count between 1 and 2000.",
+    "inspector.motion.invalidParticleLifetime": "Enter a finite particle lifetime greater than zero.",
+    "inspector.motion.invalidParticleSpeed": "Enter a finite particle speed of zero or greater.",
+    "inspector.motion.invalidParticleDirection": "Enter a nonzero 3D emission direction vector.",
     "inspector.motion.invalidDataRange": "Enter a finite input range where min and max differ.",
     "inspector.motion.invalidDataOutput": "Enter a finite output bound.",
     "inspector.motion.invalidDataValue": "Enter a valid comparison value for the selected field.",
@@ -2758,6 +2954,15 @@ export const NODE_MOTION_INSPECTOR_MESSAGES = {
     "inspector.field.motion.flowDirection.label": "Flow direction",
     "inspector.field.motion.flowSpeed.label": "Flow speed (cycles/s)",
     "inspector.field.motion.flowMotion.label": "Target flow indicator",
+    "inspector.field.motion.particlePreset.label": "Particle type",
+    "inspector.field.motion.particleAction.label": "Emission action",
+    "inspector.field.motion.emissionRange.label": "Emission range (units)",
+    "inspector.field.motion.particleCount.label": "Particle count",
+    "inspector.field.motion.particleLifetime.label": "Lifetime (s)",
+    "inspector.field.motion.particleSpeed.label": "Speed (units/s)",
+    "inspector.field.motion.directionX.label": "Direction X",
+    "inspector.field.motion.directionY.label": "Direction Y",
+    "inspector.field.motion.directionZ.label": "Direction Z",
     "inspector.field.motion.playbackMode.label": "Playback",
     "inspector.field.motion.delay.label": "Start delay (s)",
     "inspector.field.motion.endBehavior.label": "End behavior",
@@ -2787,7 +2992,14 @@ export const NODE_MOTION_INSPECTOR_MESSAGES = {
     "inspector.option.motion.kind.explode.label": "Explode & reassemble",
     "inspector.option.motion.kind.scan-light.label": "Surface scan light",
     "inspector.option.motion.kind.flow-indicator.label": "Flow indicator",
+    "inspector.option.motion.kind.particle.label": "Particle emitter",
     "inspector.option.motion.kind.data-mapping.label": "Real-time mapping",
+    "inspector.option.motion.particlePreset.steam.label": "Steam",
+    "inspector.option.motion.particlePreset.droplets.label": "Water droplets",
+    "inspector.option.motion.particlePreset.smoke.label": "Smoke",
+    "inspector.option.motion.particleAction.toggle.label": "Start / stop toggle",
+    "inspector.option.motion.particleAction.start.label": "Start emission",
+    "inspector.option.motion.particleAction.stop.label": "Stop emission",
     "inspector.option.motion.scanDirection.forward.label": "Forward (+)",
     "inspector.option.motion.scanDirection.reverse.label": "Reverse (-)",
     "inspector.option.motion.flowShape.linear-plane.label": "Linear plane",
@@ -2885,6 +3097,7 @@ export const NODE_MOTION_INSPECTOR_MESSAGES = {
     "inspector.motion.addExplode": "添加部件展开与复原",
     "inspector.motion.addScanLight": "添加表面扫光",
     "inspector.motion.addFlowIndicator": "添加流向指示",
+    "inspector.motion.addParticle": "添加粒子发射",
     "inspector.motion.addDataMapping": "添加实时映射",
     "inspector.motion.spin": "持续自转",
     "inspector.motion.pingPong": "往返移动",
@@ -2899,6 +3112,7 @@ export const NODE_MOTION_INSPECTOR_MESSAGES = {
     "inspector.motion.explode": "部件展开与复原",
     "inspector.motion.scanLight": "表面扫光",
     "inspector.motion.flowIndicator": "流向指示",
+    "inspector.motion.particle": "粒子发射",
     "inspector.motion.dataMapping": "实时映射",
     "inspector.motion.waypoints": "路径点",
     "inspector.motion.addWaypoint": "添加路径点",
@@ -2966,6 +3180,11 @@ export const NODE_MOTION_INSPECTOR_MESSAGES = {
     "inspector.motion.invalidBandLength": "请输入大于 0 且不超过 100 的光带长度百分比。",
     "inspector.motion.invalidScanSpeed": "请输入有限且大于零的扫光速度。",
     "inspector.motion.invalidFlowSpeed": "请输入有限且大于等于零的流动速度。",
+    "inspector.motion.invalidEmissionRange": "请输入有限且大于等于零的发射范围。",
+    "inspector.motion.invalidParticleCount": "请输入 1 到 2000 之间的整数粒子数量。",
+    "inspector.motion.invalidParticleLifetime": "请输入有限且大于零的粒子寿命。",
+    "inspector.motion.invalidParticleSpeed": "请输入有限且大于等于零的发射速度。",
+    "inspector.motion.invalidParticleDirection": "请输入非零的三维发射方向向量。",
     "inspector.motion.invalidDataRange": "请输入有限的输入范围，且最小值与最大值不能相等。",
     "inspector.motion.invalidDataOutput": "请输入有限的输出范围值。",
     "inspector.motion.invalidDataValue": "请输入与所选字段类型匹配的比较值。",
@@ -3015,6 +3234,15 @@ export const NODE_MOTION_INSPECTOR_MESSAGES = {
     "inspector.field.motion.flowDirection.label": "流动方向",
     "inspector.field.motion.flowSpeed.label": "流动速度 (周/秒)",
     "inspector.field.motion.flowMotion.label": "目标流向指示",
+    "inspector.field.motion.particlePreset.label": "粒子效果",
+    "inspector.field.motion.particleAction.label": "发射控制",
+    "inspector.field.motion.emissionRange.label": "发射范围 (单位)",
+    "inspector.field.motion.particleCount.label": "粒子数量",
+    "inspector.field.motion.particleLifetime.label": "粒子寿命 (秒)",
+    "inspector.field.motion.particleSpeed.label": "发射速度 (单位/秒)",
+    "inspector.field.motion.directionX.label": "方向 X",
+    "inspector.field.motion.directionY.label": "方向 Y",
+    "inspector.field.motion.directionZ.label": "方向 Z",
     "inspector.field.motion.playbackMode.label": "播放方式",
     "inspector.field.motion.delay.label": "启动延迟 (秒)",
     "inspector.field.motion.endBehavior.label": "末帧行为",
@@ -3044,7 +3272,14 @@ export const NODE_MOTION_INSPECTOR_MESSAGES = {
     "inspector.option.motion.kind.explode.label": "部件展开与复原",
     "inspector.option.motion.kind.scan-light.label": "表面扫光",
     "inspector.option.motion.kind.flow-indicator.label": "流向指示",
+    "inspector.option.motion.kind.particle.label": "粒子发射",
     "inspector.option.motion.kind.data-mapping.label": "实时映射",
+    "inspector.option.motion.particlePreset.steam.label": "蒸汽",
+    "inspector.option.motion.particlePreset.droplets.label": "水滴",
+    "inspector.option.motion.particlePreset.smoke.label": "烟雾",
+    "inspector.option.motion.particleAction.toggle.label": "启动与停止切换",
+    "inspector.option.motion.particleAction.start.label": "启动发射",
+    "inspector.option.motion.particleAction.stop.label": "停止发射",
     "inspector.option.motion.scanDirection.forward.label": "正向 (+)",
     "inspector.option.motion.scanDirection.reverse.label": "反向 (-)",
     "inspector.option.motion.flowShape.linear-plane.label": "平面直线",

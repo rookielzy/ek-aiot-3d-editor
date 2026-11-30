@@ -1,5 +1,5 @@
 import { act, fireEvent, waitFor, within } from "@testing-library/react";
-import { AnimationClip, BoxGeometry, Group, Mesh, MeshBasicMaterial, MeshStandardMaterial, QuaternionKeyframeTrack, Vector3, VectorKeyframeTrack } from "three";
+import { AnimationClip, BoxGeometry, Group, Mesh, MeshBasicMaterial, MeshStandardMaterial, Points, QuaternionKeyframeTrack, Vector3, VectorKeyframeTrack } from "three";
 import { expect } from "vitest";
 import {
   AssetResolverBridge, attachGlbImportManifestMetadata, buildSaveDataConnectionCommand, buildSaveDataObjectBindingCommand, buildSaveDataQueryCommand, createDefaultDataQueryUpdatePolicy, createEditor, createGlbImportManifest, getNodeMotions,
@@ -2829,6 +2829,223 @@ export async function verifyWorkbenchScanLightAndFlow(
     const flowCardAfter = within(motionPanelAfter.querySelector<HTMLElement>("[data-motion-index='1']")!);
     fireEvent.click(flowCardAfter.getByRole("button", { name: labels.remove, exact: true }));
     await waitFor(() => expect(motionPanelAfter.textContent).toContain(labels.flowMissing));
+  } finally {
+    view.unmount();
+    editor.dispose();
+    host.remove();
+  }
+}
+
+export async function verifyWorkbenchParticleMotion(
+  locale: SupportedLocale,
+  mountWorkbench: (props: {
+    editor: Editor;
+    resolver: AssetResolverBridge;
+    loader: GltfLoaderAdapter;
+    rendererFactory(container: HTMLElement): RendererLike;
+    defaultLocale: SupportedLocale;
+  }, host: HTMLElement) => { unmount(): void },
+  selectOption: (trigger: HTMLElement, value: string) => void | Promise<void>
+) {
+  window.localStorage?.removeItem?.("ek-aiot.workbench.locale");
+  const editor = createEditor();
+  editor.dispatch({
+    type: "import-glb",
+    objectId: "boiler",
+    name: "Boiler",
+    asset: { id: "boiler-asset" }
+  });
+
+  const host = document.createElement("div");
+  document.body.append(host);
+  const view = mountWorkbench({
+    editor,
+    resolver: new AssetResolverBridge((asset) => ({ uri: `/${asset.id}.glb` })),
+    loader: {
+      load: async () => {
+        const model = new Group();
+        const body = new Mesh(new BoxGeometry(1.2, 1.2, 1.2), new MeshStandardMaterial({ color: 0x64748b }));
+        body.name = "BoilerBody";
+        model.add(body);
+        return model;
+      }
+    },
+    rendererFactory: (container) => {
+      container.getBoundingClientRect = () => new DOMRect(0, 0, 240, 240);
+      const canvas = container.ownerDocument.createElement("canvas");
+      canvas.setPointerCapture = () => {};
+      canvas.releasePointerCapture = () => {};
+      return {
+        domElement: canvas,
+        setSize() {}, render() {}, dispose() {}
+      };
+    },
+    defaultLocale: locale
+  }, host);
+
+  const labels = locale === "en"
+    ? {
+      inspector: "Scene inspector",
+      tab: "Motion",
+      addParticle: "Add particle emitter",
+      preset: "Particle type",
+      action: "Emission action",
+      emissionRange: "Emission range (units)",
+      count: "Particle count",
+      lifetime: "Lifetime (s)",
+      speed: "Speed (units/s)",
+      dirX: "Direction X",
+      dirY: "Direction Y",
+      dirZ: "Direction Z",
+      invalidRange: "Enter a finite emission range of zero or greater.",
+      invalidCount: "Enter an integer particle count between 1 and 2000.",
+      invalidLifetime: "Enter a finite particle lifetime greater than zero.",
+      invalidSpeed: "Enter a finite particle speed of zero or greater.",
+      invalidDirection: "Enter a nonzero 3D emission direction vector.",
+      preview: "Preview",
+      stop: "Stop",
+      enterPresentation: "Presentation mode",
+      exitPresentation: "Exit presentation"
+    }
+    : {
+      inspector: "场景检查器",
+      tab: "动效",
+      addParticle: "添加粒子发射",
+      preset: "粒子效果",
+      action: "发射控制",
+      emissionRange: "发射范围 (单位)",
+      count: "粒子数量",
+      lifetime: "粒子寿命 (秒)",
+      speed: "发射速度 (单位/秒)",
+      dirX: "方向 X",
+      dirY: "方向 Y",
+      dirZ: "方向 Z",
+      invalidRange: "请输入有限且大于等于零的发射范围。",
+      invalidCount: "请输入 1 到 2000 之间的整数粒子数量。",
+      invalidLifetime: "请输入有限且大于零的粒子寿命。",
+      invalidSpeed: "请输入有限且大于等于零的发射速度。",
+      invalidDirection: "请输入非零的三维发射方向向量。",
+      preview: "预览",
+      stop: "停止",
+      enterPresentation: "展示模式",
+      exitPresentation: "退出展示"
+    };
+
+  try {
+    const ui = within(host);
+    const inspector = within(ui.getByRole("complementary", { name: labels.inspector, exact: true }));
+    const tree = within(ui.getByRole("tree"));
+    await waitFor(() => expect(editor.getRuntime()?.getNodeMotionPreviewState?.("boiler")).toBe("ready"));
+    fireEvent.click(tree.getByRole("treeitem", { name: "Boiler" }));
+    fireEvent.click(await inspector.findByRole("tab", { name: labels.tab, exact: true }));
+    const motionPanel = await inspector.findByRole("tabpanel", { name: labels.tab, exact: true });
+    const motion = within(motionPanel);
+
+    const runtime = editor.getRuntime()!;
+    const findParticles = (): Points[] => {
+      const result: Points[] = [];
+      runtime.scene.traverse((obj) => {
+        if ((obj as Points).isPoints && obj.userData.runtimeMotionEffect === "particle") {
+          result.push(obj as Points);
+        }
+      });
+      return result;
+    };
+
+    // 1. Add steam particle motion and validate/edit emission range, count, lifetime, speed, direction
+    fireEvent.click(motion.getByRole("button", { name: labels.addParticle, exact: true }));
+    await waitFor(() => expect(getNodeMotions(editor.getSnapshot().nodes.boiler)).toHaveLength(1));
+    const card = within(motionPanel.querySelector<HTMLElement>("[data-motion-index='0']")!);
+
+    // Preset switch: steam -> droplets updates default direction to [0, -1, 0] and color to #38bdf8, then back to steam
+    await selectOption(card.getByRole("combobox", { name: labels.preset, exact: true }), "droplets");
+    await waitFor(() => expect(getNodeMotions(editor.getSnapshot().nodes.boiler)[0]).toMatchObject({
+      kind: "particle",
+      preset: "droplets",
+      direction: [0, -1, 0],
+      color: "#38bdf8"
+    }));
+    await selectOption(card.getByRole("combobox", { name: labels.preset, exact: true }), "steam");
+    await waitFor(() => expect(getNodeMotions(editor.getSnapshot().nodes.boiler)[0]).toMatchObject({
+      kind: "particle",
+      preset: "steam",
+      direction: [0, 1, 0],
+      color: "#e2e8f0"
+    }));
+
+    // Validate emissionRange
+    const rangeInput = card.getByRole<HTMLInputElement>("spinbutton", { name: labels.emissionRange, exact: true });
+    fireEvent.input(rangeInput, { target: { value: "-0.5" } });
+    fireEvent.keyDown(rangeInput, { key: "Enter" });
+    expect((await card.findByRole("alert")).textContent).toBe(labels.invalidRange);
+    fireEvent.input(rangeInput, { target: { value: "0.6" } });
+    fireEvent.keyDown(rangeInput, { key: "Enter" });
+
+    // Validate count
+    const countInput = card.getByRole<HTMLInputElement>("spinbutton", { name: labels.count, exact: true });
+    fireEvent.input(countInput, { target: { value: "0" } });
+    fireEvent.keyDown(countInput, { key: "Enter" });
+    await waitFor(() => expect(card.getByRole("alert").textContent).toBe(labels.invalidCount));
+    fireEvent.input(countInput, { target: { value: "80" } });
+    fireEvent.keyDown(countInput, { key: "Enter" });
+
+    // Validate lifetime
+    const lifetimeInput = card.getByRole<HTMLInputElement>("spinbutton", { name: labels.lifetime, exact: true });
+    fireEvent.input(lifetimeInput, { target: { value: "0" } });
+    fireEvent.keyDown(lifetimeInput, { key: "Enter" });
+    await waitFor(() => expect(card.getByRole("alert").textContent).toBe(labels.invalidLifetime));
+    fireEvent.input(lifetimeInput, { target: { value: "1.8" } });
+    fireEvent.keyDown(lifetimeInput, { key: "Enter" });
+
+    // Validate speed
+    const speedInput = card.getByRole<HTMLInputElement>("spinbutton", { name: labels.speed, exact: true });
+    fireEvent.input(speedInput, { target: { value: "-1" } });
+    fireEvent.keyDown(speedInput, { key: "Enter" });
+    await waitFor(() => expect(card.getByRole("alert").textContent).toBe(labels.invalidSpeed));
+    fireEvent.input(speedInput, { target: { value: "1.4" } });
+    fireEvent.keyDown(speedInput, { key: "Enter" });
+
+    // Validate direction (reject [0, 0, 0], accept [0.2, 1, 0])
+    const dirYInput = card.getByRole<HTMLInputElement>("spinbutton", { name: labels.dirY, exact: true });
+    fireEvent.input(dirYInput, { target: { value: "0" } });
+    fireEvent.keyDown(dirYInput, { key: "Enter" });
+    await waitFor(() => expect(card.getByRole("alert").textContent).toBe(labels.invalidDirection));
+    const dirXInput = card.getByRole<HTMLInputElement>("spinbutton", { name: labels.dirX, exact: true });
+    fireEvent.input(dirXInput, { target: { value: "0.2" } });
+    fireEvent.keyDown(dirXInput, { key: "Enter" });
+
+    await waitFor(() => expect(getNodeMotions(editor.getSnapshot().nodes.boiler)[0]).toMatchObject({
+      kind: "particle",
+      preset: "steam",
+      emissionRange: 0.6,
+      count: 80,
+      lifetimeSeconds: 1.8,
+      speed: 1.4,
+      direction: [0.2, 1, 0]
+    }));
+
+    // 2. Edit preview starts emitting steam and stopping restores edit state cleanly
+    fireEvent.click(card.getByRole("button", { name: labels.preview, exact: true }));
+    await waitFor(() => expect(findParticles()).toHaveLength(1));
+    expect(findParticles()[0]!.userData.emitting).toBe(true);
+    fireEvent.click(card.getByRole("button", { name: labels.stop, exact: true }));
+    await waitFor(() => expect(findParticles()).toHaveLength(0));
+
+    // 3. Presentation mode: trigger start, trigger stop, and exit cleans up all playback state
+    fireEvent.click(ui.getByRole("button", { name: labels.enterPresentation, exact: true }));
+    await waitFor(() => expect(runtime.isPresentationMode?.()).toBe(true));
+    expect(findParticles()).toHaveLength(0);
+
+    expect(runtime.triggerPresentationNode?.("boiler", 0)).toBe(true);
+    await waitFor(() => expect(findParticles()).toHaveLength(1));
+    expect(findParticles()[0]!.userData.emitting).toBe(true);
+
+    expect(runtime.triggerPresentationNode?.("boiler", 0)).toBe(true);
+    expect(findParticles()[0]!.userData.emitting).toBe(false);
+
+    fireEvent.click(ui.getByRole("button", { name: labels.exitPresentation, exact: true }));
+    await waitFor(() => expect(runtime.isPresentationMode?.()).toBe(false));
+    expect(findParticles()).toHaveLength(0);
   } finally {
     view.unmount();
     editor.dispose();

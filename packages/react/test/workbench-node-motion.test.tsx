@@ -8,6 +8,7 @@ import {
   verifyWorkbenchMultiMotionAndMaterial,
   verifyWorkbenchNodeMotion,
   verifyWorkbenchOneWayMotionAndTriggers,
+  verifyWorkbenchParticleMotion,
   verifyWorkbenchPathMotion,
   verifyWorkbenchPresentationRoundtrip,
   verifyWorkbenchScaleMotion,
@@ -97,6 +98,14 @@ it("authors explode and reassemble with part offsets, stagger, toggle playback, 
 
 it("authors scan light and flow indicator with live speed/color data rules in the React Workbench", async () => {
   await verifyWorkbenchScanLightAndFlow(
+    "en",
+    (props, host) => render(<EditorWorkbench {...props} />, { container: host }),
+    (trigger, value) => selectInspectorOption(trigger, value)
+  );
+}, 20_000);
+
+it("authors particle emission parameters, previews steam, and toggles start/stop in the React Workbench", async () => {
+  await verifyWorkbenchParticleMotion(
     "en",
     (props, host) => render(<EditorWorkbench {...props} />, { container: host }),
     (trigger, value) => selectInspectorOption(trigger, value)

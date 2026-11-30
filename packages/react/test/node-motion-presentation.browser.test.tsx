@@ -1,7 +1,7 @@
 import React from "react";
 import { createRoot } from "react-dom/client";
 import { createApp, markRaw, type App as VueApp } from "vue";
-import { Mesh, MeshStandardMaterial, Vector3, type Object3D } from "three";
+import { Mesh, MeshStandardMaterial, Points, Vector3, type Object3D } from "three";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { page, userEvent } from "vitest/browser";
 import {
@@ -2145,6 +2145,178 @@ describe("node motion click-open-door browser acceptance", () => {
       args.some((arg) => typeof arg === "string" && arg.includes("WebGLProgram"))
     );
     expect(shaderErrors).toEqual([]);
+    } finally {
+      consoleErrorSpy.mockRestore();
+    }
+  }, 60000);
+
+  it("authors steam particle emission, previews and restores edit state, and starts/stops via viewport click after .ek3d reopen across React and Vue", async () => {
+    const consoleErrorSpy = vi.spyOn(console, "error");
+    try {
+      installStyles("ek-browser-react-styles", [ReactWorkbenchStyles, ReactInspectorStyles]);
+      const boilerGlb = createBoxMeshBrowserGlb("SteamBoiler", [2, 2, 2]);
+      const author = createEditor();
+      const imported = await author.importGlbAsset({
+        objectId: "boiler",
+        name: "SteamBoiler",
+        asset: { id: "boiler-glb", kind: "glb", label: "boiler.glb", source: boilerGlb },
+        loader: new ThreeGltfLoaderAdapter()
+      });
+      expect(imported.ok).toBe(true);
+
+      const authored = await mountFrameworkHost("react", author, "en");
+      cleanup = authored.cleanup;
+      const authorRuntime = author.getRuntime()!;
+      await waitForCondition(
+        () => authorRuntime.getNodeMotionPreviewState?.("boiler") === "ready",
+        "author runtime ready for boiler"
+      );
+
+      const findParticles = (rt: NonNullable<ReturnType<EditorWithGlbImport["getRuntime"]>>) => {
+        const result: Points[] = [];
+        rt.scene.traverse((obj) => {
+          if ((obj as Points).isPoints && obj.userData.runtimeMotionEffect === "particle") {
+            result.push(obj as Points);
+          }
+        });
+        return result;
+      };
+
+      // 1. Author steam emitter in React Workbench & adjust emission range, count, lifetime, speed, direction
+      await clickTreeItem(authored.host, "SteamBoiler");
+      await clickByText(authored.host, "Motion");
+      await clickByText(authored.host, "Add particle emitter");
+      await waitForCondition(() => getNodeMotions(author.getSnapshot().nodes.boiler).length === 1, "particle added");
+
+      const rangeInput = findSpinbutton(authored.host, "Emission range (units)");
+      await userEvent.clear(rangeInput);
+      await userEvent.type(rangeInput, "0.5{Enter}");
+      const countInput = findSpinbutton(authored.host, "Particle count");
+      await userEvent.clear(countInput);
+      await userEvent.type(countInput, "64{Enter}");
+      const lifetimeInput = findSpinbutton(authored.host, "Lifetime (s)");
+      await userEvent.clear(lifetimeInput);
+      await userEvent.type(lifetimeInput, "0.6{Enter}");
+      const speedInput = findSpinbutton(authored.host, "Speed (units/s)");
+      await userEvent.clear(speedInput);
+      await userEvent.type(speedInput, "1.6{Enter}");
+      const dirXInput = findSpinbutton(authored.host, "Direction X");
+      await userEvent.clear(dirXInput);
+      await userEvent.type(dirXInput, "0.25{Enter}");
+
+      await waitForCondition(() => {
+        const m = getNodeMotions(author.getSnapshot().nodes.boiler)[0];
+        return m?.kind === "particle" &&
+          m.preset === "steam" &&
+          m.emissionRange === 0.5 &&
+          m.count === 64 &&
+          m.lifetimeSeconds === 0.6 &&
+          m.speed === 1.6 &&
+          m.direction[0] === 0.25;
+      }, "particle config committed");
+
+      // 2. Edit preview spawns live rising steam particles; stopping cleans up cleanly
+      await clickByText(authored.host, "Preview");
+      await waitForCondition(() => {
+        const pts = findParticles(authorRuntime);
+        return pts.length === 1 && pts[0]!.userData.emitting === true && (pts[0]!.userData.aliveCount as number) > 0;
+      }, "edit preview steam emitting");
+      await waitFrames(6);
+      await clickByText(authored.host, "Stop");
+      await waitForCondition(() => findParticles(authorRuntime).length === 0, "edit preview steam cleaned up");
+
+      // 3. Export .ek3d and reopen across React (EN) and Vue (ZH-CN)
+      const exported = author.exportProject();
+      expect(exported.ok).toBe(true);
+      const packageBytes = exported.packageBytes!;
+      authored.cleanup();
+      cleanup = null;
+      document.body.innerHTML = "";
+
+      for (const framework of ["react", "vue"] as const) {
+        const locale: WorkbenchLocale = framework === "react" ? "en" : "zh-CN";
+        installStyles(
+          `ek-browser-${framework}-styles`,
+          framework === "react"
+            ? [ReactWorkbenchStyles, ReactInspectorStyles]
+            : [VueWorkbenchStyles, VueInspectorStyles]
+        );
+        const reopened = createEditor();
+        expect(reopened.importProject(packageBytes).ok).toBe(true);
+        const restored = getNodeMotions(reopened.getSnapshot().nodes.boiler)[0];
+        expect(restored).toMatchObject({
+          kind: "particle",
+          preset: "steam",
+          emissionRange: 0.5,
+          count: 64,
+          lifetimeSeconds: 0.6,
+          speed: 1.6,
+          direction: [0.25, 1, 0]
+        });
+
+        const mounted = await mountFrameworkHost(framework, reopened, locale);
+        cleanup = mounted.cleanup;
+        const runtime = reopened.getRuntime()!;
+        await waitForCondition(
+          () => runtime.getNodeMotionPreviewState?.("boiler") === "ready",
+          `${framework} boiler ready`
+        );
+
+        // Enter presentation mode: steam is initially off until triggered
+        await clickByText(mounted.host, locale === "en" ? "Presentation mode" : "展示模式");
+        await waitForCondition(() => Boolean(runtime.isPresentationMode?.()), `${framework} presentation active`);
+        expect(findParticles(runtime)).toHaveLength(0);
+
+        // Click the boiler in the real WebGL viewport -> starts steam emission
+        const canvas = mounted.host.querySelector("canvas")!;
+        expect(canvas.getContext("webgl2") ?? canvas.getContext("webgl"), `${framework} WebGL context`).toBeTruthy();
+        await waitForCondition(
+          () => canvas.getBoundingClientRect().width >= 1000,
+          `${framework} presentation viewport expanded`
+        );
+        runtime.resetCamera();
+        await waitFrames(2);
+        const canvasCenter = () => {
+          const rect = canvas.getBoundingClientRect();
+          return { x: Math.round(rect.width / 2), y: Math.round(rect.height / 2) };
+        };
+        await userEvent.click(canvas, { position: canvasCenter() });
+        await waitForCondition(() => {
+          const pts = findParticles(runtime);
+          return pts.length === 1 && pts[0]!.userData.emitting === true && (pts[0]!.userData.aliveCount as number) > 0;
+        }, `${framework} viewport click started steam`);
+        await waitFrames(6);
+
+        // Second click on boiler -> stops emission, existing steam dissipates and cleans up
+        await userEvent.click(canvas, { position: canvasCenter() });
+        await waitForCondition(() => {
+          const pts = findParticles(runtime);
+          return pts.length === 0 || pts[0]!.userData.emitting === false;
+        }, `${framework} second click stopped emission`);
+        await waitForCondition(
+          () => findParticles(runtime).length === 0,
+          `${framework} stopped steam finished draining and cleaned up`
+        );
+
+        // Third click starts steam again, then exiting presentation mode immediately cleans up
+        await userEvent.click(canvas, { position: canvasCenter() });
+        await waitForCondition(() => {
+          const pts = findParticles(runtime);
+          return pts.length === 1 && pts[0]!.userData.emitting === true;
+        }, `${framework} third click restarted steam`);
+        await clickByText(mounted.host, locale === "en" ? "Exit presentation" : "退出展示");
+        await waitForCondition(() => !runtime.isPresentationMode?.(), `${framework} exit presentation`);
+        expect(findParticles(runtime)).toHaveLength(0);
+
+        mounted.cleanup();
+        cleanup = null;
+        document.body.innerHTML = "";
+      }
+
+      const shaderErrors = consoleErrorSpy.mock.calls.filter((args) =>
+        args.some((arg) => typeof arg === "string" && arg.includes("WebGLProgram"))
+      );
+      expect(shaderErrors).toEqual([]);
     } finally {
       consoleErrorSpy.mockRestore();
     }

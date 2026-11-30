@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
-import { BoxGeometry, Color, Mesh, MeshBasicMaterial, MeshStandardMaterial, Vector3 } from "three";
+import { BoxGeometry, Color, Mesh, MeshBasicMaterial, MeshStandardMaterial, Points, Vector3 } from "three";
 import { GLTFLoader } from "three/examples/jsm/loaders/GLTFLoader.js";
-import { AssetResolverBridge, attachGlbImportManifestMetadata, buildDataConfigProblems, buildNodeMotionFields, buildSaveDataConnectionCommand, buildSaveDataObjectBindingCommand, buildSaveDataQueryCommand, buildWorkbenchModel, computeExplodePartOffset, computePathMotionLength, createDefaultDataQueryUpdatePolicy, createEditor, createGlbImportManifest, createNodeClipboardPayload, createNodeMotionForNode, DEFAULT_DATA_MAPPING_MOTION, DEFAULT_EXPLODE_MOTION, DEFAULT_FLOW_INDICATOR_MOTION, DEFAULT_FOLLOW_MOTION, DEFAULT_GLB_CLIP_MOTION, DEFAULT_LOOK_AT_MOTION, DEFAULT_PATH_MOTION, DEFAULT_SCALE_MOTION, DEFAULT_SCAN_LIGHT_MOTION, evaluateExplodeFrame, evaluateFlowIndicatorPhaseDelta, evaluateGlbClipFrame, evaluateNodeMotionDataCondition, evaluateNodeMotionDataMapping, evaluateNodeMotionFlowColorMapping, evaluatePathMotionSample, evaluateScanLightBandCenter, getGlbAnimationClipsFromSnapshot, getNodeMotionPropertyChannel, getNodeMotionPropertyChannels, getNodeMotions, isNodeMotionClipMissing, isNodeMotionClipResolvedInSnapshot, isNodeMotionExplodePartResolved, isNodeMotionFlowMissing, isNodeMotionFollowTargetResolved, isNodeMotionTargetMissing, isNodeMotionTriggerTargetMissing, NODE_MOTION_DATA_MAPPING_PROPERTIES, NODE_MOTION_DATA_OPERATORS, NODE_MOTION_EASINGS, NODE_MOTION_EXPLODE_ACTIONS, NODE_MOTION_FLOW_DIRECTIONS, NODE_MOTION_FLOW_SHAPES, NODE_MOTION_FOLLOW_AXES, NODE_MOTION_KINDS, NODE_MOTION_LOOK_AT_AXES, NODE_MOTION_PATH_FORWARD_AXES, NODE_MOTION_PATH_TIMING_MODES, NODE_MOTION_SCALE_ORIGINS, NODE_MOTION_SCAN_DIRECTIONS, NODE_MOTION_TRIGGER_KINDS, resolveGlbAnimationClip, resolveNodeMotionFlowTarget, resolveNodeMotionPathTarget, resolveNodeMotionTrigger, resolvePathMotionDurationSeconds, supportsNodeExplodeMotion, supportsNodeFlowIndicatorMotion, supportsNodeGlbClipMotion, supportsNodeScaleMotion, supportsNodeScanLightMotion, updateNodeMotionField, validateSceneSnapshot, type DataMappingMotion, type DataRequestExecutor, type DataResponseDescriptor, type Editor, type ExplodeMotion, type FlowColorDataMappingMotion, type FlowIndicatorMotion, type FollowMotion, type GlbClipMotion, type LookAtMotion, type NodeMotion, type NodeMotionDataConditionTrigger, type PathMotion, type ScaleMotion, type ScanLightMotion } from "../index";
+import { AssetResolverBridge, attachGlbImportManifestMetadata, buildDataConfigProblems, buildNodeMotionFields, buildSaveDataConnectionCommand, buildSaveDataObjectBindingCommand, buildSaveDataQueryCommand, buildWorkbenchModel, computeExplodePartOffset, computePathMotionLength, createDefaultDataQueryUpdatePolicy, createDefaultParticleMotion, createEditor, createGlbImportManifest, createNodeClipboardPayload, createNodeMotionForNode, DEFAULT_DATA_MAPPING_MOTION, DEFAULT_EXPLODE_MOTION, DEFAULT_FLOW_INDICATOR_MOTION, DEFAULT_FOLLOW_MOTION, DEFAULT_GLB_CLIP_MOTION, DEFAULT_LOOK_AT_MOTION, DEFAULT_PARTICLE_MOTION, DEFAULT_PATH_MOTION, DEFAULT_SCALE_MOTION, DEFAULT_SCAN_LIGHT_MOTION, evaluateExplodeFrame, evaluateFlowIndicatorPhaseDelta, evaluateGlbClipFrame, evaluateNodeMotionDataCondition, evaluateNodeMotionDataMapping, evaluateNodeMotionFlowColorMapping, evaluatePathMotionSample, evaluateScanLightBandCenter, getGlbAnimationClipsFromSnapshot, getNodeMotionPropertyChannel, getNodeMotionPropertyChannels, getNodeMotions, isNodeMotionClipMissing, isNodeMotionClipResolvedInSnapshot, isNodeMotionExplodePartResolved, isNodeMotionFlowMissing, isNodeMotionFollowTargetResolved, isNodeMotionTargetMissing, isNodeMotionTriggerTargetMissing, NODE_MOTION_DATA_MAPPING_PROPERTIES, NODE_MOTION_DATA_OPERATORS, NODE_MOTION_EASINGS, NODE_MOTION_EXPLODE_ACTIONS, NODE_MOTION_FLOW_DIRECTIONS, NODE_MOTION_FLOW_SHAPES, NODE_MOTION_FOLLOW_AXES, NODE_MOTION_KINDS, NODE_MOTION_LOOK_AT_AXES, NODE_MOTION_PARTICLE_ACTIONS, NODE_MOTION_PARTICLE_MAX_COUNT, NODE_MOTION_PARTICLE_PRESETS, NODE_MOTION_PATH_FORWARD_AXES, NODE_MOTION_PATH_TIMING_MODES, NODE_MOTION_SCALE_ORIGINS, NODE_MOTION_SCAN_DIRECTIONS, NODE_MOTION_TRIGGER_KINDS, resolveGlbAnimationClip, resolveNodeMotionFlowTarget, resolveNodeMotionParticleAction, resolveNodeMotionPathTarget, resolveNodeMotionTrigger, resolvePathMotionDurationSeconds, supportsNodeExplodeMotion, supportsNodeFlowIndicatorMotion, supportsNodeGlbClipMotion, supportsNodeParticleMotion, supportsNodeScaleMotion, supportsNodeScanLightMotion, updateNodeMotionField, validateSceneSnapshot, type DataMappingMotion, type DataRequestExecutor, type DataResponseDescriptor, type Editor, type ExplodeMotion, type FlowColorDataMappingMotion, type FlowIndicatorMotion, type FollowMotion, type GlbClipMotion, type LookAtMotion, type NodeMotion, type NodeMotionDataConditionTrigger, type ParticleMotion, type PathMotion, type ScaleMotion, type ScanLightMotion } from "../index";
 
 describe("node motion authoring", () => {
   it("commits, validates, copies, removes, and restores motion through Editor", () => {
@@ -6438,6 +6438,602 @@ describe("scan light and flow indicator motions", () => {
       expect(emptyRuntime.getNodeMotionPreviewState?.("empty", 1)).toBe("mesh-unsupported");
     } finally {
       emptyEditor.dispose();
+    }
+  });
+});
+
+describe("particle motions", () => {
+  it("validates, persists, previews, and triggers start/stop particle effects (steam, droplets, smoke)", async () => {
+    expect(NODE_MOTION_KINDS).toContain("particle");
+    expect(NODE_MOTION_PARTICLE_PRESETS).toEqual(["steam", "droplets", "smoke"]);
+    expect(NODE_MOTION_PARTICLE_ACTIONS).toEqual(["toggle", "start", "stop"]);
+    expect(getNodeMotionPropertyChannel(DEFAULT_PARTICLE_MOTION)).toBe("particle");
+    expect(resolveNodeMotionParticleAction(DEFAULT_PARTICLE_MOTION)).toBe("toggle");
+    expect(resolveNodeMotionTrigger(DEFAULT_PARTICLE_MOTION)).toEqual({ kind: "click" });
+
+    const dropletsDefault = createDefaultParticleMotion("droplets");
+    expect(dropletsDefault.preset).toBe("droplets");
+    expect(dropletsDefault.direction).toEqual([0, -1, 0]);
+    const smokeDefault = createDefaultParticleMotion("smoke");
+    expect(smokeDefault.preset).toBe("smoke");
+
+    const boilerGlb = createMeshBoxGlb("Boiler", [1, 1, 1]);
+    const emptyGlb = encodeGlb({
+      asset: { version: "2.0" },
+      scene: 0,
+      scenes: [{ nodes: [0] }],
+      nodes: [{ name: "SteamNozzle" }]
+    });
+
+    // 1. Validation, undo/redo, and .ek3d round-trip
+    const editor = createEditor();
+    try {
+      expect(editor.dispatch({
+        type: "import-glb",
+        objectId: "boiler",
+        name: "Boiler",
+        asset: { id: "boiler-glb", source: boilerGlb }
+      }).ok).toBe(true);
+      expect(editor.dispatch({
+        type: "import-glb",
+        objectId: "start-btn",
+        name: "StartButton",
+        asset: { id: "boiler-glb", source: boilerGlb }
+      }).ok).toBe(true);
+      expect(editor.dispatch({
+        type: "import-glb",
+        objectId: "stop-btn",
+        name: "StopButton",
+        asset: { id: "boiler-glb", source: boilerGlb }
+      }).ok).toBe(true);
+      expect(supportsNodeParticleMotion(editor.getSnapshot().nodes.boiler)).toBe(true);
+
+      const steamMotion: ParticleMotion = {
+        id: "steam-1",
+        kind: "particle",
+        preset: "steam",
+        action: "toggle",
+        emissionRange: 0.4,
+        count: 48,
+        lifetimeSeconds: 1.5,
+        speed: 1.2,
+        direction: [0, 1, 0],
+        color: "#e2e8f0",
+        trigger: { kind: "click" }
+      };
+      expect(editor.dispatch({
+        type: "set-node-motions",
+        nodeId: "boiler",
+        motions: [steamMotion]
+      }).ok).toBe(true);
+      const committed = editor.getSnapshot();
+
+      // Reject invalid particle parameters
+      const invalidVariants: unknown[] = [
+        { ...steamMotion, preset: "fire" },
+        { ...steamMotion, action: "pause" },
+        { ...steamMotion, emissionRange: -0.1 },
+        { ...steamMotion, emissionRange: Number.NaN },
+        { ...steamMotion, count: 0 },
+        { ...steamMotion, count: 10.5 },
+        { ...steamMotion, count: NODE_MOTION_PARTICLE_MAX_COUNT + 1 },
+        { ...steamMotion, lifetimeSeconds: 0 },
+        { ...steamMotion, lifetimeSeconds: -1 },
+        { ...steamMotion, speed: -0.5 },
+        { ...steamMotion, direction: [0, 0, 0] },
+        { ...steamMotion, color: "white" }
+      ];
+      for (const bad of invalidVariants) {
+        expect(editor.dispatch({
+          type: "set-node-motions",
+          nodeId: "boiler",
+          motions: [bad as NodeMotion]
+        }).ok).toBe(false);
+      }
+      expect(editor.getSnapshot()).toBe(committed);
+      expect(validateSceneSnapshot(committed).ok).toBe(true);
+
+      // Undo & redo
+      expect(editor.undo().ok).toBe(true);
+      expect(getNodeMotions(editor.getSnapshot().nodes.boiler)).toEqual([]);
+      expect(editor.redo().ok).toBe(true);
+      expect(getNodeMotions(editor.getSnapshot().nodes.boiler)).toEqual([steamMotion]);
+
+      // 2. Edit preview: verify emissionRange, count, lifetime, speed, direction, and clean restore on stop
+      const harness = createMotionRuntimeHarness(boilerGlb, "/boiler.glb");
+      const runtime = harness.mount(editor);
+      await runtime.project();
+
+      const findParticlePoints = (): Points[] => {
+        const result: Points[] = [];
+        runtime.scene.traverse((obj) => {
+          if ((obj as Points).isPoints && obj.userData.runtimeMotionEffect === "particle") {
+            result.push(obj as Points);
+          }
+        });
+        return result;
+      };
+
+      const readAliveStats = (points: Points) => {
+        const pos = points.geometry.getAttribute("position");
+        const alpha = points.geometry.getAttribute("aAlpha");
+        let alive = 0;
+        let sumX = 0;
+        let sumY = 0;
+        let sumZ = 0;
+        let maxRadius = 0;
+        for (let i = 0; i < pos.count; i += 1) {
+          if (alpha.getX(i) > 0.001) {
+            const x = pos.getX(i);
+            const y = pos.getY(i);
+            const z = pos.getZ(i);
+            alive += 1;
+            sumX += x;
+            sumY += y;
+            sumZ += z;
+            const r = Math.hypot(x, y, z);
+            if (r > maxRadius) maxRadius = r;
+          }
+        }
+        return {
+          alive,
+          meanY: alive > 0 ? sumY / alive : 0,
+          meanX: alive > 0 ? sumX / alive : 0,
+          meanZ: alive > 0 ? sumZ / alive : 0,
+          maxRadius
+        };
+      };
+
+      expect(editor.dispatch({ type: "select-node", nodeId: "boiler" }).ok).toBe(true);
+      await runtime.project();
+      expect(runtime.getNodeMotionPreviewState?.("boiler", 0)).toBe("ready");
+      const boilerTarget = runtime.getNodeTarget("boiler")!;
+      const initialBoilerPos = boilerTarget.position.clone();
+      const initialChildCount = boilerTarget.children.length;
+
+      expect(runtime.startNodeMotionPreview?.("boiler", 0)).toBe(true);
+      harness.frame(0);
+      const previewPts = findParticlePoints();
+      expect(previewPts).toHaveLength(1);
+      expect(previewPts[0]!.userData.runtimeOnly).toBe(true);
+      expect(previewPts[0]!.userData.emitting).toBe(true);
+      expect(previewPts[0]!.geometry.getAttribute("position").count).toBe(48);
+
+      // Initial frame spawns particles within emissionRange around origin
+      const t0Stats = readAliveStats(previewPts[0]!);
+      expect(t0Stats.alive).toBeGreaterThan(0);
+      expect(t0Stats.maxRadius).toBeLessThanOrEqual(0.4 + 1e-4);
+
+      // Advance 600ms -> steam particles rise strongly in +Y
+      harness.frame(600);
+      const t600Stats = readAliveStats(previewPts[0]!);
+      expect(t600Stats.alive).toBeGreaterThan(t0Stats.alive);
+      expect(t600Stats.meanY).toBeGreaterThan(0.2);
+
+      // Authored object untouched during preview
+      expect(boilerTarget.position.distanceTo(initialBoilerPos)).toBe(0);
+      expect(boilerTarget.children.length).toBe(initialChildCount);
+
+      // Stop edit preview -> immediately cleans up runtime particle object and restores edit state
+      runtime.stopNodeMotionPreview?.();
+      expect(findParticlePoints()).toHaveLength(0);
+      expect(runtime.getNodeMotionPreviewState?.("boiler", 0)).toBe("ready");
+
+      // Changing emissionRange, direction (+X), speed, and count visibly changes simulation
+      expect(editor.dispatch({
+        type: "set-node-motions",
+        nodeId: "boiler",
+        motions: [{
+          ...steamMotion,
+          preset: "smoke",
+          emissionRange: 1.8,
+          count: 90,
+          lifetimeSeconds: 1.0,
+          speed: 3.0,
+          direction: [1, 0, 0],
+          color: "#64748b"
+        }]
+      }).ok).toBe(true);
+      await runtime.project();
+      expect(runtime.startNodeMotionPreview?.("boiler", 0)).toBe(true);
+      harness.frame(0);
+      const widePts = findParticlePoints()[0]!;
+      expect(widePts.geometry.getAttribute("position").count).toBe(90);
+      const wide0 = readAliveStats(widePts);
+      expect(wide0.maxRadius).toBeGreaterThan(0.4);
+      expect(wide0.maxRadius).toBeLessThanOrEqual(1.8 + 1e-4);
+      harness.frame(500);
+      const wide500 = readAliveStats(widePts);
+      expect(wide500.meanX).toBeGreaterThan(0.5);
+      runtime.stopNodeMotionPreview?.();
+      expect(findParticlePoints()).toHaveLength(0);
+
+      // 3. Presentation mode: toggle start & stop on steam motion
+      expect(editor.dispatch({
+        type: "set-node-motions",
+        nodeId: "boiler",
+        motions: [steamMotion]
+      }).ok).toBe(true);
+      await runtime.project();
+
+      runtime.setPresentationMode?.(true);
+      expect(findParticlePoints()).toHaveLength(0);
+
+      // First trigger starts steam emission
+      expect(runtime.triggerPresentationNode?.("boiler", 0)).toBe(true);
+      harness.frame(100);
+      harness.frame(500);
+      const liveSteam = findParticlePoints();
+      expect(liveSteam).toHaveLength(1);
+      expect(liveSteam[0]!.userData.emitting).toBe(true);
+      const beforeStop = readAliveStats(liveSteam[0]!);
+      expect(beforeStop.alive).toBeGreaterThan(0);
+
+      // Second trigger stops steam emission; existing particles drain and clean up after lifetimeSeconds
+      expect(runtime.triggerPresentationNode?.("boiler", 0)).toBe(true);
+      expect(liveSteam[0]!.userData.emitting).toBe(false);
+      harness.frame(1000);
+      expect(findParticlePoints()).toHaveLength(1);
+      harness.frame(2600);
+      expect(findParticlePoints()).toHaveLength(0);
+
+      // Third trigger starts steam again, then exiting presentation mode cleans up immediately
+      expect(runtime.triggerPresentationNode?.("boiler", 0)).toBe(true);
+      harness.frame(3000);
+      expect(findParticlePoints()).toHaveLength(1);
+      runtime.setPresentationMode?.(false);
+      expect(findParticlePoints()).toHaveLength(0);
+
+      // 4. Separate start and stop triggers + .ek3d export/reopen round-trip
+      const startSteam: ParticleMotion = {
+        id: "steam-start",
+        kind: "particle",
+        preset: "steam",
+        action: "start",
+        emissionRange: 0.3,
+        count: 40,
+        lifetimeSeconds: 1.0,
+        speed: 1.5,
+        direction: [0, 1, 0],
+        color: "#e2e8f0",
+        trigger: { kind: "click", targetNodeId: "start-btn" }
+      };
+      const stopSteam: ParticleMotion = {
+        id: "steam-stop",
+        kind: "particle",
+        preset: "steam",
+        action: "stop",
+        emissionRange: 0.3,
+        count: 40,
+        lifetimeSeconds: 1.0,
+        speed: 1.5,
+        direction: [0, 1, 0],
+        color: "#e2e8f0",
+        trigger: { kind: "click", targetNodeId: "stop-btn" }
+      };
+      expect(editor.dispatch({
+        type: "set-node-motions",
+        nodeId: "boiler",
+        motions: [startSteam, stopSteam]
+      }).ok).toBe(true);
+      await runtime.project();
+
+      // Previewing an explicit stop motion pre-warms particles and lets them dissipate
+      expect(runtime.startNodeMotionPreview?.("boiler", 1)).toBe(true);
+      harness.frame(0);
+      const stopPreviewPts = findParticlePoints();
+      expect(stopPreviewPts).toHaveLength(1);
+      expect(stopPreviewPts[0]!.userData.emitting).toBe(false);
+      expect(readAliveStats(stopPreviewPts[0]!).alive).toBeGreaterThan(0);
+      runtime.stopNodeMotionPreview?.();
+      expect(findParticlePoints()).toHaveLength(0);
+
+      // "Preview all" on paired start + stop particle motions preserves the active emitting start track
+      expect(runtime.startNodeMotionPreview?.("boiler")).toBe(true);
+      harness.frame(0);
+      const allPreviewPts = findParticlePoints();
+      expect(allPreviewPts).toHaveLength(1);
+      expect(allPreviewPts[0]!.userData.emitting).toBe(true);
+      expect(readAliveStats(allPreviewPts[0]!).alive).toBeGreaterThan(0);
+      runtime.stopNodeMotionPreview?.();
+      expect(findParticlePoints()).toHaveLength(0);
+
+      const exported = editor.exportProject();
+      expect(exported.ok).toBe(true);
+      if (!exported.ok || !exported.packageBytes) return;
+
+      const reopened = createEditor();
+      try {
+        const imported = reopened.importProject(exported.packageBytes);
+        expect(imported.ok).toBe(true);
+        expect(getNodeMotions(reopened.getSnapshot().nodes.boiler)).toEqual([startSteam, stopSteam]);
+
+        const reopenedHarness = createMotionRuntimeHarness(boilerGlb, "/boiler.glb");
+        const reopenedRuntime = reopenedHarness.mount(reopened);
+        await reopenedRuntime.project();
+
+        const findReopenedParticles = (): Points[] => {
+          const result: Points[] = [];
+          reopenedRuntime.scene.traverse((obj) => {
+            if ((obj as Points).isPoints && obj.userData.runtimeMotionEffect === "particle") {
+              result.push(obj as Points);
+            }
+          });
+          return result;
+        };
+
+        reopenedRuntime.setPresentationMode?.(true);
+        expect(reopenedRuntime.triggerPresentationNode?.("boiler", 0)).toBe(true);
+        reopenedHarness.frame(0);
+        reopenedHarness.frame(300);
+        expect(findReopenedParticles()).toHaveLength(1);
+        expect(findReopenedParticles()[0]!.userData.emitting).toBe(true);
+
+        // Stop motion stops the active emitter on the same node
+        expect(reopenedRuntime.triggerPresentationNode?.("boiler", 1)).toBe(true);
+        expect(findReopenedParticles()[0]!.userData.emitting).toBe(false);
+        reopenedHarness.frame(1500);
+        expect(findReopenedParticles()).toHaveLength(0);
+
+        reopenedRuntime.setPresentationMode?.(false);
+      } finally {
+        reopened.dispose();
+      }
+    } finally {
+      editor.dispose();
+    }
+
+    // 5. Data-condition start/stop triggers & empty node (mesh-less nozzle) support
+    let temp = 40;
+    const dataEditor = createEditor({
+      executor: async (): Promise<DataResponseDescriptor> => ({
+        ok: true,
+        status: 200,
+        body: JSON.stringify({ items: [{ id: "boiler-01", temperature: temp }] })
+      })
+    });
+    try {
+      expect(dataEditor.dispatch({
+        type: "import-glb",
+        objectId: "nozzle",
+        name: "SteamNozzle",
+        asset: { id: "nozzle-glb", source: emptyGlb }
+      }).ok).toBe(true);
+      const conn = buildSaveDataConnectionCommand(dataEditor.getSnapshot(), {
+        id: "conn-p",
+        name: "Boiler API",
+        baseUrl: "https://boiler.example.test",
+        auth: { kind: "none" },
+        headers: {},
+        timeoutMs: 5000
+      });
+      expect(conn.ok && dataEditor.dispatch(conn.command).ok).toBe(true);
+      const query = buildSaveDataQueryCommand(dataEditor.getSnapshot(), {
+        id: "query-p",
+        name: "Boiler Telemetry",
+        connectionId: "conn-p",
+        path: "/telemetry",
+        parameters: [],
+        mapping: {
+          mode: "array",
+          root: [{ kind: "key", key: "items" }],
+          identity: { kind: "path", path: [{ kind: "key", key: "id" }], valueType: "string" },
+          displayName: null,
+          observedAt: null,
+          sourceQuality: null,
+          properties: [{
+            key: "temperature",
+            label: "Temperature",
+            type: "number",
+            nullable: false,
+            unit: "C",
+            source: [{ kind: "key", key: "temperature" }],
+            transform: { kind: "raw" },
+            range: null,
+            allowed: null
+          }]
+        },
+        updatePolicy: createDefaultDataQueryUpdatePolicy()
+      });
+      expect(query.ok && dataEditor.dispatch(query.command).ok).toBe(true);
+      const binding = buildSaveDataObjectBindingCommand(dataEditor.getSnapshot(), {
+        objectNodeId: "nozzle",
+        queryId: "query-p",
+        deviceId: "boiler-01",
+        enabled: true,
+        details: [{ key: "temperature" }]
+      });
+      expect(binding.ok && dataEditor.dispatch(binding.command).ok).toBe(true);
+      expect(dataEditor.dispatch({
+        type: "set-node-motions",
+        nodeId: "nozzle",
+        motions: [
+          {
+            ...DEFAULT_PARTICLE_MOTION,
+            id: "steam-high-temp",
+            action: "start",
+            lifetimeSeconds: 1.0,
+            trigger: { kind: "data-condition", propertyKey: "temperature", operator: "gt", value: 80 }
+          },
+          {
+            ...DEFAULT_PARTICLE_MOTION,
+            id: "steam-cool-down",
+            action: "stop",
+            lifetimeSeconds: 1.0,
+            trigger: { kind: "data-condition", propertyKey: "temperature", operator: "lte", value: 80 }
+          }
+        ]
+      }).ok).toBe(true);
+
+      const nozzleHarness = createMotionRuntimeHarness(emptyGlb, "/nozzle.glb");
+      const nozzleRuntime = nozzleHarness.mount(dataEditor);
+      await nozzleRuntime.project();
+
+      // Empty node (no mesh) is still ready for particles!
+      expect(nozzleRuntime.getNodeMotionPreviewState?.("nozzle", 0)).toBe("ready");
+
+      const findNozzleParticles = (): Points[] => {
+        const result: Points[] = [];
+        nozzleRuntime.scene.traverse((obj) => {
+          if ((obj as Points).isPoints && obj.userData.runtimeMotionEffect === "particle") {
+            result.push(obj as Points);
+          }
+        });
+        return result;
+      };
+
+      nozzleRuntime.setPresentationMode?.(true);
+      await new Promise((resolve) => setTimeout(resolve, 20));
+      expect(findNozzleParticles()).toHaveLength(0);
+
+      // Overheating (> 80) starts steam
+      temp = 95;
+      await dataEditor.getDataService!().refreshPreview();
+      nozzleHarness.frame(0);
+      expect(findNozzleParticles()).toHaveLength(1);
+      expect(findNozzleParticles()[0]!.userData.emitting).toBe(true);
+
+      // Cooling down (<= 80) stops steam
+      temp = 60;
+      await dataEditor.getDataService!().refreshPreview();
+      expect(findNozzleParticles()[0]!.userData.emitting).toBe(false);
+      nozzleHarness.frame(1200);
+      expect(findNozzleParticles()).toHaveLength(0);
+
+      nozzleRuntime.setPresentationMode?.(false);
+    } finally {
+      dataEditor.dispose();
+    }
+  });
+
+  it("runs droplets and steam in parallel with transform motions, resumes mid-drain, and supports scene-load + click stop", async () => {
+    const unitGlb = createMeshBoxGlb("Unit", [1, 1, 1]);
+    const editor = createEditor();
+    try {
+      expect(editor.dispatch({
+        type: "import-glb",
+        objectId: "pipe",
+        name: "Pipe",
+        asset: { id: "unit-glb", source: unitGlb }
+      }).ok).toBe(true);
+      expect(editor.dispatch({
+        type: "import-glb",
+        objectId: "valve",
+        name: "Valve",
+        asset: { id: "unit-glb", source: unitGlb }
+      }).ok).toBe(true);
+
+      // Scene-load starts droplets on pipe; clicking valve stops them; pipe also translates along +X
+      const slideMotion: NodeMotion = {
+        id: "pipe-slide",
+        kind: "one-way-translation",
+        axis: "x",
+        distance: 4,
+        durationSeconds: 1,
+        easing: "linear",
+        playback: { mode: "once", delaySeconds: 0, endBehavior: "hold" },
+        trigger: { kind: "scene-load" }
+      };
+      const dropletsStart: ParticleMotion = {
+        id: "droplets-start",
+        kind: "particle",
+        preset: "droplets",
+        action: "start",
+        emissionRange: 0.2,
+        count: 30,
+        lifetimeSeconds: 1.0,
+        speed: 1.0,
+        direction: [0, -1, 0],
+        color: "#38bdf8",
+        trigger: { kind: "scene-load" }
+      };
+      const dropletsStop: ParticleMotion = {
+        id: "droplets-stop",
+        kind: "particle",
+        preset: "droplets",
+        action: "stop",
+        emissionRange: 0.2,
+        count: 30,
+        lifetimeSeconds: 1.0,
+        speed: 1.0,
+        direction: [0, -1, 0],
+        color: "#38bdf8",
+        trigger: { kind: "click", targetNodeId: "valve" }
+      };
+      expect(editor.dispatch({
+        type: "set-node-motions",
+        nodeId: "pipe",
+        motions: [slideMotion, dropletsStart, dropletsStop]
+      }).ok).toBe(true);
+
+      // Duplicating pipe + valve remaps trigger target cleanly
+      const duplicated = editor.dispatch({
+        type: "duplicate-objects",
+        objectIds: ["pipe", "valve"],
+        objectIdMap: { pipe: "pipe-2", valve: "valve-2" }
+      });
+      expect(duplicated.ok).toBe(true);
+      const copiedStop = getNodeMotions(editor.getSnapshot().nodes["pipe-2"])[2];
+      expect(copiedStop?.kind === "particle" && copiedStop.trigger?.kind === "click" && copiedStop.trigger.targetNodeId).toBe("valve-2");
+      expect(editor.undo().ok).toBe(true);
+
+      const harness = createMotionRuntimeHarness(unitGlb, "/unit.glb");
+      const runtime = harness.mount(editor);
+      await runtime.project();
+
+      const findPipeParticles = (): Points[] => {
+        const result: Points[] = [];
+        runtime.scene.traverse((obj) => {
+          if ((obj as Points).isPoints && obj.userData.runtimeMotionEffect === "particle" && obj.userData.nodeId === "pipe") {
+            result.push(obj as Points);
+          }
+        });
+        return result;
+      };
+
+      // Entering presentation mode auto-starts both translation and droplets
+      runtime.setPresentationMode?.(true);
+      harness.frame(0);
+      harness.frame(1000);
+      const pipeObj = runtime.getNodeTarget("pipe")!;
+      expect(pipeObj.position.x).toBeCloseTo(4, 3);
+      const pts = findPipeParticles();
+      expect(pts).toHaveLength(1);
+      expect(pts[0]!.userData.emitting).toBe(true);
+
+      // Newly spawned particles at x=4 emit around the moved pipe and fall downward (-Y)
+      harness.frame(1500);
+      const pos = pts[0]!.geometry.getAttribute("position");
+      const alpha = pts[0]!.geometry.getAttribute("aAlpha");
+      let minY = Infinity;
+      let maxX = -Infinity;
+      for (let i = 0; i < pos.count; i += 1) {
+        if (alpha.getX(i) > 0.001) {
+          minY = Math.min(minY, pos.getY(i));
+          maxX = Math.max(maxX, pos.getX(i));
+        }
+      }
+      expect(maxX).toBeGreaterThan(3.5);
+      expect(minY).toBeLessThan(-0.3);
+
+      // Stop droplets, partially drain (300ms), then resume mid-drain
+      expect(runtime.triggerPresentationNode?.("pipe", 2)).toBe(true);
+      expect(pts[0]!.userData.emitting).toBe(false);
+      harness.frame(1800);
+      expect(findPipeParticles()).toHaveLength(1);
+
+      expect(runtime.triggerPresentationNode?.("pipe", 1)).toBe(true);
+      expect(pts[0]!.userData.emitting).toBe(true);
+      harness.frame(3000);
+      expect(findPipeParticles()).toHaveLength(1);
+      expect(pts[0]!.userData.aliveCount).toBeGreaterThan(0);
+
+      // Exiting presentation mode cleans up both particles and restores pipe transform
+      runtime.setPresentationMode?.(false);
+      expect(findPipeParticles()).toHaveLength(0);
+      expect(pipeObj.position.x).toBeCloseTo(0, 5);
+    } finally {
+      editor.dispose();
     }
   });
 });

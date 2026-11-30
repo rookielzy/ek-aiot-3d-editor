@@ -68,6 +68,18 @@ export const NODE_MOTION_FLOW_DIRECTIONS = ["forward", "reverse"] as const;
 
 export type NodeMotionFlowDirection = (typeof NODE_MOTION_FLOW_DIRECTIONS)[number];
 
+export const NODE_MOTION_PARTICLE_PRESETS = ["steam", "droplets", "smoke"] as const;
+
+export type NodeMotionParticlePreset = (typeof NODE_MOTION_PARTICLE_PRESETS)[number];
+
+export const NODE_MOTION_PARTICLE_ACTIONS = ["toggle", "start", "stop"] as const;
+
+export type NodeMotionParticleAction = (typeof NODE_MOTION_PARTICLE_ACTIONS)[number];
+
+export type ParticleDirection = [number, number, number];
+
+export const NODE_MOTION_PARTICLE_MAX_COUNT = 2000;
+
 export interface NodeMotionColorRule {
   operator: NodeMotionDataOperator;
   value: DataParameterValue;
@@ -156,6 +168,7 @@ export const NODE_MOTION_KINDS = [
   "explode",
   "scan-light",
   "flow-indicator",
+  "particle",
   "data-mapping"
 ] as const;
 
@@ -173,7 +186,8 @@ export type NodeMotionPropertyChannel =
   | "scan-light"
   | "flow-indicator"
   | "flow-speed"
-  | "flow-color";
+  | "flow-color"
+  | "particle";
 
 export interface ContinuousSpinMotion {
   id?: string;
@@ -345,6 +359,20 @@ export interface FlowIndicatorMotion {
   trigger?: NodeMotionTrigger;
 }
 
+export interface ParticleMotion {
+  id?: string;
+  kind: "particle";
+  preset: NodeMotionParticlePreset;
+  action?: NodeMotionParticleAction;
+  emissionRange: number;
+  count: number;
+  lifetimeSeconds: number;
+  speed: number;
+  direction: ParticleDirection;
+  color: string;
+  trigger?: NodeMotionTrigger;
+}
+
 export interface NumericDataMappingMotion {
   id?: string;
   kind: "data-mapping";
@@ -389,6 +417,7 @@ export type TriggerableNodeMotion =
   | ExplodeMotion
   | ScanLightMotion
   | FlowIndicatorMotion
+  | ParticleMotion
   | BoundedNodeMotion;
 
 export type NodeMotion =
@@ -523,6 +552,54 @@ export const DEFAULT_FLOW_INDICATOR_MOTION: Readonly<FlowIndicatorMotion> = Obje
   trigger: { kind: "scene-load" }
 });
 
+export const DEFAULT_PARTICLE_MOTION: Readonly<ParticleMotion> = Object.freeze<ParticleMotion>({
+  kind: "particle",
+  preset: "steam",
+  emissionRange: 0.35,
+  count: 60,
+  lifetimeSeconds: 2,
+  speed: 0.8,
+  direction: [0, 1, 0],
+  color: "#e2e8f0"
+});
+
+export function createDefaultParticleMotion(
+  preset: NodeMotionParticlePreset = "steam"
+): ParticleMotion {
+  if (preset === "droplets") {
+    return {
+      kind: "particle",
+      preset: "droplets",
+      emissionRange: 0.25,
+      count: 50,
+      lifetimeSeconds: 1.4,
+      speed: 1.2,
+      direction: [0, -1, 0],
+      color: "#38bdf8"
+    };
+  }
+  if (preset === "smoke") {
+    return {
+      kind: "particle",
+      preset: "smoke",
+      emissionRange: 0.45,
+      count: 70,
+      lifetimeSeconds: 2.6,
+      speed: 0.6,
+      direction: [0, 1, 0],
+      color: "#64748b"
+    };
+  }
+  return {
+    ...DEFAULT_PARTICLE_MOTION,
+    direction: [
+      DEFAULT_PARTICLE_MOTION.direction[0],
+      DEFAULT_PARTICLE_MOTION.direction[1],
+      DEFAULT_PARTICLE_MOTION.direction[2]
+    ]
+  };
+}
+
 export const DEFAULT_DATA_MAPPING_MOTION: Readonly<NumericDataMappingMotion> = Object.freeze({
   kind: "data-mapping",
   propertyKey: "",
@@ -606,6 +683,9 @@ export function createDefaultNodeMotion(kind: NodeMotionKind): NodeMotion {
       trigger: { kind: "scene-load" }
     };
   }
+  if (kind === "particle") {
+    return createDefaultParticleMotion("steam");
+  }
   if (kind === "data-mapping") return { ...DEFAULT_DATA_MAPPING_MOTION };
   return { ...DEFAULT_CONTINUOUS_SPIN_MOTION };
 }
@@ -643,12 +723,26 @@ export function supportsNodeFlowIndicatorMotion(node: SceneNode | undefined): bo
   return isRenderableMotionNode(node);
 }
 
+export function supportsNodeParticleMotion(node: SceneNode | undefined): boolean {
+  return isRenderableMotionNode(node);
+}
+
 export function isScanLightMotion(motion: NodeMotion): motion is ScanLightMotion {
   return motion.kind === "scan-light";
 }
 
 export function isFlowIndicatorMotion(motion: NodeMotion): motion is FlowIndicatorMotion {
   return motion.kind === "flow-indicator";
+}
+
+export function isParticleMotion(motion: NodeMotion): motion is ParticleMotion {
+  return motion.kind === "particle";
+}
+
+export function resolveNodeMotionParticleAction(
+  motion: Pick<ParticleMotion, "action">
+): NodeMotionParticleAction {
+  return motion.action ?? "toggle";
 }
 
 export function isFlowColorDataMappingMotion(motion: NodeMotion): motion is FlowColorDataMappingMotion {
@@ -693,6 +787,7 @@ export function supportsNodeMotionKind(node: SceneNode | undefined, kind: NodeMo
   if (kind === "explode") return supportsNodeExplodeMotion(node);
   if (kind === "scan-light") return supportsNodeScanLightMotion(node);
   if (kind === "flow-indicator") return supportsNodeFlowIndicatorMotion(node);
+  if (kind === "particle") return supportsNodeParticleMotion(node);
   return true;
 }
 
@@ -889,6 +984,8 @@ export function getNodeMotionPropertyChannel(motion: NodeMotion): NodeMotionProp
       return "scan-light";
     case "flow-indicator":
       return "flow-indicator";
+    case "particle":
+      return "particle";
     case "data-mapping":
       if (motion.property === "path-progress") return "position";
       return motion.property;
@@ -1213,6 +1310,13 @@ export function cloneNodeMotion(motion: NodeMotion): NodeMotion {
     return { ...motion };
   }
   const trigger = motion.trigger ? cloneNodeMotionTrigger(motion.trigger) : undefined;
+  if (motion.kind === "particle") {
+    return {
+      ...motion,
+      direction: [motion.direction[0], motion.direction[1], motion.direction[2]],
+      ...(trigger ? { trigger } : {})
+    };
+  }
   if (motion.kind === "follow") {
     return {
       ...motion,
@@ -1393,6 +1497,35 @@ export function isNodeMotionFlowDirection(value: unknown): value is NodeMotionFl
 
 export function isNodeMotionFlowSpeed(value: unknown): value is number {
   return typeof value === "number" && Number.isFinite(value) && value >= 0;
+}
+
+export function isNodeMotionParticlePreset(value: unknown): value is NodeMotionParticlePreset {
+  return NODE_MOTION_PARTICLE_PRESETS.some((preset) => preset === value);
+}
+
+export function isNodeMotionParticleAction(value: unknown): value is NodeMotionParticleAction {
+  return NODE_MOTION_PARTICLE_ACTIONS.some((action) => action === value);
+}
+
+export function isNodeMotionParticleEmissionRange(value: unknown): value is number {
+  return typeof value === "number" && Number.isFinite(value) && value >= 0;
+}
+
+export function isNodeMotionParticleCount(value: unknown): value is number {
+  return typeof value === "number" && Number.isInteger(value) && value >= 1 && value <= NODE_MOTION_PARTICLE_MAX_COUNT;
+}
+
+export function isNodeMotionParticleLifetime(value: unknown): value is number {
+  return typeof value === "number" && Number.isFinite(value) && value > 0;
+}
+
+export function isNodeMotionParticleSpeed(value: unknown): value is number {
+  return typeof value === "number" && Number.isFinite(value) && value >= 0;
+}
+
+export function isParticleDirection(value: unknown): value is ParticleDirection {
+  if (!isVector(value, 3)) return false;
+  return Math.hypot(value[0], value[1], value[2]) > 1e-9;
 }
 
 export function isNodeMotionColorRule(value: unknown): value is NodeMotionColorRule {
@@ -1988,6 +2121,29 @@ export function isNodeMotion(value: unknown): value is NodeMotion {
       isNodeMotionFlowSpeed(value.speed) &&
       hasOnlyKeys(value, ["id", "kind", "shape", "axis", "direction", "color", "speed", "trigger"]);
   }
+  if (value.kind === "particle") {
+    if ("action" in value && !isNodeMotionParticleAction(value.action)) return false;
+    return isNodeMotionParticlePreset(value.preset) &&
+      isNodeMotionParticleEmissionRange(value.emissionRange) &&
+      isNodeMotionParticleCount(value.count) &&
+      isNodeMotionParticleLifetime(value.lifetimeSeconds) &&
+      isNodeMotionParticleSpeed(value.speed) &&
+      isParticleDirection(value.direction) &&
+      isColorString(value.color) &&
+      hasOnlyKeys(value, [
+        "id",
+        "kind",
+        "preset",
+        "action",
+        "emissionRange",
+        "count",
+        "lifetimeSeconds",
+        "speed",
+        "direction",
+        "color",
+        "trigger"
+      ]);
+  }
   if (value.kind === "follow") {
     if ("targetNodeId" in value && (typeof value.targetNodeId !== "string" || value.targetNodeId.trim().length === 0)) {
       return false;
@@ -2237,6 +2393,19 @@ export function areNodeMotionsEqual(left: NodeMotion | undefined, right: NodeMot
       left.color === right.color &&
       left.speed === right.speed;
   }
+  if (left.kind === "particle") {
+    return right.kind === "particle" &&
+      left.preset === right.preset &&
+      left.action === right.action &&
+      left.emissionRange === right.emissionRange &&
+      left.count === right.count &&
+      left.lifetimeSeconds === right.lifetimeSeconds &&
+      left.speed === right.speed &&
+      left.direction[0] === right.direction[0] &&
+      left.direction[1] === right.direction[1] &&
+      left.direction[2] === right.direction[2] &&
+      left.color === right.color;
+  }
   if (left.kind === "follow") {
     return right.kind === "follow" &&
       left.targetNodeId === right.targetNodeId &&
@@ -2309,6 +2478,7 @@ export function areNodeMotionsEqual(left: NodeMotion | undefined, right: NodeMot
     right.kind === "explode" ||
     right.kind === "scan-light" ||
     right.kind === "flow-indicator" ||
+    right.kind === "particle" ||
     right.kind === "path" ||
     right.kind === "material-transition" ||
     right.kind === "scale" ||
