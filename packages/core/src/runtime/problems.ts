@@ -479,6 +479,47 @@ export function createImportedTargetNonTransformableProblem(match: RuntimeImport
   };
 }
 
+export function createMotionGlbClipMissingProblem(
+  nodeId: string,
+  objectId: string,
+  motionIndex: number,
+  clipRef: string,
+  assetId?: string
+): Problem {
+  return {
+    id: `motion-glb-clip-missing:${nodeId}:${motionIndex}`,
+    severity: "warning",
+    code: "motion-glb-clip-missing",
+    objectId,
+    ...(assetId ? { assetId } : {}),
+    source: "runtime",
+    target: { kind: "object", objectId },
+    recoverability: "user-action",
+    message: `Motion on node ${nodeId} references GLB animation clip ${clipRef}, which is not available in the loaded asset.`,
+    display: {
+      title: "GLB animation clip is unavailable",
+      titleDescriptor: problemDescriptor("motionGlbClip.missing", "title", "GLB animation clip is unavailable", {
+        nodeId,
+        objectId,
+        clipRef,
+        motionIndex
+      }),
+      detail: `Motion on node ${nodeId} references GLB animation clip ${clipRef}, which is not available in the loaded asset.`,
+      detailDescriptor: problemDescriptor("motionGlbClip.missing", "detail", "Motion on node {nodeId} references GLB animation clip {clipRef}, which is not available in the loaded asset.", {
+        nodeId,
+        objectId,
+        clipRef,
+        motionIndex
+      })
+    },
+    metadata: {
+      nodeId,
+      motionIndex,
+      clipRef
+    }
+  };
+}
+
 function formatRole(role: EnvironmentProjectionRole): string {
   return role === "background" ? "Background" : "Environment";
 }

@@ -1,3 +1,4 @@
+import { getGlbImportManifestFromMetadata } from "../assets/import-pipeline";
 import { matchesDataComparison } from "../data-sources/color-rules";
 import type { DataParameterValue } from "../data-sources/types";
 import { isPlainRecord } from "./json";
@@ -112,6 +113,7 @@ export const NODE_MOTION_KINDS = [
   "path",
   "follow",
   "look-at",
+  "glb-clip",
   "data-mapping"
 ] as const;
 
@@ -123,7 +125,8 @@ export type NodeMotionPropertyChannel =
   | "scale"
   | "material.color"
   | "material.highlight"
-  | "material.opacity";
+  | "material.opacity"
+  | "glb-clip";
 
 export interface ContinuousSpinMotion {
   id?: string;
@@ -225,6 +228,33 @@ export interface LookAtMotion {
   trigger?: NodeMotionTrigger;
 }
 
+export interface GlbAnimationClipInfo {
+  id: string;
+  index: number;
+  name?: string;
+  durationSeconds?: number;
+}
+
+export interface GlbClipMotion {
+  id?: string;
+  kind: "glb-clip";
+  clipName?: string;
+  clipIndex?: number;
+  speed: number;
+  playback?: NodeMotionPlayback;
+  repetitions?: number;
+  trigger?: NodeMotionTrigger;
+}
+
+export interface GlbClipFrameEvaluation {
+  clipTimeSeconds: number;
+  active: boolean;
+  inDelay: boolean;
+  inFirstLeg: boolean;
+  handoffProgress: number;
+  resetToBase: boolean;
+}
+
 export interface DataMappingMotion {
   id?: string;
   kind: "data-mapping";
@@ -252,6 +282,7 @@ export type TriggerableNodeMotion =
   | PingPongTranslationMotion
   | FollowMotion
   | LookAtMotion
+  | GlbClipMotion
   | BoundedNodeMotion;
 
 export type NodeMotion =
@@ -353,6 +384,11 @@ export const DEFAULT_LOOK_AT_MOTION: Readonly<LookAtMotion> = Object.freeze<Look
   trigger: { kind: "scene-load" }
 });
 
+export const DEFAULT_GLB_CLIP_MOTION: Readonly<GlbClipMotion> = Object.freeze<GlbClipMotion>({
+  kind: "glb-clip",
+  speed: 1
+});
+
 export const DEFAULT_DATA_MAPPING_MOTION: Readonly<DataMappingMotion> = Object.freeze({
   kind: "data-mapping",
   propertyKey: "",
@@ -417,6 +453,7 @@ export function createDefaultNodeMotion(kind: NodeMotionKind): NodeMotion {
       trigger: { kind: "scene-load" }
     };
   }
+  if (kind === "glb-clip") return { ...DEFAULT_GLB_CLIP_MOTION };
   if (kind === "data-mapping") return { ...DEFAULT_DATA_MAPPING_MOTION };
   return { ...DEFAULT_CONTINUOUS_SPIN_MOTION };
 }
@@ -438,16 +475,102 @@ export function supportsNodeScaleMotion(node: SceneNode | undefined): boolean {
   return isRenderableMotionNode(node);
 }
 
+export function supportsNodeGlbClipMotion(node: SceneNode | undefined): boolean {
+  return node?.kind === "object";
+}
+
 export function supportsNodeMotionKind(node: SceneNode | undefined, kind: NodeMotionKind): boolean {
   if (!supportsNodeMotion(node)) return false;
   if (kind === "material-transition") return supportsNodeMaterialMotion(node);
   if (kind === "scale") return supportsNodeScaleMotion(node);
+  if (kind === "glb-clip") return supportsNodeGlbClipMotion(node);
   return true;
 }
 
 export function supportsNodeMotionTriggerTarget(node: SceneNode | undefined): boolean {
   return node?.kind === "object" || node?.kind === "group" || (node?.kind === "imported" &&
     (node.source?.kind === "node" || node.source?.kind === "mesh"));
+}
+
+export function isGlbClipMotion(motion: NodeMotion): motion is GlbClipMotion {
+  return motion.kind === "glb-clip";
+}
+
+function getGlbImportManifestFromSnapshot(
+  snapshot: Pick<SceneSnapshot, "nodes"> & Partial<Pick<SceneSnapshot, "objects" | "assets">>,
+  nodeId: string
+) {
+  const node = snapshot.nodes[nodeId];
+  if (!node || node.kind !== "object") return null;
+  const object = snapshot.objects?.[node.objectId];
+  return (
+    getGlbImportManifestFromMetadata(object?.asset.metadata) ??
+    (object ? getGlbImportManifestFromMetadata(snapshot.assets?.[object.asset.id]?.metadata) : null)
+  );
+}
+
+export function getGlbAnimationClipsFromSnapshot(
+  snapshot: Pick<SceneSnapshot, "nodes"> & Partial<Pick<SceneSnapshot, "objects" | "assets">>,
+  nodeId: string
+): GlbAnimationClipInfo[] {
+  const manifest = getGlbImportManifestFromSnapshot(snapshot, nodeId);
+  if (!manifest) return [];
+  return [...manifest.animations]
+    .sort((left, right) => (left.index ?? 0) - (right.index ?? 0))
+    .map((descriptor, fallbackIndex) => ({
+      id: descriptor.id,
+      index: descriptor.index ?? fallbackIndex,
+      ...(descriptor.name ? { name: descriptor.name } : {}),
+      ...(descriptor.durationSeconds !== undefined ? { durationSeconds: descriptor.durationSeconds } : {})
+    }));
+}
+
+export function hasGlbImportManifestInSnapshot(
+  snapshot: Pick<SceneSnapshot, "nodes"> & Partial<Pick<SceneSnapshot, "objects" | "assets">>,
+  nodeId: string
+): boolean {
+  return getGlbImportManifestFromSnapshot(snapshot, nodeId) !== null;
+}
+
+export function resolveGlbAnimationClip<T extends { index: number; name?: string }>(
+  clips: readonly T[],
+  ref: Pick<GlbClipMotion, "clipName" | "clipIndex">
+): T | null {
+  const normalizedName = typeof ref.clipName === "string" && ref.clipName.trim().length > 0
+    ? ref.clipName.trim()
+    : undefined;
+  const hasIndex = typeof ref.clipIndex === "number" && Number.isInteger(ref.clipIndex) && ref.clipIndex >= 0;
+  if (normalizedName !== undefined && hasIndex) {
+    const exact = clips.find((clip) => clip.index === ref.clipIndex && clip.name === normalizedName);
+    if (exact) return exact;
+    return clips.find((clip) => clip.name === normalizedName) ?? null;
+  }
+  if (normalizedName !== undefined) {
+    return clips.find((clip) => clip.name === normalizedName) ?? null;
+  }
+  if (hasIndex) {
+    return clips.find((clip) => clip.index === ref.clipIndex) ?? null;
+  }
+  return null;
+}
+
+export function formatGlbClipRef(ref: Pick<GlbClipMotion, "clipName" | "clipIndex">): string {
+  if (typeof ref.clipName === "string" && ref.clipName.trim().length > 0) {
+    return ref.clipName.trim();
+  }
+  if (typeof ref.clipIndex === "number" && Number.isInteger(ref.clipIndex) && ref.clipIndex >= 0) {
+    return `#${ref.clipIndex + 1}`;
+  }
+  return "(none)";
+}
+
+export function isNodeMotionClipResolvedInSnapshot(
+  snapshot: Pick<SceneSnapshot, "nodes"> & Partial<Pick<SceneSnapshot, "objects" | "assets">>,
+  nodeId: string,
+  motion: Pick<GlbClipMotion, "clipName" | "clipIndex">
+): boolean {
+  const clips = getGlbAnimationClipsFromSnapshot(snapshot, nodeId);
+  return resolveGlbAnimationClip(clips, motion) !== null;
 }
 
 export function isTargetConstraintMotion(motion: NodeMotion): motion is FollowMotion | LookAtMotion {
@@ -529,6 +652,8 @@ export function getNodeMotionPropertyChannel(motion: NodeMotion): NodeMotionProp
       return "scale";
     case "material-transition":
       return `material.${motion.property}`;
+    case "glb-clip":
+      return "glb-clip";
     case "data-mapping":
       return motion.property === "path-progress" ? "position" : motion.property;
   }
@@ -744,7 +869,7 @@ export function hasNodeMotions(node: SceneNode | undefined): boolean {
   return getNodeMotions(node).length > 0;
 }
 
-export function resolveNodeMotionPlayback(motion: BoundedNodeMotion): NodeMotionPlayback {
+export function resolveNodeMotionPlayback(motion: BoundedNodeMotion | GlbClipMotion): NodeMotionPlayback {
   return motion.playback ? { ...motion.playback } : { ...DEFAULT_NODE_MOTION_PLAYBACK };
 }
 
@@ -793,6 +918,14 @@ export function cloneNodeMotion(motion: NodeMotion): NodeMotion {
   if (motion.kind === "look-at") {
     return {
       ...motion,
+      ...(trigger ? { trigger } : {})
+    };
+  }
+  if (motion.kind === "glb-clip") {
+    const playback = motion.playback ? { ...motion.playback } : undefined;
+    return {
+      ...motion,
+      ...(playback ? { playback } : {}),
       ...(trigger ? { trigger } : {})
     };
   }
@@ -1014,6 +1147,14 @@ export function isNodeMotionEmissiveIntensity(value: unknown): value is number {
   return isFiniteRange(value, 0, Number.POSITIVE_INFINITY);
 }
 
+export function isNodeMotionClipSpeed(value: unknown): value is number {
+  return typeof value === "number" && Number.isFinite(value) && value > 0;
+}
+
+export function isNodeMotionClipRepetitions(value: unknown): value is number {
+  return typeof value === "number" && Number.isInteger(value) && value >= 1;
+}
+
 export function isNodeMotionPlayback(value: unknown): value is NodeMotionPlayback {
   if (!isPlainRecord(value)) return false;
   const keys = Object.keys(value);
@@ -1127,6 +1268,111 @@ export function evaluateBoundedMotionFrame(
   };
 }
 
+export function evaluateGlbClipFrame(
+  elapsedMs: number,
+  clipDurationSeconds: number,
+  speed: number,
+  playback: NodeMotionPlayback,
+  repetitions?: number
+): GlbClipFrameEvaluation {
+  const elapsed = Math.max(0, elapsedMs);
+  const delayMs = playback.delaySeconds * 1000;
+  if (delayMs > 0 && elapsed < delayMs) {
+    return {
+      clipTimeSeconds: 0,
+      active: true,
+      inDelay: true,
+      inFirstLeg: true,
+      handoffProgress: 0,
+      resetToBase: false
+    };
+  }
+  const activeElapsedSeconds = Math.max(0, elapsed - delayMs) / 1000;
+  const effectiveSpeed = isNodeMotionClipSpeed(speed) ? speed : 1;
+  const duration = Number.isFinite(clipDurationSeconds) && clipDurationSeconds > 0 ? clipDurationSeconds : 0;
+  const finiteRepetitions = repetitions !== undefined && isNodeMotionClipRepetitions(repetitions)
+    ? repetitions
+    : undefined;
+
+  if (duration === 0) {
+    const finite = playback.mode === "once" || finiteRepetitions !== undefined;
+    return {
+      clipTimeSeconds: 0,
+      active: !finite,
+      inDelay: false,
+      inFirstLeg: true,
+      handoffProgress: 1,
+      resetToBase: finite && playback.endBehavior === "reset"
+    };
+  }
+
+  const scaledTime = activeElapsedSeconds * effectiveSpeed;
+  if (playback.mode === "once") {
+    if (scaledTime >= duration) {
+      return {
+        clipTimeSeconds: duration,
+        active: false,
+        inDelay: false,
+        inFirstLeg: true,
+        handoffProgress: 1,
+        resetToBase: playback.endBehavior === "reset"
+      };
+    }
+    return {
+      clipTimeSeconds: scaledTime,
+      active: true,
+      inDelay: false,
+      inFirstLeg: true,
+      handoffProgress: scaledTime / duration,
+      resetToBase: false
+    };
+  }
+
+  if (playback.mode === "loop") {
+    if (finiteRepetitions !== undefined && scaledTime >= finiteRepetitions * duration) {
+      return {
+        clipTimeSeconds: duration,
+        active: false,
+        inDelay: false,
+        inFirstLeg: finiteRepetitions === 1,
+        handoffProgress: 1,
+        resetToBase: playback.endBehavior === "reset"
+      };
+    }
+    const inFirstLeg = scaledTime < duration;
+    return {
+      clipTimeSeconds: scaledTime % duration,
+      active: true,
+      inDelay: false,
+      inFirstLeg,
+      handoffProgress: inFirstLeg ? scaledTime / duration : 1,
+      resetToBase: false
+    };
+  }
+
+  const cycleDuration = duration * 2;
+  if (finiteRepetitions !== undefined && scaledTime >= finiteRepetitions * cycleDuration) {
+    return {
+      clipTimeSeconds: 0,
+      active: false,
+      inDelay: false,
+      inFirstLeg: false,
+      handoffProgress: 1,
+      resetToBase: playback.endBehavior === "reset"
+    };
+  }
+  const cycleTime = scaledTime % cycleDuration;
+  const inFirstLeg = scaledTime < duration;
+  return {
+    clipTimeSeconds: cycleTime <= duration ? cycleTime : cycleDuration - cycleTime,
+    active: true,
+    inDelay: false,
+    inFirstLeg,
+    handoffProgress: inFirstLeg ? scaledTime / duration : 1,
+    resetToBase: false
+  };
+}
+
 function hasOnlyKeys(value: Record<string, unknown>, allowed: readonly string[]): boolean {
   return Object.keys(value).every((key) => allowed.includes(key));
 }
@@ -1203,6 +1449,23 @@ export function isNodeMotion(value: unknown): value is NodeMotion {
       isCompatibleLookAtForwardAxis(value.axis, value.forwardAxis as NodeMotionPathForwardAxis | undefined) &&
       isNodeMotionDamping(value.damping) &&
       hasOnlyKeys(value, ["id", "kind", "targetNodeId", "axis", "forwardAxis", "damping", "trigger"]);
+  }
+  if (value.kind === "glb-clip") {
+    if ("clipName" in value && (typeof value.clipName !== "string" || value.clipName.trim().length === 0)) {
+      return false;
+    }
+    if ("clipIndex" in value && (typeof value.clipIndex !== "number" || !Number.isInteger(value.clipIndex) || value.clipIndex < 0)) {
+      return false;
+    }
+    if ("playback" in value && !isNodeMotionPlayback(value.playback)) return false;
+    const playbackMode = "playback" in value && isNodeMotionPlayback(value.playback) ? value.playback.mode : "once";
+    if ("repetitions" in value) {
+      if (playbackMode === "once" || !isNodeMotionClipRepetitions(value.repetitions)) {
+        return false;
+      }
+    }
+    return isNodeMotionClipSpeed(value.speed) &&
+      hasOnlyKeys(value, ["id", "kind", "clipName", "clipIndex", "speed", "playback", "repetitions", "trigger"]);
   }
   if (value.kind === "path") {
     if ("playback" in value && !isNodeMotionPlayback(value.playback)) return false;
@@ -1366,6 +1629,14 @@ export function areNodeMotionsEqual(left: NodeMotion | undefined, right: NodeMot
       left.forwardAxis === right.forwardAxis &&
       left.damping === right.damping;
   }
+  if (left.kind === "glb-clip") {
+    return right.kind === "glb-clip" &&
+      left.clipName === right.clipName &&
+      left.clipIndex === right.clipIndex &&
+      left.speed === right.speed &&
+      left.repetitions === right.repetitions &&
+      areNodeMotionPlaybacksEqual(left.playback, right.playback);
+  }
   if (left.kind === "path") {
     return right.kind === "path" &&
       arePathWaypointsEqual(left.waypoints, right.waypoints) &&
@@ -1401,6 +1672,7 @@ export function areNodeMotionsEqual(left: NodeMotion | undefined, right: NodeMot
   if (
     right.kind === "follow" ||
     right.kind === "look-at" ||
+    right.kind === "glb-clip" ||
     right.kind === "path" ||
     right.kind === "material-transition" ||
     right.kind === "scale" ||

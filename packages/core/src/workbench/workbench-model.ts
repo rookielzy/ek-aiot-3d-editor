@@ -224,8 +224,11 @@ export function buildWorkbenchModel(snapshot: SceneSnapshot, options: BuildWorkb
   const transformMode = options.transformMode ?? "translate";
   const runtimeReady = options.runtimeReady ?? false;
   const projectProblems = options.projectProblems ?? [];
+  const dataConfigProblems = buildDataConfigProblems(snapshot).filter(
+    (problem) => !(runtimeReady && problem.code === "config-motion-clip-missing")
+  );
   const dataProblems = [
-    ...buildDataConfigProblems(snapshot),
+    ...dataConfigProblems,
     ...(options.dataState ? buildDataRuntimeProblems(options.dataState) : [])
   ];
   const problems = buildWorkbenchProblems(inspector, dataProblems, projectProblems);

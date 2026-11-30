@@ -1,4 +1,4 @@
-import type { Material, Object3D } from "three";
+import type { AnimationClip, Material, Object3D } from "three";
 import type { Problem, ProblemRecoverability, ProblemSeverity } from "../problems/types";
 import { createDisplayMessageDescriptor } from "../i18n/display-messages";
 import { isJsonCompatible, isPlainRecord } from "../snapshot/json";
@@ -92,6 +92,7 @@ export interface GlbImageDescriptor extends GlbImportDescriptor {
 export interface GlbAnimationDescriptor extends GlbImportDescriptor {
   channelCount: number;
   samplerCount: number;
+  durationSeconds?: number;
 }
 
 export interface GlbImportManifest {
@@ -144,6 +145,7 @@ export interface GlbImportPipelineResult {
 
 export interface GltfLoaderResult {
   scene: Object3D;
+  animations?: AnimationClip[];
   manifest?: GlbImportManifest;
   diagnostics?: GlbImportDiagnostic[];
 }
@@ -153,6 +155,7 @@ export type GltfLoaderOutput = Object3D | GltfLoaderResult;
 export interface GlbImportManifestInput {
   gltf?: unknown;
   scene?: Object3D;
+  animations?: readonly AnimationClip[];
   resolved?: ResolvedAsset;
   supportedExtensions?: readonly string[];
   diagnostics?: readonly GlbImportDiagnostic[];
@@ -200,8 +203,12 @@ const THREE_SUPPORTED_EXTENSIONS = new Set([
 
 export function normalizeGltfLoaderOutput(output: GltfLoaderOutput): GltfLoaderResult {
   if (isPlainRecord(output) && output.scene && isObject3D(output.scene)) {
+    const animations = Array.isArray(output.animations)
+      ? output.animations.filter(isAnimationClipLike)
+      : undefined;
     return {
       scene: output.scene,
+      ...(animations ? { animations } : {}),
       ...(isGlbImportManifest(output.manifest) ? { manifest: output.manifest } : {}),
       ...(Array.isArray(output.diagnostics) ? { diagnostics: output.diagnostics.filter(isGlbImportDiagnostic) } : {})
     };
@@ -228,6 +235,7 @@ export function createGlbImportManifest(input: GlbImportManifestInput = {}): Glb
   const imageDefs = toArray(json?.images);
   const cameraDefs = toArray(json?.cameras);
   const animationDefs = toArray(json?.animations);
+  const runtimeAnimations = input.animations ?? extractGltfAnimations(input.gltf);
   const skinDefs = toArray(json?.skins);
   const fallbackNodes = json ? [] : collectFallbackNodes(scene);
   const fallbackResources = json ? createEmptyFallbackResources() : collectFallbackResources(scene);
@@ -253,7 +261,7 @@ export function createGlbImportManifest(input: GlbImportManifestInput = {}): Glb
       textures: textureDefs.length,
       images: imageDefs.length,
       cameras: cameraDefs.length || fallbackResources.cameras.length,
-      animations: animationDefs.length,
+      animations: animationDefs.length || runtimeAnimations.length,
       skins: skinDefs.length
     },
     extensions: {
@@ -278,7 +286,9 @@ export function createGlbImportManifest(input: GlbImportManifestInput = {}): Glb
     cameras: cameraDefs.length
       ? cameraDefs.map((entry, index) => createDescriptor(entry, index, "cameras"))
       : fallbackResources.cameras,
-    animations: animationDefs.map((entry, index) => createAnimationDescriptor(entry, index)),
+    animations: animationDefs.length
+      ? animationDefs.map((entry, index) => createAnimationDescriptor(entry, index, runtimeAnimations[index]))
+      : runtimeAnimations.map((clip, index) => createRuntimeAnimationDescriptor(clip, index)),
     diagnostics
   };
 
@@ -516,7 +526,9 @@ function isGlbImageDescriptor(value: Record<string, unknown>): boolean {
 
 function isGlbAnimationDescriptor(value: Record<string, unknown>): boolean {
   return isNonNegativeInteger(value.channelCount) &&
-    isNonNegativeInteger(value.samplerCount);
+    isNonNegativeInteger(value.samplerCount) &&
+    (!("durationSeconds" in value) || value.durationSeconds === undefined ||
+      (typeof value.durationSeconds === "number" && Number.isFinite(value.durationSeconds) && value.durationSeconds >= 0));
 }
 
 export function createGlbImportDiagnosticsFromError(error: unknown): GlbImportDiagnostic[] {
@@ -755,12 +767,35 @@ function createImageDescriptor(value: unknown, index: number): GlbImageDescripto
   });
 }
 
-function createAnimationDescriptor(value: unknown, index: number): GlbAnimationDescriptor {
+function createAnimationDescriptor(
+  value: unknown,
+  index: number,
+  runtimeClip?: AnimationClip
+): GlbAnimationDescriptor {
   const record = isPlainRecord(value) ? value : {};
+  const durationSeconds = runtimeClip && typeof runtimeClip.duration === "number" && Number.isFinite(runtimeClip.duration) && runtimeClip.duration >= 0
+    ? runtimeClip.duration
+    : undefined;
   return {
     ...createDescriptor(record, index, "animations"),
     channelCount: Array.isArray(record.channels) ? record.channels.length : 0,
-    samplerCount: Array.isArray(record.samplers) ? record.samplers.length : 0
+    samplerCount: Array.isArray(record.samplers) ? record.samplers.length : 0,
+    ...(durationSeconds !== undefined ? { durationSeconds } : {})
+  };
+}
+
+function createRuntimeAnimationDescriptor(clip: AnimationClip, index: number): GlbAnimationDescriptor {
+  const durationSeconds = typeof clip.duration === "number" && Number.isFinite(clip.duration) && clip.duration >= 0
+    ? clip.duration
+    : undefined;
+  return {
+    id: `animations/${index}`,
+    index,
+    ...(clip.name ? { name: clip.name } : {}),
+    path: `animations/${index}`,
+    channelCount: Array.isArray(clip.tracks) ? clip.tracks.length : 0,
+    samplerCount: Array.isArray(clip.tracks) ? clip.tracks.length : 0,
+    ...(durationSeconds !== undefined ? { durationSeconds } : {})
   };
 }
 
@@ -928,6 +963,23 @@ function extractGltfScene(gltf: unknown): Object3D | undefined {
     return gltf.scene;
   }
   return undefined;
+}
+
+function extractGltfAnimations(gltf: unknown): AnimationClip[] {
+  if (isPlainRecord(gltf) && Array.isArray(gltf.animations)) {
+    return gltf.animations.filter(isAnimationClipLike);
+  }
+  return [];
+}
+
+function isAnimationClipLike(value: unknown): value is AnimationClip {
+  return Boolean(
+    value &&
+    typeof value === "object" &&
+    "tracks" in value &&
+    Array.isArray((value as AnimationClip).tracks) &&
+    typeof (value as AnimationClip).duration === "number"
+  );
 }
 
 function detectDecoderExtension(message: string): string | null {

@@ -1,5 +1,5 @@
 import { act, fireEvent, waitFor, within } from "@testing-library/react";
-import { BoxGeometry, Group, Mesh, MeshBasicMaterial, MeshStandardMaterial, Vector3 } from "three";
+import { AnimationClip, BoxGeometry, Group, Mesh, MeshBasicMaterial, MeshStandardMaterial, QuaternionKeyframeTrack, Vector3, VectorKeyframeTrack } from "three";
 import { expect } from "vitest";
 import {
   AssetResolverBridge, attachGlbImportManifestMetadata, buildSaveDataConnectionCommand, buildSaveDataObjectBindingCommand, buildSaveDataQueryCommand, createDefaultDataQueryUpdatePolicy, createEditor, createGlbImportManifest, getNodeMotions,
@@ -1996,6 +1996,256 @@ export async function verifyWorkbenchFollowAndLookAt(
     await waitFor(() => expect(runtime.isPresentationMode?.()).toBe(false));
     expect(markerObj.position.toArray()).toEqual([0, 1.5, 0]);
     expect(new Vector3(0, 0, 1).applyQuaternion(detectorObj.quaternion).z).toBeCloseTo(1, 2);
+  } finally {
+    view.unmount();
+    editor.dispose();
+    host.remove();
+  }
+}
+
+export async function verifyWorkbenchGlbAnimationClips(
+  locale: SupportedLocale,
+  mountWorkbench: (props: {
+    editor: Editor;
+    resolver: AssetResolverBridge;
+    loader: GltfLoaderAdapter;
+    rendererFactory(container: HTMLElement): RendererLike;
+    defaultLocale: SupportedLocale;
+  }, host: HTMLElement) => { unmount(): void },
+  selectOption: (trigger: HTMLElement, value: string) => void | Promise<void>
+) {
+  window.localStorage?.removeItem?.("ek-aiot.workbench.locale");
+  const manifestV1 = createGlbImportManifest({
+    gltf: {
+      parser: {
+        json: {
+          asset: { version: "2.0" },
+          nodes: [{ name: "Fork" }, { name: "Mast" }],
+          animations: [
+            { name: "LiftForks", channels: [{}], samplers: [{}] },
+            { name: "TiltMast", channels: [{}], samplers: [{}] }
+          ]
+        }
+      }
+    }
+  });
+  const manifestV2 = createGlbImportManifest({
+    gltf: {
+      parser: {
+        json: {
+          asset: { version: "2.0" },
+          nodes: [{ name: "Fork" }, { name: "Mast" }],
+          animations: [
+            { name: "Drive", channels: [{}], samplers: [{}] }
+          ]
+        }
+      }
+    }
+  });
+
+  const liftClip = new AnimationClip("LiftForks", 0.16, [
+    new VectorKeyframeTrack("Fork.position", [0, 0.16], [0, 0, 0, 0, 2, 0])
+  ]);
+  const tiltClip = new AnimationClip("TiltMast", 0.16, [
+    new QuaternionKeyframeTrack("Mast.quaternion", [0, 0.16], [0, 0, 0, 1, Math.sin(Math.PI / 12), 0, 0, Math.cos(Math.PI / 12)])
+  ]);
+  const driveClip = new AnimationClip("Drive", 0.16, [
+    new VectorKeyframeTrack("Mast.position", [0, 0.16], [0, 0, 0, 0, 0, 2])
+  ]);
+
+  let currentVersion: "v1" | "v2" = "v1";
+  const buildForkliftScene = () => {
+    const root = new Group();
+    const fork = new Mesh(new BoxGeometry(1, 0.2, 1), new MeshBasicMaterial());
+    fork.name = "Fork";
+    const mast = new Mesh(new BoxGeometry(0.4, 2, 0.4), new MeshBasicMaterial());
+    mast.name = "Mast";
+    root.add(fork, mast);
+    return root;
+  };
+  const editor = createEditor();
+  editor.dispatch({
+    type: "import-glb",
+    objectId: "forklift",
+    name: "Forklift",
+    expandImportedTargets: true,
+    asset: {
+      id: "forklift-asset",
+      metadata: attachGlbImportManifestMetadata(undefined, manifestV1)
+    }
+  });
+  const forkNodeId = Object.values(editor.getSnapshot().nodes).find(
+    (node) => node.kind === "imported" && node.name === "Fork"
+  )!.id;
+
+  const host = document.createElement("div");
+  document.body.append(host);
+  const view = mountWorkbench({
+    editor,
+    resolver: new AssetResolverBridge((asset) => ({
+      uri: `/${asset.id}.glb?v=${currentVersion}`,
+      metadata: { checksum: currentVersion }
+    })),
+    loader: {
+      load: async () => buildForkliftScene(),
+      analyze: async () => ({
+        scene: buildForkliftScene(),
+        animations: currentVersion === "v1" ? [liftClip, tiltClip] : [driveClip],
+        manifest: currentVersion === "v1" ? manifestV1 : manifestV2,
+        diagnostics: []
+      })
+    },
+    rendererFactory: (container) => {
+      container.getBoundingClientRect = () => new DOMRect(0, 0, 240, 240);
+      const canvas = container.ownerDocument.createElement("canvas");
+      canvas.setPointerCapture = () => {};
+      canvas.releasePointerCapture = () => {};
+      return { domElement: canvas, setSize() {}, render() {}, dispose() {} };
+    },
+    defaultLocale: locale
+  }, host);
+
+  const labels = locale === "en"
+    ? {
+      inspector: "Scene inspector",
+      tab: "Motion",
+      addGlbClip: "Add GLB animation clip",
+      clip: "Animation clip",
+      clipSpeed: "Playback speed",
+      playbackMode: "Playback",
+      repetitions: "Loop count (0 = infinite)",
+      endBehavior: "End behavior",
+      invalidClipSpeed: "Enter a finite playback speed greater than zero.",
+      invalidRepetitions: "Enter 0 for infinite looping or a positive integer loop count.",
+      clipMissing: "The referenced GLB animation clip is unavailable in the current model. Restore the asset or choose another clip.",
+      preview: "Preview",
+      stop: "Stop",
+      enterPresentation: "Presentation mode",
+      exitPresentation: "Exit presentation"
+    }
+    : {
+      inspector: "场景检查器",
+      tab: "动效",
+      addGlbClip: "添加 GLB 动画片段",
+      clip: "动画片段",
+      clipSpeed: "倍速",
+      playbackMode: "播放方式",
+      repetitions: "循环次数 (0 为无限)",
+      endBehavior: "末帧行为",
+      invalidClipSpeed: "请输入有限且大于零的倍速。",
+      invalidRepetitions: "请输入 0（无限循环）或正整数循环次数。",
+      clipMissing: "引用的 GLB 动画片段在当前模型中不可用，请恢复资源或重新选择片段。",
+      preview: "预览",
+      stop: "停止",
+      enterPresentation: "展示模式",
+      exitPresentation: "退出展示"
+    };
+
+  try {
+    const ui = within(host);
+    const inspector = within(ui.getByRole("complementary", { name: labels.inspector, exact: true }));
+    const tree = within(ui.getByRole("tree"));
+    await waitFor(() => expect(editor.getRuntime()?.getNodeMotionPreviewState?.("forklift")).toBe("ready"));
+
+    fireEvent.click(tree.getByRole("treeitem", { name: "Forklift" }));
+    fireEvent.click(await inspector.findByRole("tab", { name: labels.tab, exact: true }));
+    const motionPanel = await inspector.findByRole("tabpanel", { name: labels.tab, exact: true });
+    const motion = within(motionPanel);
+
+    // 1. Add GLB animation clip -> auto-selects LiftForks, switch to TiltMast then back to LiftForks
+    fireEvent.click(motion.getByRole("button", { name: labels.addGlbClip, exact: true }));
+    await waitFor(() => expect(getNodeMotions(editor.getSnapshot().nodes.forklift)).toHaveLength(1));
+    expect(getNodeMotions(editor.getSnapshot().nodes.forklift)[0]).toMatchObject({
+      kind: "glb-clip",
+      clipName: "LiftForks",
+      clipIndex: 0,
+      speed: 1
+    });
+
+    const card = within(motionPanel.querySelector<HTMLElement>("[data-motion-index='0']")!);
+    await selectOption(card.getByRole("combobox", { name: labels.clip, exact: true }), "animations/1");
+    await waitFor(() => expect(getNodeMotions(editor.getSnapshot().nodes.forklift)[0]).toMatchObject({
+      kind: "glb-clip",
+      clipName: "TiltMast",
+      clipIndex: 1
+    }));
+    await selectOption(card.getByRole("combobox", { name: labels.clip, exact: true }), "animations/0");
+    await waitFor(() => expect(getNodeMotions(editor.getSnapshot().nodes.forklift)[0]).toMatchObject({
+      kind: "glb-clip",
+      clipName: "LiftForks",
+      clipIndex: 0
+    }));
+
+    // 2. Validate speed and loop count, configure ping-pong x1, then once + hold at 2x speed
+    const speedInput = card.getByRole<HTMLInputElement>("spinbutton", { name: labels.clipSpeed, exact: true });
+    fireEvent.input(speedInput, { target: { value: "0" } });
+    fireEvent.keyDown(speedInput, { key: "Enter" });
+    expect((await card.findByRole("alert")).textContent).toBe(labels.invalidClipSpeed);
+
+    fireEvent.input(speedInput, { target: { value: "2" } });
+    fireEvent.keyDown(speedInput, { key: "Enter" });
+    await waitFor(() => expect(getNodeMotions(editor.getSnapshot().nodes.forklift)[0]).toMatchObject({ speed: 2 }));
+
+    await selectOption(card.getByRole("combobox", { name: labels.playbackMode, exact: true }), "ping-pong");
+    const repsInput = await card.findByRole<HTMLInputElement>("spinbutton", { name: labels.repetitions, exact: true });
+    fireEvent.input(repsInput, { target: { value: "-1" } });
+    fireEvent.keyDown(repsInput, { key: "Enter" });
+    expect((await card.findByRole("alert")).textContent).toBe(labels.invalidRepetitions);
+
+    fireEvent.input(repsInput, { target: { value: "2" } });
+    fireEvent.keyDown(repsInput, { key: "Enter" });
+    await waitFor(() => expect(getNodeMotions(editor.getSnapshot().nodes.forklift)[0]).toMatchObject({
+      playback: { mode: "ping-pong", delaySeconds: 0, endBehavior: "hold" },
+      repetitions: 2
+    }));
+    // End behavior is shown for finite repetitions
+    expect(card.getByRole("combobox", { name: labels.endBehavior, exact: true })).toBeTruthy();
+
+    await selectOption(card.getByRole("combobox", { name: labels.playbackMode, exact: true }), "once");
+    await waitFor(() => expect(card.queryByRole("spinbutton", { name: labels.repetitions, exact: true })).toBeNull());
+    await selectOption(card.getByRole("combobox", { name: labels.endBehavior, exact: true }), "hold");
+
+    // 3. Edit preview plays LiftForks and stop restores edit pose
+    const runtime = editor.getRuntime()!;
+    const forkObj = runtime.getNodeTarget(forkNodeId)!;
+    fireEvent.click(card.getByRole("button", { name: labels.preview, exact: true }));
+    await waitFor(() => expect(forkObj.position.y).toBeCloseTo(2, 1), { timeout: 3000 });
+    fireEvent.click(card.getByRole("button", { name: labels.stop, exact: true }));
+    await waitFor(() => expect(runtime.getNodeMotionPreviewState?.("forklift", 0)).toBe("ready"));
+    expect(forkObj.position.y).toBeCloseTo(0, 4);
+
+    // 4. Replacing asset with a version missing LiftForks preserves config, shows warning, disables preview, and recovers on restore
+    currentVersion = "v2";
+    await act(async () => {
+      await runtime.project();
+    });
+    await waitFor(() => expect(motionPanel.textContent).toContain(labels.clipMissing));
+    expect((card.getByRole("button", { name: labels.preview, exact: true }) as HTMLButtonElement).disabled).toBe(true);
+    expect(getNodeMotions(editor.getSnapshot().nodes.forklift)[0]).toMatchObject({
+      kind: "glb-clip",
+      clipName: "LiftForks",
+      clipIndex: 0,
+      speed: 2
+    });
+
+    currentVersion = "v1";
+    await act(async () => {
+      await runtime.project();
+    });
+    await waitFor(() => expect(motionPanel.textContent).not.toContain(labels.clipMissing));
+    await waitFor(() => expect((card.getByRole("button", { name: labels.preview, exact: true }) as HTMLButtonElement).disabled).toBe(false));
+
+    // 5. Presentation mode triggers LiftForks and holds at end; exiting restores edit state
+    const restoredFork = runtime.getNodeTarget(forkNodeId)!;
+    fireEvent.click(ui.getByRole("button", { name: labels.enterPresentation, exact: true }));
+    await waitFor(() => expect(runtime.isPresentationMode?.()).toBe(true));
+    act(() => {
+      runtime.triggerPresentationNode?.("forklift", 0);
+    });
+    await waitFor(() => expect(restoredFork.position.y).toBeCloseTo(2, 1), { timeout: 3000 });
+    fireEvent.click(ui.getByRole("button", { name: labels.exitPresentation, exact: true }));
+    await waitFor(() => expect(runtime.isPresentationMode?.()).toBe(false));
+    expect(restoredFork.position.y).toBeCloseTo(0, 4);
   } finally {
     view.unmount();
     editor.dispose();

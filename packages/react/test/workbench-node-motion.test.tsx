@@ -3,6 +3,7 @@ import { it } from "vitest";
 import {
   verifyWorkbenchDeviceDataMotion,
   verifyWorkbenchFollowAndLookAt,
+  verifyWorkbenchGlbAnimationClips,
   verifyWorkbenchMultiMotionAndMaterial,
   verifyWorkbenchNodeMotion,
   verifyWorkbenchOneWayMotionAndTriggers,
@@ -70,6 +71,14 @@ it("authors path motion with waypoints, speed, orient-to-path, and real-time pat
 
 it("authors follow and look-at motions with axes, offset, damping, and target diagnostics in the React Workbench", async () => {
   await verifyWorkbenchFollowAndLookAt(
+    "en",
+    (props, host) => render(<EditorWorkbench {...props} />, { container: host }),
+    (trigger, value) => selectInspectorOption(trigger, value)
+  );
+}, 20_000);
+
+it("authors GLB animation clips with clip selection, speed, loop count, hold, and missing-clip diagnostics in the React Workbench", async () => {
+  await verifyWorkbenchGlbAnimationClips(
     "en",
     (props, host) => render(<EditorWorkbench {...props} />, { container: host }),
     (trigger, value) => selectInspectorOption(trigger, value)

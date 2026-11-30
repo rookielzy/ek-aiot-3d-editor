@@ -59,8 +59,8 @@
             {{ i18n.t("inspector.motion.remove") }}
           </button>
         </div>
-        <p v-if="!playing && item.itemState !== 'ready' && !(item.itemState === 'path-missing' && item.pathMissing) && !(item.itemState === 'target-missing' && item.targetMissing)" class="ek-inspector-warning" role="status">
-          {{ i18n.t(`inspector.motion.${item.itemState}`) }}
+        <p v-if="item.previewStatusKey" class="ek-inspector-warning" role="status">
+          {{ i18n.t(item.previewStatusKey) }}
         </p>
         <p v-if="item.triggerTargetMissing" class="ek-inspector-warning" role="status">
           {{ i18n.t("inspector.motion.trigger-target-missing") }}
@@ -70,6 +70,9 @@
         </p>
         <p v-if="item.targetMissing" class="ek-inspector-warning" role="status">
           {{ i18n.t("inspector.motion.target-missing") }}
+        </p>
+        <p v-if="item.clipMissing" class="ek-inspector-warning" role="status">
+          {{ i18n.t("inspector.motion.clip-missing") }}
         </p>
         <p v-if="item.dataProblemKey" class="ek-inspector-warning" role="status">
           {{ i18n.t(item.dataProblemKey) }}
@@ -94,7 +97,7 @@
 <script setup lang="ts">
 import { computed, ref, useId, watch } from "vue";
 import {
-  addPathMotionWaypoint, buildNodeMotionFields, createNodeMotionForNode, getAvailableNodeMotionKindActions, getNodeMotionDataProblemKey, getNodeMotionFieldProblemKey, getNodeMotions, getNodeMotionTitleKey, isNodeMotionPathMissing, isNodeMotionTargetMissing, isNodeMotionTriggerTargetMissing, removePathMotionWaypoint, resolveNodeMotionPreviewStates, updateNodeMotionField, updatePathMotionWaypoint,
+  addPathMotionWaypoint, buildNodeMotionFields, createNodeMotionForNode, getAvailableGlbAnimationClips, getAvailableNodeMotionKindActions, getNodeMotionDataProblemKey, getNodeMotionFieldProblemKey, getNodeMotionPreviewStatusKey, getNodeMotions, getNodeMotionTitleKey, isNodeMotionClipMissing, isNodeMotionPathMissing, isNodeMotionTargetMissing, isNodeMotionTriggerTargetMissing, removePathMotionWaypoint, resolveNodeMotionPreviewStates, updateNodeMotionField, updatePathMotionWaypoint,
   type Editor, type EditorRuntime, type NodeMotion, type NodeMotionFieldId, type NodeMotionKind, type NodeMotionPreviewState, type SceneSnapshot
 } from "@ek-aiot/3d-editor-core";
 import InspectorFieldControl from "./InspectorFieldControl.vue";
@@ -116,16 +119,26 @@ const problemId = useId();
 const invalidTarget = ref<{ index: number; field: NodeMotionFieldId } | null>(null);
 const invalidWaypoint = ref<{ index: number; waypointIndex: number; axisIndex: number } | null>(null);
 const editFailed = ref(false);
-const previewState = computed(() =>
-  resolveNodeMotionPreviewStates(props.runtime, props.nodeId, props.motions, props.state)
-);
+const projectionVersion = ref(0);
+const previewState = computed(() => {
+  void projectionVersion.value;
+  return resolveNodeMotionPreviewStates(props.runtime, props.nodeId, props.motions, props.state);
+});
 const playing = computed(() => previewState.value.playing);
 const allPlaying = computed(() => previewState.value.allPlaying);
 const kindActions = computed(() => getAvailableNodeMotionKindActions(props.snapshot, props.nodeId));
+const glbClips = computed(() => {
+  void projectionVersion.value;
+  return getAvailableGlbAnimationClips(props.snapshot, props.nodeId, props.runtime);
+});
 const items = computed(() => {
   const { playing: currentPlaying, items: previewItems } = previewState.value;
+  const availableClips = glbClips.value;
   return props.motions.map((motion, index) => {
     const { itemState, itemPlaying } = previewItems[index]!;
+    const pathMissing = isNodeMotionPathMissing(props.snapshot, props.nodeId, motion);
+    const targetMissing = isNodeMotionTargetMissing(props.snapshot, props.nodeId, motion);
+    const clipMissing = isNodeMotionClipMissing(props.snapshot, props.nodeId, motion, props.runtime);
     return {
       key: motion.id ?? `${index}:${motion.kind}`,
       motion,
@@ -134,15 +147,28 @@ const items = computed(() => {
       invalidField: invalidTarget.value?.index === index ? invalidTarget.value.field : null,
       invalidWaypoint: invalidWaypoint.value?.index === index ? invalidWaypoint.value : null,
       triggerTargetMissing: isNodeMotionTriggerTargetMissing(props.snapshot, motion),
-      pathMissing: isNodeMotionPathMissing(props.snapshot, props.nodeId, motion),
-      targetMissing: isNodeMotionTargetMissing(props.snapshot, props.nodeId, motion),
+      pathMissing,
+      targetMissing,
+      clipMissing,
+      previewStatusKey: getNodeMotionPreviewStatusKey(currentPlaying, itemState, { pathMissing, targetMissing, clipMissing }),
       dataProblemKey: getNodeMotionDataProblemKey(props.snapshot, props.nodeId, motion),
-      fields: buildNodeMotionFields(motion, currentPlaying ? "playing" : itemState, { snapshot: props.snapshot, nodeId: props.nodeId })
+      fields: buildNodeMotionFields(motion, currentPlaying ? "playing" : itemState, {
+        snapshot: props.snapshot,
+        nodeId: props.nodeId,
+        runtime: props.runtime,
+        glbClips: availableClips
+      })
     };
   });
 });
 watch(() => props.runtime, (runtime, _previous, onCleanup) => {
-  onCleanup(() => runtime?.stopNodeMotionPreview?.());
+  const unsubscribe = runtime?.subscribeProjection?.(() => {
+    projectionVersion.value += 1;
+  });
+  onCleanup(() => {
+    unsubscribe?.();
+    runtime?.stopNodeMotionPreview?.();
+  });
 }, { immediate: true });
 
 function clearInvalid(index: number, field: NodeMotionFieldId) {
@@ -170,7 +196,7 @@ function save(next: readonly NodeMotion[]) {
 function add(kind: NodeMotionKind) {
   const latest = props.editor.getSnapshot();
   const current = getNodeMotions(latest.nodes[props.nodeId]);
-  return save([...current, createNodeMotionForNode(kind, latest, props.nodeId)]);
+  return save([...current, createNodeMotionForNode(kind, latest, props.nodeId, { runtime: props.runtime })]);
 }
 
 function remove(index: number) {
@@ -183,7 +209,7 @@ function commit(index: number, field: NodeMotionFieldId, input: string) {
   const currentList = getNodeMotions(latest.nodes[props.nodeId]);
   const current = currentList[index];
   if (!current) return false;
-  const next = updateNodeMotionField(current, field, input, { nodeId: props.nodeId, snapshot: latest });
+  const next = updateNodeMotionField(current, field, input, { nodeId: props.nodeId, snapshot: latest, runtime: props.runtime });
   invalidTarget.value = next ? null : { index, field };
   if (next === null) return false;
   return save(currentList.map((entry, entryIndex) => entryIndex === index ? next : entry));

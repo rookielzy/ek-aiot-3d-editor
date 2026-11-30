@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { createEditor } from "../editor/create-editor";
+import { attachGlbImportManifestMetadata, createGlbImportManifest } from "../assets/import-pipeline";
 import { createEmptySnapshot } from "../snapshot/defaults";
 import type { SceneSnapshot } from "../snapshot/types";
 import type { DataCredentialDescriptor } from "./types";
@@ -377,6 +378,106 @@ describe("data config problems", () => {
       }
     };
     expect(buildDataConfigProblems(resolved)).toEqual([]);
+  });
+
+  it("reports config-motion-clip-missing when a glb-clip motion references an unavailable clip and clears on restore", () => {
+    const base = withObject(createEmptySnapshot("scene-a"));
+    const manifestWithLift = createGlbImportManifest({
+      gltf: {
+        parser: {
+          json: {
+            asset: { version: "2.0" },
+            nodes: [{ name: "Fork" }],
+            animations: [
+              { name: "LiftForks", channels: [{}], samplers: [{}] },
+              { name: "TiltMast", channels: [{}], samplers: [{}] }
+            ]
+          }
+        }
+      }
+    });
+    const manifestWithoutLift = createGlbImportManifest({
+      gltf: {
+        parser: {
+          json: {
+            asset: { version: "2.0" },
+            nodes: [{ name: "Fork" }],
+            animations: [
+              { name: "Drive", channels: [{}], samplers: [{}] }
+            ]
+          }
+        }
+      }
+    });
+
+    const withMissingClip: SceneSnapshot = {
+      ...base,
+      assets: {
+        "asset-a": {
+          id: "asset-a",
+          kind: "glb",
+          metadata: attachGlbImportManifestMetadata(undefined, manifestWithoutLift)
+        }
+      },
+      objects: {
+        "object-a": {
+          id: "object-a",
+          name: "Forklift",
+          kind: "glb",
+          parentId: null,
+          children: [],
+          asset: {
+            id: "asset-a",
+            kind: "glb",
+            metadata: attachGlbImportManifestMetadata(undefined, manifestWithoutLift)
+          },
+          transform: { position: [0, 0, 0], rotation: [0, 0, 0], scale: [1, 1, 1] }
+        }
+      },
+      nodes: {
+        ...base.nodes,
+        "object-a": {
+          ...base.nodes["object-a"] as Extract<SceneSnapshot["nodes"][string], { kind: "object" }>,
+          motion: {
+            kind: "glb-clip",
+            clipName: "LiftForks",
+            clipIndex: 0,
+            speed: 1
+          }
+        }
+      }
+    };
+
+    expect(buildDataConfigProblems(withMissingClip)).toMatchObject([
+      {
+        code: "config-motion-clip-missing",
+        assetId: "asset-a",
+        target: { kind: "object", objectId: "object-a" },
+        metadata: { nodeId: "object-a", clipRef: "LiftForks", motionIndex: 0 }
+      }
+    ]);
+
+    const restored: SceneSnapshot = {
+      ...withMissingClip,
+      assets: {
+        "asset-a": {
+          id: "asset-a",
+          kind: "glb",
+          metadata: attachGlbImportManifestMetadata(undefined, manifestWithLift)
+        }
+      },
+      objects: {
+        "object-a": {
+          ...withMissingClip.objects["object-a"]!,
+          asset: {
+            id: "asset-a",
+            kind: "glb",
+            metadata: attachGlbImportManifestMetadata(undefined, manifestWithLift)
+          }
+        }
+      }
+    };
+    expect(buildDataConfigProblems(restored)).toEqual([]);
   });
 });
 

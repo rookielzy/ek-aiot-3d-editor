@@ -1,4 +1,4 @@
-import { PerspectiveCamera, Quaternion, Scene, Vector3, WebGLRenderer, type Object3D, type WebGLRenderer as ThreeWebGLRenderer } from "three";
+import { PerspectiveCamera, Quaternion, Scene, Vector3, WebGLRenderer, type AnimationClip, type Object3D, type WebGLRenderer as ThreeWebGLRenderer } from "three";
 import { AssetResolverBridge } from "../assets/resolver";
 import type { Problem } from "../assets/problems";
 import type { CommandDispatcher } from "../commands/dispatcher";
@@ -11,11 +11,15 @@ import {
   cloneNodeMotion,
   evaluateBoundedMotionFrame,
   evaluatePathMotionSample,
+  formatGlbClipRef,
+  getGlbAnimationClipsFromSnapshot,
   getNodeMotionPropertyChannel,
   getNodeMotionPropertyChannels,
   getNodeMotions,
+  isGlbClipMotion,
   isNodeMotionFollowTargetResolved,
   isTargetConstraintMotion,
+  resolveGlbAnimationClip,
   resolveNodeMotionPathTarget,
   resolveNodeMotionPlayback,
   resolveNodeMotionTrigger,
@@ -23,6 +27,8 @@ import {
   supportsNodeMotion,
   supportsNodeMotionKind,
   supportsNodeMotionPlayback,
+  type GlbAnimationClipInfo,
+  type GlbClipMotion,
   type NodeMotion,
   type NodeMotionAxis,
   type NodeMotionPropertyChannel,
@@ -30,9 +36,16 @@ import {
 } from "../snapshot/node-motion";
 import type { NodeMotionDataMappingAssignment } from "./node-motion-data";
 import { computeDampingAlpha, computeFollowLocalPosition, computeLookAtLocalQuaternion } from "./node-motion-follow";
+import {
+  glbClipBindingKey,
+  isGlbClipTransformChannel,
+  NodeMotionGlbClipController,
+  type ActiveGlbClipTrack
+} from "./node-motion-glb-clip";
 import { NodeMotionMaterialController, type ActiveMaterialMotionTrack } from "./node-motion-material";
 import { computePathOrientationQuaternion } from "./node-motion-path";
 import { computeLocalScalePivot, computeScaleLocalOffset, rotateScaleLocalOffset } from "./node-motion-scale";
+import { createMotionGlbClipMissingProblem } from "./problems";
 import type { AuthoredCameraView, AuthoredCameraViewInput } from "../cameras/types";
 import type { GltfLoaderAdapter } from "./gltf-loader-adapter";
 import type { RuntimePmremAdapter } from "./pmrem-adapter";
@@ -136,6 +149,7 @@ export interface EditorRuntime {
   startDataDisplayAnchorPick?(onComplete: (nodeId: string | null) => void): (() => void) | null;
   subscribeProjection?(subscriber: RuntimeProjectionSubscriber): Unsubscribe;
   getNodeMotionPreviewState?(nodeId: string, motionIndex?: number): NodeMotionPreviewState;
+  getGlbAnimationClips?(nodeId: string): readonly GlbAnimationClipInfo[];
   getActiveNodeMotionPreview?(): ActiveNodeMotionPreviewRef | null;
   subscribeNodeMotionPreview?(subscriber: RuntimeProjectionSubscriber): Unsubscribe;
   startNodeMotionPreview?(nodeId: string, motionIndex?: number): boolean;
@@ -152,7 +166,7 @@ export interface EditorRuntime {
 
 export type RuntimeProjectionSubscriber = () => void;
 export type NodeMotionPreviewState = "unavailable" | "loading" | "asset-unavailable" |
-  "target-unresolved" | "target-not-transformable" | "material-unsupported" | "path-missing" | "target-missing" | "ready" | "playing";
+  "target-unresolved" | "target-not-transformable" | "material-unsupported" | "path-missing" | "target-missing" | "clip-missing" | "ready" | "playing";
 
 export interface ActiveNodeMotionPreviewRef {
   nodeId: string;
@@ -196,6 +210,7 @@ interface RuntimeMotionTrack {
   pathHandoffRotation: boolean;
   rotationYielded: boolean;
   materialTrack: ActiveMaterialMotionTrack | null;
+  glbClipTrack: ActiveGlbClipTrack | null;
   firstFrame: number | null;
   lastFrame: number | null;
   active: boolean;
@@ -241,6 +256,7 @@ interface RuntimeViewportMetrics {
 
 export class ThreeEditorRuntime implements EditorRuntime {
   #dataDisplayProblems: readonly Problem[] = [];
+  #motionClipProblems: readonly Problem[] = [];
   readonly scene = new Scene();
   readonly camera = new PerspectiveCamera(50, 1, 0.1, 1000);
   readonly projector: SceneProjector;
@@ -276,12 +292,14 @@ export class ThreeEditorRuntime implements EditorRuntime {
   #pendingFrame: number | null = null;
   #motionPreview: ActiveNodeMotionPreviewSession | null = null;
   #previewMaterials: NodeMotionMaterialController;
+  #previewGlbClips: NodeMotionGlbClipController;
   #motionPreviewSubscribers = new Set<RuntimeProjectionSubscriber>();
   #presentationMode = false;
   #presentationPointerListenersMounted = false;
   #presentationNodeBases = new Map<string, RuntimeNodeMotionBase>();
   #presentationTracks = new Map<string, RuntimeMotionTrack>();
   #presentationMaterials: NodeMotionMaterialController;
+  #presentationGlbClips: NodeMotionGlbClipController;
   #presentationModeSubscribers = new Set<RuntimeProjectionSubscriber>();
   #dataMappings = new Map<string, NodeMotionDataMappingAssignment>();
   #editDataMappingBases = new Map<string, RuntimeNodeMotionBase>();
@@ -434,7 +452,9 @@ export class ThreeEditorRuntime implements EditorRuntime {
     this.picker = new ObjectPicker(this.camera, this.projector.objects, options.dispatcher);
     this.#dataColors = new DataColorProjector({ objects: this.projector.objects });
     this.#previewMaterials = new NodeMotionMaterialController(this.projector.objects);
+    this.#previewGlbClips = new NodeMotionGlbClipController(this.projector.objects);
     this.#presentationMaterials = new NodeMotionMaterialController(this.projector.objects);
+    this.#presentationGlbClips = new NodeMotionGlbClipController(this.projector.objects);
     this.#transformController = new TransformController(this.projector.objects, options.dispatcher);
     this.camera.position.set(0, 2, 5);
     this.camera.lookAt(0, 0, 0);
@@ -479,6 +499,7 @@ export class ThreeEditorRuntime implements EditorRuntime {
     }
     this.#transformControls?.sync(snapshot);
     this.invalidateRender();
+    this.#motionClipProblems = this.#deriveMotionClipProblems(snapshot);
     this.#publishProblems();
     this.#projectedSnapshot = snapshot;
     if (this.#presentationMode) {
@@ -562,7 +583,8 @@ export class ThreeEditorRuntime implements EditorRuntime {
       }
       let base = bases.get(assignment.nodeId);
       if (!base) {
-        base = createRuntimeNodeMotionBase(assignment.nodeId, object);
+        const saved = this.#presentationMode ? this.#presentationGlbClips.getOriginalState(object) : undefined;
+        base = createRuntimeNodeMotionBase(assignment.nodeId, object, saved);
         bases.set(assignment.nodeId, base);
       }
       applyDataMappingChannelValue(base, assignment, ownedChannels);
@@ -586,7 +608,25 @@ export class ThreeEditorRuntime implements EditorRuntime {
     claimedChannels: readonly NodeMotionPropertyChannel[]
   ): RuntimeMotionTrack[] {
     const affected: RuntimeMotionTrack[] = [];
+    const targetObject = this.getNodeTarget(nodeId);
     for (const [key, track] of [...this.#presentationTracks]) {
+      if (track.motion.kind === "glb-clip" && track.glbClipTrack) {
+        const { yieldedAny, remaining } = this.#presentationGlbClips.yieldChannels(
+          track.glbClipTrack,
+          (binding) =>
+            isGlbClipTransformChannel(binding.channel) &&
+            claimedChannels.includes(binding.channel) &&
+            (binding.linkedNodeIds.includes(nodeId) || (targetObject !== undefined && binding.targetObject === targetObject))
+        );
+        if (yieldedAny) {
+          affected.push(track);
+          if (!remaining) {
+            this.#presentationGlbClips.disposeTrack(track.glbClipTrack);
+            this.#presentationTracks.delete(key);
+          }
+        }
+        continue;
+      }
       if (track.nodeId !== nodeId) continue;
       if (!track.channels.some((channel) => claimedChannels.includes(channel))) continue;
       affected.push(track);
@@ -603,6 +643,58 @@ export class ThreeEditorRuntime implements EditorRuntime {
       }
     }
     return affected;
+  }
+
+  #deriveMotionClipProblems(snapshot: SceneSnapshot): Problem[] {
+    const problems: Problem[] = [];
+    for (const node of Object.values(snapshot.nodes)) {
+      if (node.kind !== "object") continue;
+      const target = this.projector.objects.getTarget(node.id);
+      if (!target || target.object.userData.problem || target.object.userData.runtimePlaceholder) continue;
+      const motions = getNodeMotions(node);
+      if (motions.length === 0) continue;
+      const loadedClips = this.projector.getLoadedAnimations(node.objectId);
+      const object = snapshot.objects[node.objectId];
+      for (let motionIndex = 0; motionIndex < motions.length; motionIndex += 1) {
+        const motion = motions[motionIndex]!;
+        if (!isGlbClipMotion(motion)) continue;
+        const resolved = resolveLoadedAnimationClip(loadedClips, motion);
+        if (resolved) continue;
+        problems.push(createMotionGlbClipMissingProblem(
+          node.id,
+          node.objectId,
+          motionIndex,
+          formatGlbClipRef(motion),
+          object?.asset.id
+        ));
+      }
+    }
+    return problems;
+  }
+
+  getGlbAnimationClips(nodeId: string): readonly GlbAnimationClipInfo[] {
+    const snapshot = this.#projectedSnapshot ?? this.#store.getSnapshot();
+    const node = snapshot.nodes[nodeId];
+    if (!node || node.kind !== "object") return [];
+    const target = this.projector.objects.getTarget(nodeId);
+    if (target && !target.object.userData.problem && !target.object.userData.runtimePlaceholder && this.#projectedSnapshot) {
+      const loaded = this.projector.getLoadedAnimations(node.objectId);
+      return loaded.map((clip, index) => ({
+        id: `animations/${index}`,
+        index,
+        ...(clip.name ? { name: clip.name } : {}),
+        ...(Number.isFinite(clip.duration) && clip.duration >= 0 ? { durationSeconds: clip.duration } : {})
+      }));
+    }
+    return getGlbAnimationClipsFromSnapshot(snapshot, nodeId);
+  }
+
+  #resolveRuntimeGlbClip(nodeId: string, motion: GlbClipMotion): AnimationClip | null {
+    if (!this.#projectedSnapshot) return null;
+    const node = this.#projectedSnapshot.nodes[nodeId];
+    if (!node || node.kind !== "object") return null;
+    const loadedClips = this.projector.getLoadedAnimations(node.objectId);
+    return resolveLoadedAnimationClip(loadedClips, motion);
   }
 
   #hasDataMappingForChannel(nodeId: string, channel: NodeMotionPropertyChannel): boolean {
@@ -740,6 +832,9 @@ export class ThreeEditorRuntime implements EditorRuntime {
         return "target-missing";
       }
     }
+    if (motion?.kind === "glb-clip") {
+      return this.#resolveRuntimeGlbClip(nodeId, motion) ? "ready" : "clip-missing";
+    }
     return target.transformable ? "ready" : "target-not-transformable";
   }
 
@@ -790,6 +885,88 @@ export class ThreeEditorRuntime implements EditorRuntime {
         }
         continue;
       }
+      if (entry.motion.kind === "glb-clip") {
+        const clip = this.#resolveRuntimeGlbClip(nodeId, entry.motion);
+        if (!clip) {
+          if (motionIndex !== undefined) {
+            this.#previewMaterials.restoreAll();
+            this.#previewGlbClips.restoreAll();
+            return false;
+          }
+          continue;
+        }
+        const glbClipTrack = this.#previewGlbClips.beginTrack({
+          nodeId,
+          motionIndex: entry.index,
+          ownerRoot: object,
+          clip,
+          motion: cloneNodeMotion(entry.motion) as GlbClipMotion,
+          isBlockedChannel: () => false,
+          isHandoffChannel: () => false,
+          getExistingBase: (linkedNodeIds) => linkedNodeIds.includes(nodeId) ? base : undefined
+        });
+        if (!glbClipTrack) {
+          if (motionIndex !== undefined) {
+            this.#previewMaterials.restoreAll();
+            this.#previewGlbClips.restoreAll();
+            return false;
+          }
+          continue;
+        }
+        const claimedKeys = new Set(
+          glbClipTrack.bindings
+            .filter((binding) => !glbClipTrack.yieldedKeys.has(glbClipBindingKey(binding.targetObject, binding.channel)))
+            .map((binding) => glbClipBindingKey(binding.targetObject, binding.channel))
+        );
+        for (const [existingKey, existingTrack] of [...channelTracks]) {
+          if (existingTrack.motion.kind === "glb-clip" && existingTrack.glbClipTrack) {
+            const { remaining } = this.#previewGlbClips.yieldChannels(
+              existingTrack.glbClipTrack,
+              (binding) => claimedKeys.has(glbClipBindingKey(binding.targetObject, binding.channel))
+            );
+            if (!remaining) {
+              this.#previewGlbClips.disposeTrack(existingTrack.glbClipTrack);
+              channelTracks.delete(existingKey);
+            }
+          } else {
+            const matchingChannels = existingTrack.channels.filter(
+              (channel) =>
+                (channel === "position" || channel === "rotation" || channel === "scale") &&
+                claimedKeys.has(glbClipBindingKey(existingTrack.base.object, channel))
+            );
+            if (matchingChannels.length > 0) {
+              const canYieldRotationOnly =
+                existingTrack.motion.kind === "path" &&
+                existingTrack.channels.includes("position") &&
+                !matchingChannels.includes("position") &&
+                matchingChannels.includes("rotation");
+              if (canYieldRotationOnly) {
+                existingTrack.rotationYielded = true;
+                existingTrack.channels = existingTrack.channels.filter((channel) => channel !== "rotation");
+              } else {
+                channelTracks.delete(existingKey);
+              }
+            }
+          }
+        }
+        const track = createRuntimeMotionTrack(
+          nodeId,
+          entry.index,
+          base,
+          entry.motion,
+          {
+            materials: this.#previewMaterials,
+            objects: this.projector.objects,
+            isChannelHandoff: false,
+            node,
+            glbClipTrack
+          }
+        );
+        if (track) {
+          channelTracks.set(`glb-clip\0${entry.index}`, track);
+        }
+        continue;
+      }
       const track = createRuntimeMotionTrack(
         nodeId,
         entry.index,
@@ -805,11 +982,26 @@ export class ThreeEditorRuntime implements EditorRuntime {
       if (!track) {
         if (motionIndex !== undefined) {
           this.#previewMaterials.restoreAll();
+          this.#previewGlbClips.restoreAll();
           return false;
         }
         continue;
       }
       for (const [existingKey, existingTrack] of [...channelTracks]) {
+        if (existingTrack.motion.kind === "glb-clip" && existingTrack.glbClipTrack) {
+          const { remaining } = this.#previewGlbClips.yieldChannels(
+            existingTrack.glbClipTrack,
+            (binding) =>
+              isGlbClipTransformChannel(binding.channel) &&
+              track.channels.includes(binding.channel) &&
+              binding.targetObject === object
+          );
+          if (!remaining) {
+            this.#previewGlbClips.disposeTrack(existingTrack.glbClipTrack);
+            channelTracks.delete(existingKey);
+          }
+          continue;
+        }
         if (existingTrack.channels.some((channel) => track.channels.includes(channel))) {
           channelTracks.delete(existingKey);
         }
@@ -818,6 +1010,7 @@ export class ThreeEditorRuntime implements EditorRuntime {
     }
     if (channelTracks.size === 0) {
       this.#previewMaterials.restoreAll();
+      this.#previewGlbClips.restoreAll();
       return false;
     }
 
@@ -843,6 +1036,7 @@ export class ThreeEditorRuntime implements EditorRuntime {
     preview.base.object.updateMatrix();
     preview.base.object.updateWorldMatrix(true, true);
     this.#previewMaterials.restoreAll();
+    this.#previewGlbClips.restoreAll();
     this.#syncSelectionVisuals();
     this.#syncRendererShadowMap();
     this.setTransformEnabled(this.#transformEnabled, this.#allowDataDisplays);
@@ -960,6 +1154,10 @@ export class ThreeEditorRuntime implements EditorRuntime {
     if (!object) return false;
     const node = this.#projectedSnapshot?.nodes[nodeId];
 
+    if (motion.kind === "glb-clip") {
+      return this.#triggerPresentationGlbClipMotion(nodeId, motionIndex, motion, object, node);
+    }
+
     const primaryChannel = getNodeMotionPropertyChannel(motion);
     const trackKey = `${nodeId}\0${primaryChannel}`;
     const rotationYielded = motion.kind === "path" && motion.orientToPath && this.#hasDataMappingForChannel(nodeId, "rotation");
@@ -977,7 +1175,7 @@ export class ThreeEditorRuntime implements EditorRuntime {
 
     let base = this.#presentationNodeBases.get(nodeId);
     if (!base) {
-      base = createRuntimeNodeMotionBase(nodeId, object);
+      base = createRuntimeNodeMotionBase(nodeId, object, this.#presentationGlbClips.getOriginalState(object));
       this.#presentationNodeBases.set(nodeId, base);
     }
     const existing = this.#presentationTracks.get(trackKey);
@@ -985,38 +1183,29 @@ export class ThreeEditorRuntime implements EditorRuntime {
       if (existing.active) {
         return true;
       }
-      if (supportsNodeMotionPlayback(existing.motion)) {
-        const playback = resolveNodeMotionPlayback(existing.motion);
-        if (playback.mode === "once" && playback.endBehavior === "reset") {
-          const restarted = createRuntimeMotionTrack(
-            nodeId,
-            motionIndex,
-            base,
-            motion,
-            {
-              materials: this.#presentationMaterials,
-              objects: this.projector.objects,
-              isChannelHandoff: false,
-              node,
-              rotationYielded
-            }
-          );
-          if (!restarted) return false;
-          this.#presentationTracks.set(trackKey, restarted);
-          this.invalidateRender();
-        }
+      if (isMotionFinishedReset(existing.motion)) {
+        const restarted = createRuntimeMotionTrack(
+          nodeId,
+          motionIndex,
+          base,
+          motion,
+          {
+            materials: this.#presentationMaterials,
+            objects: this.projector.objects,
+            isChannelHandoff: false,
+            node,
+            rotationYielded
+          }
+        );
+        if (!restarted) return false;
+        this.#presentationTracks.set(trackKey, restarted);
+        this.invalidateRender();
       }
       return true;
     }
 
     const conflicting = this.#yieldOrEvictPresentationTracks(nodeId, channels);
-    const isChannelHandoff = conflicting.some(
-      (track) =>
-        track.active ||
-        !supportsNodeMotionPlayback(track.motion) ||
-        resolveNodeMotionPlayback(track.motion).mode !== "once" ||
-        resolveNodeMotionPlayback(track.motion).endBehavior !== "reset"
-    );
+    const isChannelHandoff = conflicting.some((track) => isTrackHoldingOrActive(track));
     const nextTrack = createRuntimeMotionTrack(
       nodeId,
       motionIndex,
@@ -1031,6 +1220,160 @@ export class ThreeEditorRuntime implements EditorRuntime {
       }
     );
     if (!nextTrack) return false;
+    this.#presentationTracks.set(trackKey, nextTrack);
+    this.invalidateRender();
+    return true;
+  }
+
+  #triggerPresentationGlbClipMotion(
+    nodeId: string,
+    motionIndex: number,
+    motion: GlbClipMotion,
+    object: Object3D,
+    node: SceneNode | undefined
+  ): boolean {
+    const clip = this.#resolveRuntimeGlbClip(nodeId, motion);
+    if (!clip) return false;
+
+    const trackKey = `${nodeId}\0glb-clip\0${motionIndex}`;
+    const existing = this.#presentationTracks.get(trackKey);
+    if (existing && existing.motionIndex === motionIndex) {
+      const hasReclaimableYielded = existing.glbClipTrack !== null &&
+        existing.glbClipTrack.bindings.some((binding) => {
+          const key = glbClipBindingKey(binding.targetObject, binding.channel);
+          if (!existing.glbClipTrack!.yieldedKeys.has(key)) return false;
+          return !(
+            isGlbClipTransformChannel(binding.channel) &&
+            binding.linkedNodeIds.some((linkedId) =>
+              this.#hasDataMappingForChannel(linkedId, binding.channel as NodeMotionPropertyChannel)
+            )
+          );
+        });
+      if (!hasReclaimableYielded) {
+        if (existing.active) return true;
+        if (!isMotionFinishedReset(existing.motion)) return true;
+      }
+      if (existing.glbClipTrack) {
+        this.#presentationGlbClips.disposeTrack(existing.glbClipTrack);
+      }
+      this.#presentationTracks.delete(trackKey);
+    }
+
+    const bindings = this.#presentationGlbClips.inspectBindings(object, clip);
+    const blockedKeys = new Set<string>();
+    for (const binding of bindings) {
+      if (
+        isGlbClipTransformChannel(binding.channel) &&
+        binding.linkedNodeIds.some((linkedId) => this.#hasDataMappingForChannel(linkedId, binding.channel as NodeMotionPropertyChannel))
+      ) {
+        blockedKeys.add(glbClipBindingKey(binding.targetObject, binding.channel));
+      }
+    }
+    const unblockedBindings = bindings.filter(
+      (binding) => !blockedKeys.has(glbClipBindingKey(binding.targetObject, binding.channel))
+    );
+    if (bindings.length > 0 && unblockedBindings.length === 0) {
+      return false;
+    }
+
+    const unblockedKeys = new Set(
+      unblockedBindings.map((binding) => glbClipBindingKey(binding.targetObject, binding.channel))
+    );
+    const handoffKeys = new Set<string>();
+
+    for (const [otherKey, otherTrack] of [...this.#presentationTracks]) {
+      if (otherTrack.motion.kind === "glb-clip" && otherTrack.glbClipTrack) {
+        const overlappingBindings = otherTrack.glbClipTrack.bindings.filter(
+          (binding) =>
+            !otherTrack.glbClipTrack!.yieldedKeys.has(glbClipBindingKey(binding.targetObject, binding.channel)) &&
+            unblockedKeys.has(glbClipBindingKey(binding.targetObject, binding.channel))
+        );
+        if (overlappingBindings.length === 0) continue;
+        const { remaining } = this.#presentationGlbClips.yieldChannels(
+          otherTrack.glbClipTrack,
+          (binding) => unblockedKeys.has(glbClipBindingKey(binding.targetObject, binding.channel))
+        );
+        if (isTrackHoldingOrActive(otherTrack)) {
+          for (const binding of overlappingBindings) {
+            handoffKeys.add(glbClipBindingKey(binding.targetObject, binding.channel));
+          }
+        }
+        if (!remaining) {
+          this.#presentationGlbClips.disposeTrack(otherTrack.glbClipTrack);
+          this.#presentationTracks.delete(otherKey);
+        }
+        continue;
+      }
+
+      const matchingChannels = otherTrack.channels.filter(
+        (channel) =>
+          (channel === "position" || channel === "rotation" || channel === "scale") &&
+          unblockedKeys.has(glbClipBindingKey(otherTrack.base.object, channel))
+      );
+      if (matchingChannels.length === 0) continue;
+
+      if (isTrackHoldingOrActive(otherTrack)) {
+        for (const channel of matchingChannels) {
+          if (channel === "position" || channel === "rotation" || channel === "scale") {
+            handoffKeys.add(glbClipBindingKey(otherTrack.base.object, channel));
+          }
+        }
+      }
+      const canYieldRotationOnly =
+        otherTrack.motion.kind === "path" &&
+        otherTrack.channels.includes("position") &&
+        !matchingChannels.includes("position") &&
+        matchingChannels.includes("rotation");
+      if (canYieldRotationOnly) {
+        otherTrack.rotationYielded = true;
+        otherTrack.channels = otherTrack.channels.filter((channel) => channel !== "rotation");
+      } else {
+        this.#presentationTracks.delete(otherKey);
+      }
+    }
+
+    const glbClipTrack = this.#presentationGlbClips.beginTrack({
+      nodeId,
+      motionIndex,
+      ownerRoot: object,
+      clip,
+      motion: cloneNodeMotion(motion) as GlbClipMotion,
+      isBlockedChannel: (targetObject, _linkedNodeIds, channel) =>
+        blockedKeys.has(glbClipBindingKey(targetObject, channel)),
+      isHandoffChannel: (targetObject, _linkedNodeIds, channel) =>
+        handoffKeys.has(glbClipBindingKey(targetObject, channel)),
+      getExistingBase: (linkedNodeIds) => {
+        for (const linkedId of linkedNodeIds) {
+          const existingBase = this.#presentationNodeBases.get(linkedId);
+          if (existingBase) return existingBase;
+        }
+        return undefined;
+      }
+    });
+    if (!glbClipTrack) return false;
+
+    let base = this.#presentationNodeBases.get(nodeId);
+    if (!base) {
+      base = createRuntimeNodeMotionBase(nodeId, object, this.#presentationGlbClips.getOriginalState(object));
+      this.#presentationNodeBases.set(nodeId, base);
+    }
+    const nextTrack = createRuntimeMotionTrack(
+      nodeId,
+      motionIndex,
+      base,
+      motion,
+      {
+        materials: this.#presentationMaterials,
+        objects: this.projector.objects,
+        isChannelHandoff: handoffKeys.size > 0,
+        node,
+        glbClipTrack
+      }
+    );
+    if (!nextTrack) {
+      this.#presentationGlbClips.disposeTrack(glbClipTrack);
+      return false;
+    }
     this.#presentationTracks.set(trackKey, nextTrack);
     this.invalidateRender();
     return true;
@@ -1110,6 +1453,7 @@ export class ThreeEditorRuntime implements EditorRuntime {
   }
 
   #restorePresentationMotions(): void {
+    this.#presentationGlbClips.restoreAll();
     for (const base of this.#presentationNodeBases.values()) {
       base.object.position.copy(base.basePosition);
       base.object.quaternion.copy(base.baseQuaternion);
@@ -1199,7 +1543,7 @@ export class ThreeEditorRuntime implements EditorRuntime {
   }
 
   getProblems(): Problem[] {
-    return [...this.projector.problems, ...this.#dataDisplayProblems];
+    return [...this.projector.problems, ...this.#dataDisplayProblems, ...this.#motionClipProblems];
   }
 
   subscribeProblems(subscriber: RuntimeProblemSubscriber): Unsubscribe {
@@ -1252,14 +1596,27 @@ export class ThreeEditorRuntime implements EditorRuntime {
       const preview = this.#motionPreview;
       let continueMotion = false;
       if (preview) {
-        const stepped = stepMotionTracks(preview.tracks, time, this.#previewMaterials, this.projector.objects);
+        const stepped = stepMotionTracks(
+          preview.tracks,
+          time,
+          this.#previewMaterials,
+          this.#previewGlbClips,
+          this.projector.objects
+        );
         continueMotion = stepped.continueMotion;
         if (stepped.updatedObjects.size > 0) {
           this.#syncSelectionVisuals();
           this.#syncRendererShadowMap();
         }
       } else if (this.#presentationTracks.size > 0) {
-        const stepped = stepMotionTracks(this.#presentationTracks.values(), time, this.#presentationMaterials, this.projector.objects);
+        const stepped = stepMotionTracks(
+          this.#presentationTracks.values(),
+          time,
+          this.#presentationMaterials,
+          this.#presentationGlbClips,
+          this.projector.objects,
+          this.#presentationNodeBases
+        );
         continueMotion = stepped.continueMotion;
         if (stepped.updatedObjects.size > 0) {
           this.#syncRendererShadowMap();
@@ -1866,11 +2223,64 @@ function orderConstraintTracks(
   return ordered;
 }
 
+function resolveLoadedAnimationClip(
+  clips: readonly AnimationClip[],
+  ref: Pick<GlbClipMotion, "clipName" | "clipIndex">
+): AnimationClip | null {
+  if (clips.length === 0) return null;
+  const descriptors = clips.map((clip, index) => ({
+    index,
+    ...(clip.name ? { name: clip.name } : {}),
+    clip
+  }));
+  return resolveGlbAnimationClip(descriptors, ref)?.clip ?? null;
+}
+
+function isMotionFinishedReset(motion: NodeMotion): boolean {
+  if (supportsNodeMotionPlayback(motion)) {
+    const playback = resolveNodeMotionPlayback(motion);
+    return playback.mode === "once" && playback.endBehavior === "reset";
+  }
+  if (motion.kind === "glb-clip") {
+    const playback = resolveNodeMotionPlayback(motion);
+    const finite = playback.mode === "once" || motion.repetitions !== undefined;
+    return finite && playback.endBehavior === "reset";
+  }
+  return false;
+}
+
+function isTrackHoldingOrActive(track: RuntimeMotionTrack): boolean {
+  return track.active || !isMotionFinishedReset(track.motion);
+}
+
+function syncGlbClipBoundBases(
+  ownedBindings: readonly { targetObject: Object3D; channel: string; linkedNodeIds: readonly string[] }[],
+  bases: ReadonlyMap<string, RuntimeNodeMotionBase> | undefined
+): void {
+  if (!bases || bases.size === 0) return;
+  for (const binding of ownedBindings) {
+    for (const linkedId of binding.linkedNodeIds) {
+      const base = bases.get(linkedId);
+      if (!base || base.object !== binding.targetObject) continue;
+      if (binding.channel === "position") {
+        base.currentAnimatedPosition.copy(binding.targetObject.position);
+      } else if (binding.channel === "rotation") {
+        base.currentAxisRotation = null;
+      } else if (binding.channel === "scale") {
+        const bx = Math.abs(base.baseScale.x) > 1e-9 ? binding.targetObject.scale.x / base.baseScale.x : 1;
+        base.currentScaleFactor = Math.max(0, bx);
+      }
+    }
+  }
+}
+
 function stepMotionTracks(
   tracks: Iterable<RuntimeMotionTrack>,
   time: number,
   materials: NodeMotionMaterialController,
-  objects: ThreeEditorRuntime["projector"]["objects"]
+  glbClips: NodeMotionGlbClipController,
+  objects: ThreeEditorRuntime["projector"]["objects"],
+  bases?: ReadonlyMap<string, RuntimeNodeMotionBase>
 ): { continueMotion: boolean; updatedObjects: Set<Object3D> } {
   let continueMotion = false;
   const updatedObjects = new Set<Object3D>();
@@ -1884,6 +2294,19 @@ function stepMotionTracks(
       continue;
     }
     track.firstFrame ??= time;
+    if (track.motion.kind === "glb-clip" && track.glbClipTrack) {
+      const elapsedMs = Math.max(0, time - track.firstFrame);
+      const stepped = glbClips.applyFrame(track.glbClipTrack, elapsedMs);
+      track.active = stepped.active;
+      track.lastFrame = time;
+      for (const updated of stepped.updatedObjects) {
+        primaryUpdated.add(updated);
+        updatedObjects.add(updated);
+      }
+      syncGlbClipBoundBases(stepped.ownedBindings, bases);
+      if (track.active) continueMotion = true;
+      continue;
+    }
     track.active = applyNodeMotionFrame(track, time, materials, objects);
     track.lastFrame = time;
     if (track.motion.kind !== "material-transition") {
@@ -1911,15 +2334,25 @@ function stepMotionTracks(
   return { continueMotion, updatedObjects };
 }
 
-function createRuntimeNodeMotionBase(nodeId: string, object: Object3D): RuntimeNodeMotionBase {
+function createRuntimeNodeMotionBase(
+  nodeId: string,
+  object: Object3D,
+  savedOriginal?: { position: Vector3; quaternion: Quaternion; scale: Vector3 }
+): RuntimeNodeMotionBase {
+  const basePosition = (savedOriginal?.position ?? object.position).clone();
+  const baseQuaternion = (savedOriginal?.quaternion ?? object.quaternion).clone();
+  const baseScale = (savedOriginal?.scale ?? object.scale).clone();
+  const currentScaleFactor = savedOriginal && Math.abs(baseScale.x) > 1e-9
+    ? Math.max(0, object.scale.x / baseScale.x)
+    : 1;
   return {
     nodeId,
     object,
-    basePosition: object.position.clone(),
-    baseQuaternion: object.quaternion.clone(),
-    baseScale: object.scale.clone(),
+    basePosition,
+    baseQuaternion,
+    baseScale,
     currentAnimatedPosition: object.position.clone(),
-    currentScaleFactor: 1,
+    currentScaleFactor,
     currentScaleLocalPivot: new Vector3(0, 0, 0),
     currentScaleLocalOffset: new Vector3(0, 0, 0),
     currentAxisRotation: null
@@ -1943,6 +2376,7 @@ interface CreateRuntimeMotionTrackOptions {
   isChannelHandoff: boolean;
   node?: SceneNode;
   rotationYielded?: boolean;
+  glbClipTrack?: ActiveGlbClipTrack | null;
 }
 
 const TEMP_PATH_QUATERNION = new Quaternion();
@@ -2071,8 +2505,11 @@ function createRuntimeMotionTrack(
   let pathHandoffOffset: Vector3 | null = null;
   let pathHandoffRotation = false;
   let materialTrack: ActiveMaterialMotionTrack | null = null;
+  const glbClipTrack = options.glbClipTrack ?? null;
 
-  if (cloned.kind === "data-mapping") {
+  if (cloned.kind === "glb-clip") {
+    if (!glbClipTrack) return null;
+  } else if (cloned.kind === "data-mapping") {
     if (cloned.property === "path-progress") {
       const resolved = resolveNodeMotionPathTarget(options.node, cloned.pathMotionId);
       if (!resolved) return null;
@@ -2131,6 +2568,7 @@ function createRuntimeMotionTrack(
     pathHandoffRotation,
     rotationYielded,
     materialTrack,
+    glbClipTrack,
     firstFrame: null,
     lastFrame: null,
     active: true
@@ -2146,6 +2584,9 @@ function applyNodeMotionFrame(
 ): boolean {
   const start = track.firstFrame ?? time;
   const elapsedMs = Math.max(0, time - start);
+  if (track.motion.kind === "glb-clip") {
+    return false;
+  }
   if (isTargetConstraintMotion(track.motion)) {
     const targetObject = track.motion.targetNodeId ? objects.get(track.motion.targetNodeId) : undefined;
     if (!targetObject) {

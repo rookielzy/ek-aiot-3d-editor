@@ -1,8 +1,12 @@
 import { createDisplayMessageDescriptor } from "../i18n/display-messages";
 import type { JsonValue } from "../snapshot/json";
 import {
+  formatGlbClipRef,
   getNodeMotionDataBindingRef,
   getNodeMotions,
+  hasGlbImportManifestInSnapshot,
+  isGlbClipMotion,
+  isNodeMotionClipResolvedInSnapshot,
   isNodeMotionFollowTargetResolved,
   isNumericOnlyDataOperator,
   isTargetConstraintMotion,
@@ -63,6 +67,11 @@ const CONFIG_PROBLEM_CODES = {
   "config-motion-target-missing": {
     title: "Motion references a missing target object",
     detail: "Motion on node {nodeId} references target {targetNodeId}, which is currently unavailable.",
+    severity: "error"
+  },
+  "config-motion-clip-missing": {
+    title: "Motion references a missing GLB animation clip",
+    detail: "Motion on node {nodeId} references GLB animation clip {clipRef}, which is not available in the current asset.",
     severity: "error"
   }
 } as const;
@@ -186,7 +195,7 @@ export function inspectNodeMotionDataConfig(
  * unloaded model are recoverable and deliberately absent here.
  */
 export function buildDataConfigProblems(
-  snapshot: Pick<SceneSnapshot, "nodes" | "dataSources">
+  snapshot: Pick<SceneSnapshot, "nodes" | "dataSources"> & Partial<Pick<SceneSnapshot, "objects" | "assets">>
 ): Problem[] {
   const problems: Problem[] = [];
   const queries = snapshot.dataSources.queries;
@@ -250,6 +259,21 @@ export function buildDataConfigProblems(
             motionIndex
           },
           `data:config:motion:${node.id}:${motionIndex}:config-motion-target-missing`
+        ));
+      }
+      if (isGlbClipMotion(motion) && hasGlbImportManifestInSnapshot(snapshot, node.id) && !isNodeMotionClipResolvedInSnapshot(snapshot, node.id, motion)) {
+        const target = motionConfigTarget(node, null, null, null);
+        const assetId = node.kind === "object" ? snapshot.objects?.[node.objectId]?.asset.id : undefined;
+        problems.push(createConfigProblem(
+          "config-motion-clip-missing",
+          target,
+          {
+            nodeId: node.id,
+            clipRef: formatGlbClipRef(motion),
+            motionIndex
+          },
+          `data:config:motion:${node.id}:${motionIndex}:config-motion-clip-missing`,
+          assetId
         ));
       }
       const inspection = inspectNodeMotionDataConfig(snapshot, node.id, motion);
@@ -341,7 +365,7 @@ function motionConfigTarget(
  * only a reconnect that keeps the configuration editable.
  */
 export function classifyDataConfigProblems(
-  snapshot: Pick<SceneSnapshot, "nodes" | "dataSources">,
+  snapshot: Pick<SceneSnapshot, "nodes" | "dataSources"> & Partial<Pick<SceneSnapshot, "objects" | "assets">>,
   credentials: readonly DataCredentialDescriptor[]
 ): DataRestoreOutcome {
   const configProblems = buildDataConfigProblems(snapshot);
@@ -363,7 +387,8 @@ function createConfigProblem(
   code: DataConfigProblemCode,
   target: ProblemTarget,
   values: Record<string, JsonValue>,
-  explicitId?: string
+  explicitId?: string,
+  assetId?: string
 ): Problem {
   const definition = CONFIG_PROBLEM_CODES[code];
   const message = formatDetail(definition.detail, values);
@@ -380,6 +405,7 @@ function createConfigProblem(
     target,
     message,
     objectId,
+    ...(assetId ? { assetId } : {}),
     recoverability: "user-action" as const,
     display: Object.freeze({
       title: definition.title,

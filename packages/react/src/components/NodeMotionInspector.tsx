@@ -1,6 +1,6 @@
-import { useId, useLayoutEffect, useState } from "react";
+import { useId, useLayoutEffect, useState, useSyncExternalStore } from "react";
 import {
-  addPathMotionWaypoint, buildNodeMotionFields, createNodeMotionForNode, getAvailableNodeMotionKindActions, getNodeMotionDataProblemKey, getNodeMotionFieldProblemKey, getNodeMotions, getNodeMotionTitleKey, isNodeMotionPathMissing, isNodeMotionTargetMissing, isNodeMotionTriggerTargetMissing, removePathMotionWaypoint, resolveNodeMotionPreviewStates, updateNodeMotionField, updatePathMotionWaypoint,
+  addPathMotionWaypoint, buildNodeMotionFields, createNodeMotionForNode, getAvailableGlbAnimationClips, getAvailableNodeMotionKindActions, getNodeMotionDataProblemKey, getNodeMotionFieldProblemKey, getNodeMotionPreviewStatusKey, getNodeMotions, getNodeMotionTitleKey, isNodeMotionClipMissing, isNodeMotionPathMissing, isNodeMotionTargetMissing, isNodeMotionTriggerTargetMissing, removePathMotionWaypoint, resolveNodeMotionPreviewStates, updateNodeMotionField, updatePathMotionWaypoint,
   type Editor, type EditorRuntime, type NodeMotion, type NodeMotionFieldId, type NodeMotionKind, type NodeMotionPreviewState, type SceneSnapshot
 } from "@ek-aiot/3d-editor-core";
 import { InspectorFieldControl } from "./InspectorFieldControl";
@@ -24,8 +24,14 @@ export function NodeMotionInspector({ editor, snapshot, runtime, nodeId, motions
   const [invalidTarget, setInvalidTarget] = useState<{ index: number; field: NodeMotionFieldId } | null>(null);
   const [invalidWaypoint, setInvalidWaypoint] = useState<{ index: number; waypointIndex: number; axisIndex: number } | null>(null);
   const [editFailed, setEditFailed] = useState(false);
+  useSyncExternalStore(
+    (notify) => runtime?.subscribeProjection?.(notify) ?? (() => {}),
+    () => runtime?.getGlbAnimationClips?.(nodeId).map((clip) => `${clip.id}:${clip.name ?? ""}`).join("|") ?? "",
+    () => ""
+  );
   const { playing, allPlaying, items: previewItems } = resolveNodeMotionPreviewStates(runtime, nodeId, motions, state);
   const kindActions = getAvailableNodeMotionKindActions(snapshot, nodeId);
+  const glbClips = getAvailableGlbAnimationClips(snapshot, nodeId, runtime);
   useLayoutEffect(() => () => runtime?.stopNodeMotionPreview?.(), [runtime]);
 
   function save(next: readonly NodeMotion[]) {
@@ -41,7 +47,7 @@ export function NodeMotionInspector({ editor, snapshot, runtime, nodeId, motions
   function add(kind: NodeMotionKind) {
     const latest = editor.getSnapshot();
     const current = getNodeMotions(latest.nodes[nodeId]);
-    return save([...current, createNodeMotionForNode(kind, latest, nodeId)]);
+    return save([...current, createNodeMotionForNode(kind, latest, nodeId, { runtime })]);
   }
 
   function remove(index: number) {
@@ -54,7 +60,7 @@ export function NodeMotionInspector({ editor, snapshot, runtime, nodeId, motions
     const currentList = getNodeMotions(latest.nodes[nodeId]);
     const current = currentList[index];
     if (!current) return false;
-    const next = updateNodeMotionField(current, field, input, { nodeId, snapshot: latest });
+    const next = updateNodeMotionField(current, field, input, { nodeId, snapshot: latest, runtime });
     setInvalidTarget(next ? null : { index, field });
     if (next === null) return false;
     return save(currentList.map((entry, entryIndex) => entryIndex === index ? next : entry));
@@ -92,12 +98,14 @@ export function NodeMotionInspector({ editor, snapshot, runtime, nodeId, motions
         <div className="ek-motion-list">
           {motions.map((motion, index) => {
             const { itemState, itemPlaying } = previewItems[index]!;
-            const fields = buildNodeMotionFields(motion, playing ? "playing" : itemState, { snapshot, nodeId });
+            const fields = buildNodeMotionFields(motion, playing ? "playing" : itemState, { snapshot, nodeId, runtime, glbClips });
             const fieldError = invalidTarget?.index === index ? invalidTarget.field : null;
             const waypointError = invalidWaypoint?.index === index ? invalidWaypoint : null;
             const dataProblemKey = getNodeMotionDataProblemKey(snapshot, nodeId, motion);
             const pathMissing = isNodeMotionPathMissing(snapshot, nodeId, motion);
             const targetMissing = isNodeMotionTargetMissing(snapshot, nodeId, motion);
+            const clipMissing = isNodeMotionClipMissing(snapshot, nodeId, motion, runtime);
+            const previewStatusKey = getNodeMotionPreviewStatusKey(playing, itemState, { pathMissing, targetMissing, clipMissing });
             return (
               <article key={motion.id ?? `${index}:${motion.kind}`} className="ek-motion-item" data-motion-index={index}>
                 <header className="ek-inspector-section__header">
@@ -172,8 +180,8 @@ export function NodeMotionInspector({ editor, snapshot, runtime, nodeId, motions
                     {i18n.t("inspector.motion.remove")}
                   </button>
                 </div>
-                {!playing && itemState !== "ready" && !(itemState === "path-missing" && pathMissing) && !(itemState === "target-missing" && targetMissing) ? (
-                  <p className="ek-inspector-warning" role="status">{i18n.t(`inspector.motion.${itemState}`)}</p>
+                {previewStatusKey ? (
+                  <p className="ek-inspector-warning" role="status">{i18n.t(previewStatusKey)}</p>
                 ) : null}
                 {isNodeMotionTriggerTargetMissing(snapshot, motion) ? (
                   <p className="ek-inspector-warning" role="status">{i18n.t("inspector.motion.trigger-target-missing")}</p>
@@ -183,6 +191,9 @@ export function NodeMotionInspector({ editor, snapshot, runtime, nodeId, motions
                 ) : null}
                 {targetMissing ? (
                   <p className="ek-inspector-warning" role="status">{i18n.t("inspector.motion.target-missing")}</p>
+                ) : null}
+                {clipMissing ? (
+                  <p className="ek-inspector-warning" role="status">{i18n.t("inspector.motion.clip-missing")}</p>
                 ) : null}
                 {dataProblemKey ? (
                   <p className="ek-inspector-warning" role="status">{i18n.t(dataProblemKey)}</p>

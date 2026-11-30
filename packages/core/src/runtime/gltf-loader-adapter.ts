@@ -63,14 +63,17 @@ export class ThreeGltfLoaderAdapter implements GltfLoaderAdapter {
       await configureGltfLoader(loader, this.#options.decoders);
 
       const gltf = await loadGltfWithLoader(loader, resolved);
+      const animations = Array.isArray(gltf.animations) ? [...gltf.animations] : [];
       const manifest = createGlbImportManifest({
         gltf,
         scene: gltf.scene,
+        animations,
         resolved,
         supportedExtensions: this.#options.supportedExtensions
       });
       return {
         scene: gltf.scene,
+        animations,
         manifest,
         diagnostics: manifest.diagnostics
       };

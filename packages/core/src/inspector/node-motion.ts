@@ -6,10 +6,16 @@ import {
   createDefaultMaterialTransitionMotion,
   createDefaultNodeMotion,
   DEFAULT_NODE_MOTION_DATA_TRIGGER,
+  formatGlbClipRef,
   getCompatibleLookAtForwardAxes,
+  getGlbAnimationClipsFromSnapshot,
   getNodeMotions,
+  hasGlbImportManifestInSnapshot,
   isCompatibleLookAtForwardAxis,
   isNodeMotionAxis,
+  isNodeMotionClipRepetitions,
+  isNodeMotionClipResolvedInSnapshot,
+  isNodeMotionClipSpeed,
   isNodeMotionDataMappingProperty,
   isNodeMotionDataOperator,
   isNodeMotionDamping,
@@ -54,6 +60,7 @@ import {
   NODE_MOTION_PLAYBACK_MODES,
   NODE_MOTION_SCALE_ORIGINS,
   NODE_MOTION_TRIGGER_KINDS,
+  resolveGlbAnimationClip,
   resolveNodeMotionDataSourceNodeId,
   resolveNodeMotionPathTarget,
   resolveNodeMotionPlayback,
@@ -65,6 +72,8 @@ import {
   type BoundedNodeMotion,
   type DataMappingMotion,
   type FollowMotion,
+  type GlbAnimationClipInfo,
+  type GlbClipMotion,
   type LookAtMotion,
   type NodeMotion,
   type NodeMotionDataConditionTrigger,
@@ -119,6 +128,9 @@ export type NodeMotionFieldId =
   | "motion.offsetZ"
   | "motion.lookAtAxis"
   | "motion.damping"
+  | "motion.clip"
+  | "motion.clipSpeed"
+  | "motion.repetitions"
   | "motion.playbackMode"
   | "motion.delay"
   | "motion.endBehavior"
@@ -139,6 +151,8 @@ export type NodeMotionFieldId =
 export interface BuildNodeMotionFieldsOptions {
   snapshot?: SceneSnapshot;
   nodeId?: string;
+  runtime?: EditorRuntime | null;
+  glbClips?: readonly GlbAnimationClipInfo[];
 }
 
 export const NODE_MOTION_KIND_ACTIONS = [
@@ -151,15 +165,45 @@ export const NODE_MOTION_KIND_ACTIONS = [
   { kind: "path", titleKey: "inspector.motion.path", addKey: "inspector.motion.addPath" },
   { kind: "follow", titleKey: "inspector.motion.follow", addKey: "inspector.motion.addFollow" },
   { kind: "look-at", titleKey: "inspector.motion.lookAt", addKey: "inspector.motion.addLookAt" },
+  { kind: "glb-clip", titleKey: "inspector.motion.glbClip", addKey: "inspector.motion.addGlbClip" },
   { kind: "data-mapping", titleKey: "inspector.motion.dataMapping", addKey: "inspector.motion.addDataMapping" }
 ] as const;
+
+export function getAvailableGlbAnimationClips(
+  snapshot: SceneSnapshot | undefined,
+  nodeId: string | undefined,
+  runtime?: EditorRuntime | null,
+  explicitClips?: readonly GlbAnimationClipInfo[]
+): readonly GlbAnimationClipInfo[] {
+  if (explicitClips !== undefined) return explicitClips;
+  if (runtime?.getGlbAnimationClips && nodeId) {
+    return runtime.getGlbAnimationClips(nodeId);
+  }
+  if (snapshot && nodeId) {
+    return getGlbAnimationClipsFromSnapshot(snapshot, nodeId);
+  }
+  return [];
+}
 
 export function createNodeMotionForNode(
   kind: NodeMotionKind,
   snapshot?: SceneSnapshot,
-  nodeId?: string
+  nodeId?: string,
+  options?: { runtime?: EditorRuntime | null; glbClips?: readonly GlbAnimationClipInfo[] }
 ): NodeMotion {
   const base = createDefaultNodeMotion(kind);
+  if (kind === "glb-clip") {
+    const clips = getAvailableGlbAnimationClips(snapshot, nodeId, options?.runtime, options?.glbClips);
+    const first = clips[0];
+    if (first) {
+      return {
+        ...(base as GlbClipMotion),
+        ...(first.name ? { clipName: first.name } : {}),
+        clipIndex: first.index
+      };
+    }
+    return base;
+  }
   if (isTargetConstraintMotion(base) && snapshot && nodeId) {
     const defaultTarget = Object.values(snapshot.nodes).find((candidate) =>
       isNodeMotionFollowTargetResolved(snapshot, nodeId, candidate.id)
@@ -410,6 +454,49 @@ export function buildNodeMotionFields(
       ...triggerFields
     ];
   }
+  if (motion.kind === "glb-clip") {
+    const clips = getAvailableGlbAnimationClips(options?.snapshot, options?.nodeId, options?.runtime, options?.glbClips);
+    const resolvedClip = resolveGlbAnimationClip(clips, motion);
+    const playback = resolveNodeMotionPlayback(motion);
+    const clipValue = resolvedClip
+      ? resolvedClip.id
+      : (motion.clipName !== undefined || motion.clipIndex !== undefined)
+        ? `missing:${formatGlbClipRef(motion)}`
+        : "";
+    const clipOptions = buildGlbClipOptions(clips, motion, resolvedClip, clipValue);
+    return [
+      kindField,
+      {
+        ...selectField("motion.clip", "Animation clip", clipValue, clipOptions, locked),
+        id: "motion.clip" as const
+      },
+      {
+        ...numberField("motion.clipSpeed", "Playback speed", motion.speed, { disabled: locked, min: 0.1, step: 0.1 }),
+        id: "motion.clipSpeed" as const
+      },
+      {
+        ...selectField("motion.playbackMode", "Playback", playback.mode, NODE_MOTION_PLAYBACK_MODES.map(motionPlaybackModeOption), locked),
+        id: "motion.playbackMode" as const
+      },
+      ...(playback.mode === "loop" || playback.mode === "ping-pong"
+        ? [{
+          ...numberField("motion.repetitions", "Loop count (0 = infinite)", motion.repetitions ?? 0, { disabled: locked, min: 0, step: 1 }),
+          id: "motion.repetitions" as const
+        }]
+        : []),
+      {
+        ...numberField("motion.delay", "Start delay (s)", playback.delaySeconds, { disabled: locked, min: 0, step: 0.1 }),
+        id: "motion.delay" as const
+      },
+      ...(playback.mode === "once" || motion.repetitions !== undefined
+        ? [{
+          ...selectField("motion.endBehavior", "End behavior", playback.endBehavior, NODE_MOTION_END_BEHAVIORS.map(motionEndBehaviorOption), locked),
+          id: "motion.endBehavior" as const
+        }]
+        : []),
+      ...triggerFields
+    ];
+  }
   if (isTargetConstraintMotion(motion)) {
     const targetField = {
       ...selectField(
@@ -491,12 +578,12 @@ export function updateNodeMotionField(
   motion: NodeMotion,
   field: NodeMotionFieldId,
   input: string,
-  options?: { nodeId?: string; snapshot?: SceneSnapshot }
+  options?: BuildNodeMotionFieldsOptions
 ): NodeMotion | null {
   if (field === "motion.kind") {
     if (!isNodeMotionKind(input)) return null;
     if (input === motion.kind) return motion;
-    const next = createNodeMotionForNode(input, options?.snapshot, options?.nodeId);
+    const next = createNodeMotionForNode(input, options?.snapshot, options?.nodeId, options);
     return motion.id !== undefined ? { ...next, id: motion.id } : next;
   }
   if (motion.kind === "data-mapping") {
@@ -637,6 +724,67 @@ export function updateNodeMotionField(
     }
     if (field === "motion.duration") {
       return isNodeMotionDuration(value) ? { ...motion, durationSeconds: value } : null;
+    }
+    return null;
+  }
+  if (motion.kind === "glb-clip") {
+    if (field === "motion.clip") {
+      if (input === "") {
+        const next: GlbClipMotion = { ...motion };
+        delete next.clipName;
+        delete next.clipIndex;
+        return next;
+      }
+      const clips = getAvailableGlbAnimationClips(options?.snapshot, options?.nodeId, options?.runtime, options?.glbClips);
+      const matched = clips.find((clip) => clip.id === input);
+      if (matched) {
+        const next: GlbClipMotion = { ...motion, clipIndex: matched.index };
+        if (matched.name) next.clipName = matched.name;
+        else delete next.clipName;
+        return next;
+      }
+      const indexMatch = /^animations\/(\d+)$/.exec(input);
+      if (indexMatch) {
+        const next: GlbClipMotion = { ...motion, clipIndex: Number(indexMatch[1]) };
+        delete next.clipName;
+        return next;
+      }
+      return null;
+    }
+    if (field === "motion.playbackMode") {
+      if (!isNodeMotionPlaybackMode(input)) return null;
+      const next = patchNodeMotionPlayback(motion, { mode: input });
+      if (input === "once") {
+        const stripped: GlbClipMotion = { ...next };
+        delete stripped.repetitions;
+        return stripped;
+      }
+      return next;
+    }
+    if (field === "motion.endBehavior") {
+      return isNodeMotionEndBehavior(input) ? patchNodeMotionPlayback(motion, { endBehavior: input }) : null;
+    }
+    if (field === "motion.delay") {
+      if (input.trim() === "") return null;
+      const delaySeconds = Number(input);
+      return isNodeMotionDelay(delaySeconds) ? patchNodeMotionPlayback(motion, { delaySeconds }) : null;
+    }
+    if (field === "motion.clipSpeed") {
+      if (input.trim() === "") return null;
+      const speed = Number(input);
+      return isNodeMotionClipSpeed(speed) ? { ...motion, speed } : null;
+    }
+    if (field === "motion.repetitions") {
+      const playback = resolveNodeMotionPlayback(motion);
+      if (playback.mode === "once" || input.trim() === "") return null;
+      const count = Number(input);
+      if (count === 0) {
+        if (motion.repetitions === undefined) return motion;
+        const next: GlbClipMotion = { ...motion };
+        delete next.repetitions;
+        return next;
+      }
+      return isNodeMotionClipRepetitions(count) ? { ...motion, repetitions: count } : null;
     }
     return null;
   }
@@ -794,6 +942,26 @@ export function isNodeMotionTargetMissing(
   return !isNodeMotionFollowTargetResolved(snapshot, nodeId, motion.targetNodeId);
 }
 
+export function isNodeMotionClipMissing(
+  snapshot: SceneSnapshot,
+  nodeId: string,
+  motion: NodeMotion | undefined,
+  runtime?: EditorRuntime | null
+): boolean {
+  if (!motion || motion.kind !== "glb-clip") {
+    return false;
+  }
+  const runtimeState = runtime?.getNodeMotionPreviewState?.(nodeId);
+  if (runtimeState && runtimeState !== "unavailable" && runtimeState !== "loading" && runtimeState !== "asset-unavailable") {
+    const runtimeClips = runtime?.getGlbAnimationClips?.(nodeId) ?? [];
+    return resolveGlbAnimationClip(runtimeClips, motion) === null;
+  }
+  if (hasGlbImportManifestInSnapshot(snapshot, nodeId)) {
+    return !isNodeMotionClipResolvedInSnapshot(snapshot, nodeId, motion);
+  }
+  return false;
+}
+
 export function getNodeMotionFieldProblemKey(field: NodeMotionFieldId, motion?: NodeMotion) {
   if (field === "motion.distance") {
     return motion?.kind === "one-way-translation"
@@ -812,6 +980,8 @@ export function getNodeMotionFieldProblemKey(field: NodeMotionFieldId, motion?: 
   if (field === "motion.offsetX" || field === "motion.offsetY" || field === "motion.offsetZ") return "inspector.motion.invalidOffset" as const;
   if (field === "motion.damping") return "inspector.motion.invalidDamping" as const;
   if (field === "motion.targetNode") return "inspector.motion.invalidTargetNode" as const;
+  if (field === "motion.clipSpeed") return "inspector.motion.invalidClipSpeed" as const;
+  if (field === "motion.repetitions") return "inspector.motion.invalidRepetitions" as const;
   if (field === "motion.inputMin" || field === "motion.inputMax") return "inspector.motion.invalidDataRange" as const;
   if (field === "motion.outputMin" || field === "motion.outputMax") return "inspector.motion.invalidDataOutput" as const;
   if (field === "motion.dataValue") return "inspector.motion.invalidDataValue" as const;
@@ -834,10 +1004,22 @@ export function getNodeMotionDataProblemKey(
   return "inspector.motion.data-field-type-mismatch" as const;
 }
 
-function patchNodeMotionPlayback(
-  motion: BoundedNodeMotion,
+export function getNodeMotionPreviewStatusKey(
+  playing: boolean,
+  itemState: NodeMotionPreviewState,
+  inlineWarnings: { pathMissing: boolean; targetMissing: boolean; clipMissing: boolean }
+): `inspector.motion.${Exclude<NodeMotionPreviewState, "ready" | "playing">}` | null {
+  if (playing || itemState === "ready" || itemState === "playing") return null;
+  if (itemState === "path-missing" && inlineWarnings.pathMissing) return null;
+  if (itemState === "target-missing" && inlineWarnings.targetMissing) return null;
+  if (itemState === "clip-missing" && inlineWarnings.clipMissing) return null;
+  return `inspector.motion.${itemState}`;
+}
+
+function patchNodeMotionPlayback<T extends BoundedNodeMotion | GlbClipMotion>(
+  motion: T,
   patch: Partial<NodeMotionPlayback>
-): BoundedNodeMotion {
+): T {
   const current = resolveNodeMotionPlayback(motion);
   const next: NodeMotionPlayback = { ...current, ...patch };
   if (
@@ -849,6 +1031,50 @@ function patchNodeMotionPlayback(
     return motion;
   }
   return { ...motion, playback: next };
+}
+
+function buildGlbClipOptions(
+  clips: readonly GlbAnimationClipInfo[],
+  motion: GlbClipMotion,
+  resolvedClip: GlbAnimationClipInfo | null,
+  clipValue: string
+) {
+  const options: {
+    value: string;
+    label: string;
+    labelDescriptor?: ReturnType<typeof createDisplayMessageDescriptor>;
+  }[] = [];
+  if (clips.length === 0 || clipValue === "") {
+    options.push({
+      value: "",
+      label: "Select animation clip",
+      labelDescriptor: createDisplayMessageDescriptor({
+        namespace: "inspector",
+        path: "option.motion.clip.none",
+        field: "label",
+        fallback: "Select animation clip"
+      })
+    });
+  }
+  const nameCounts = new Map<string, number>();
+  for (const clip of clips) {
+    if (clip.name) {
+      nameCounts.set(clip.name, (nameCounts.get(clip.name) ?? 0) + 1);
+    }
+  }
+  for (const clip of clips) {
+    const label = clip.name
+      ? ((nameCounts.get(clip.name) ?? 0) > 1 ? `${clip.name} (#${clip.index + 1})` : clip.name)
+      : `Clip #${clip.index + 1}`;
+    options.push({ value: clip.id, label });
+  }
+  if (!resolvedClip && clipValue.startsWith("missing:")) {
+    options.push({
+      value: clipValue,
+      label: formatGlbClipRef(motion)
+    });
+  }
+  return options;
 }
 
 export function isNodeMotionTriggerTargetMissing(snapshot: SceneSnapshot, motion: NodeMotion | undefined): boolean {
@@ -1506,6 +1732,7 @@ function motionKindOption(kind: NodeMotionKind) {
     path: "Path motion",
     follow: "Follow target",
     "look-at": "Look at target",
+    "glb-clip": "GLB animation clip",
     "data-mapping": "Real-time mapping"
   };
   return motionDescriptorOption("kind", kind, labels[kind], "kind");
@@ -1602,6 +1829,7 @@ export const NODE_MOTION_INSPECTOR_MESSAGES = {
     "inspector.motion.addPath": "Add path motion",
     "inspector.motion.addFollow": "Add follow target",
     "inspector.motion.addLookAt": "Add look-at target",
+    "inspector.motion.addGlbClip": "Add GLB animation clip",
     "inspector.motion.addDataMapping": "Add real-time mapping",
     "inspector.motion.spin": "Continuous spin",
     "inspector.motion.pingPong": "Ping-pong translation",
@@ -1612,6 +1840,7 @@ export const NODE_MOTION_INSPECTOR_MESSAGES = {
     "inspector.motion.path": "Path motion",
     "inspector.motion.follow": "Follow target",
     "inspector.motion.lookAt": "Look at target",
+    "inspector.motion.glbClip": "GLB animation clip",
     "inspector.motion.dataMapping": "Real-time mapping",
     "inspector.motion.waypoints": "Waypoints",
     "inspector.motion.addWaypoint": "Add waypoint",
@@ -1630,6 +1859,7 @@ export const NODE_MOTION_INSPECTOR_MESSAGES = {
     "inspector.motion.material-unsupported": "This object has no compatible mesh material for the selected material transition.",
     "inspector.motion.path-missing": "The referenced path motion is missing. Add a path motion on this object or choose another path.",
     "inspector.motion.target-missing": "The referenced target object is currently unavailable. Restore it or choose another target.",
+    "inspector.motion.clip-missing": "The referenced GLB animation clip is unavailable in the current model. Restore the asset or choose another clip.",
     "inspector.motion.trigger-target-missing": "The configured trigger object is missing. Choose another object or restore it.",
     "inspector.motion.data-binding-missing": "The referenced device data binding is missing. Bind the object or choose another data source.",
     "inspector.motion.data-query-missing": "The data query for this device binding is missing.",
@@ -1651,6 +1881,8 @@ export const NODE_MOTION_INSPECTOR_MESSAGES = {
     "inspector.motion.invalidOffset": "Enter a finite offset value.",
     "inspector.motion.invalidDamping": "Enter a finite damping of zero or greater.",
     "inspector.motion.invalidTargetNode": "Select a different scene object as the target.",
+    "inspector.motion.invalidClipSpeed": "Enter a finite playback speed greater than zero.",
+    "inspector.motion.invalidRepetitions": "Enter 0 for infinite looping or a positive integer loop count.",
     "inspector.motion.invalidDataRange": "Enter a finite input range where min and max differ.",
     "inspector.motion.invalidDataOutput": "Enter a finite output bound.",
     "inspector.motion.invalidDataValue": "Enter a valid comparison value for the selected field.",
@@ -1688,6 +1920,9 @@ export const NODE_MOTION_INSPECTOR_MESSAGES = {
     "inspector.field.motion.offsetZ.label": "Offset Z",
     "inspector.field.motion.lookAtAxis.label": "Rotation axis",
     "inspector.field.motion.damping.label": "Damping (s)",
+    "inspector.field.motion.clip.label": "Animation clip",
+    "inspector.field.motion.clipSpeed.label": "Playback speed",
+    "inspector.field.motion.repetitions.label": "Loop count (0 = infinite)",
     "inspector.field.motion.playbackMode.label": "Playback",
     "inspector.field.motion.delay.label": "Start delay (s)",
     "inspector.field.motion.endBehavior.label": "End behavior",
@@ -1713,7 +1948,9 @@ export const NODE_MOTION_INSPECTOR_MESSAGES = {
     "inspector.option.motion.kind.path.label": "Path motion",
     "inspector.option.motion.kind.follow.label": "Follow target",
     "inspector.option.motion.kind.look-at.label": "Look at target",
+    "inspector.option.motion.kind.glb-clip.label": "GLB animation clip",
     "inspector.option.motion.kind.data-mapping.label": "Real-time mapping",
+    "inspector.option.motion.clip.none.label": "Select animation clip",
     "inspector.option.motion.targetNode.none.label": "Select target object",
     "inspector.option.motion.followAxes.xyz.label": "All axes (X, Y, Z)",
     "inspector.option.motion.followAxes.xz.label": "Horizontal plane (X, Z)",
@@ -1771,7 +2008,10 @@ export const NODE_MOTION_INSPECTOR_MESSAGES = {
     "problem.dataConfigProblem.configMotionFieldMissing.detail": "Motion on node {nodeId} references field {propertyKey}, which is not mapped by query {queryId}.",
     "problem.dataConfigProblem.configMotionFieldTypeMismatch.detail": "Motion on node {nodeId} cannot use field {propertyKey} ({actualType}) as {expectedType}.",
     "problem.dataConfigProblem.configMotionPathMissing.detail": "Path progress mapping on node {nodeId} requires a configured path motion ({pathMotionId}).",
-    "problem.dataConfigProblem.configMotionTargetMissing.detail": "Motion on node {nodeId} references target {targetNodeId}, which is currently unavailable."
+    "problem.dataConfigProblem.configMotionTargetMissing.detail": "Motion on node {nodeId} references target {targetNodeId}, which is currently unavailable.",
+    "problem.dataConfigProblem.configMotionClipMissing.detail": "Motion on node {nodeId} references GLB animation clip {clipRef}, which is not available in the current asset.",
+    "problem.motionGlbClip.missing.title": "GLB animation clip is unavailable",
+    "problem.motionGlbClip.missing.detail": "Motion on node {nodeId} references GLB animation clip {clipRef}, which is not available in the loaded asset."
   },
   "zh-CN": {
     "inspector.motion.tab": "动效",
@@ -1784,6 +2024,7 @@ export const NODE_MOTION_INSPECTOR_MESSAGES = {
     "inspector.motion.addPath": "添加沿路径移动",
     "inspector.motion.addFollow": "添加跟随目标",
     "inspector.motion.addLookAt": "添加朝向目标",
+    "inspector.motion.addGlbClip": "添加 GLB 动画片段",
     "inspector.motion.addDataMapping": "添加实时映射",
     "inspector.motion.spin": "持续自转",
     "inspector.motion.pingPong": "往返移动",
@@ -1794,6 +2035,7 @@ export const NODE_MOTION_INSPECTOR_MESSAGES = {
     "inspector.motion.path": "沿路径移动",
     "inspector.motion.follow": "跟随目标",
     "inspector.motion.lookAt": "朝向目标",
+    "inspector.motion.glbClip": "GLB 动画片段",
     "inspector.motion.dataMapping": "实时映射",
     "inspector.motion.waypoints": "路径点",
     "inspector.motion.addWaypoint": "添加路径点",
@@ -1812,6 +2054,7 @@ export const NODE_MOTION_INSPECTOR_MESSAGES = {
     "inspector.motion.material-unsupported": "该对象没有支持当前材质过渡的网格材质。",
     "inspector.motion.path-missing": "引用的路径动效缺失，请先为该对象添加沿路径移动或重新选择路径。",
     "inspector.motion.target-missing": "引用的目标对象暂时不可用，请恢复该对象或重新选择目标。",
+    "inspector.motion.clip-missing": "引用的 GLB 动画片段在当前模型中不可用，请恢复资源或重新选择片段。",
     "inspector.motion.trigger-target-missing": "已配置的触发对象暂时缺失，请恢复该对象或重新选择触发对象。",
     "inspector.motion.data-binding-missing": "引用的设备数据绑定缺失，请先为对象绑定数据或选择其他数据来源。",
     "inspector.motion.data-query-missing": "该设备绑定指向的数据查询已缺失。",
@@ -1833,6 +2076,8 @@ export const NODE_MOTION_INSPECTOR_MESSAGES = {
     "inspector.motion.invalidOffset": "请输入有限的偏移数值。",
     "inspector.motion.invalidDamping": "请输入有限且大于等于零的阻尼值。",
     "inspector.motion.invalidTargetNode": "请选择其他场景对象作为目标。",
+    "inspector.motion.invalidClipSpeed": "请输入有限且大于零的倍速。",
+    "inspector.motion.invalidRepetitions": "请输入 0（无限循环）或正整数循环次数。",
     "inspector.motion.invalidDataRange": "请输入有限的输入范围，且最小值与最大值不能相等。",
     "inspector.motion.invalidDataOutput": "请输入有限的输出范围值。",
     "inspector.motion.invalidDataValue": "请输入与所选字段类型匹配的比较值。",
@@ -1870,6 +2115,9 @@ export const NODE_MOTION_INSPECTOR_MESSAGES = {
     "inspector.field.motion.offsetZ.label": "Z 偏移",
     "inspector.field.motion.lookAtAxis.label": "转向轴限制",
     "inspector.field.motion.damping.label": "阻尼 (秒)",
+    "inspector.field.motion.clip.label": "动画片段",
+    "inspector.field.motion.clipSpeed.label": "倍速",
+    "inspector.field.motion.repetitions.label": "循环次数 (0 为无限)",
     "inspector.field.motion.playbackMode.label": "播放方式",
     "inspector.field.motion.delay.label": "启动延迟 (秒)",
     "inspector.field.motion.endBehavior.label": "末帧行为",
@@ -1895,7 +2143,9 @@ export const NODE_MOTION_INSPECTOR_MESSAGES = {
     "inspector.option.motion.kind.path.label": "沿路径移动",
     "inspector.option.motion.kind.follow.label": "跟随目标",
     "inspector.option.motion.kind.look-at.label": "朝向目标",
+    "inspector.option.motion.kind.glb-clip.label": "GLB 动画片段",
     "inspector.option.motion.kind.data-mapping.label": "实时映射",
+    "inspector.option.motion.clip.none.label": "选择动画片段",
     "inspector.option.motion.targetNode.none.label": "选择目标对象",
     "inspector.option.motion.followAxes.xyz.label": "全部轴 (X, Y, Z)",
     "inspector.option.motion.followAxes.xz.label": "水平面 (X, Z)",
@@ -1953,6 +2203,9 @@ export const NODE_MOTION_INSPECTOR_MESSAGES = {
     "problem.dataConfigProblem.configMotionFieldMissing.detail": "节点 {nodeId} 的动效引用了字段 {propertyKey}，但查询 {queryId} 未映射该字段。",
     "problem.dataConfigProblem.configMotionFieldTypeMismatch.detail": "节点 {nodeId} 的动效无法将字段 {propertyKey} ({actualType}) 用作 {expectedType}。",
     "problem.dataConfigProblem.configMotionPathMissing.detail": "节点 {nodeId} 的路径进度映射缺少可用的路径动效 ({pathMotionId})。",
-    "problem.dataConfigProblem.configMotionTargetMissing.detail": "节点 {nodeId} 的动效引用了暂时不可用的目标对象 {targetNodeId}。"
+    "problem.dataConfigProblem.configMotionTargetMissing.detail": "节点 {nodeId} 的动效引用了暂时不可用的目标对象 {targetNodeId}。",
+    "problem.dataConfigProblem.configMotionClipMissing.detail": "节点 {nodeId} 的动效引用了 GLB 动画片段 {clipRef}，但当前资源中不存在该片段。",
+    "problem.motionGlbClip.missing.title": "GLB 动画片段不可用",
+    "problem.motionGlbClip.missing.detail": "节点 {nodeId} 的动效引用了 GLB 动画片段 {clipRef}，但当前加载的资源中不存在该片段。"
   }
 } as const;

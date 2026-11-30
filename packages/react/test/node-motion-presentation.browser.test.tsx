@@ -1415,6 +1415,182 @@ describe("node motion click-open-door browser acceptance", () => {
       document.body.innerHTML = "";
     }
   }, 60000);
+
+  it("authors multi-clip forklift GLB animations, previews and restores, plays via click after .ek3d restore, and diagnoses missing clips on asset replacement in React and Vue", async () => {
+    await page.viewport(1440, 900);
+    installStyles("node-motion-presentation-styles", [
+      ReactWorkbenchStyles,
+      ReactInspectorStyles,
+      VueWorkbenchStyles,
+      VueInspectorStyles
+    ]);
+
+    const forkliftGlb = createAnimatedForkliftBrowserGlb();
+    const replacementGlb = createForkliftReplacementBrowserGlb();
+    const authorEditor = createEditor();
+    const imported = await authorEditor.importGlbAsset({
+      objectId: "forklift",
+      name: "Forklift",
+      expandImportedTargets: true,
+      loader: new ThreeGltfLoaderAdapter(),
+      asset: { id: "forklift-glb", kind: "glb", label: "forklift.glb", source: forkliftGlb }
+    });
+    expect(imported.ok, "import animated forklift GLB").toBe(true);
+    const forkNodeId = Object.values(authorEditor.getSnapshot().nodes).find(
+      (node) => node.kind === "imported" && node.source?.kind === "node" && node.name === "Fork"
+    )!.id;
+    const mastNodeId = Object.values(authorEditor.getSnapshot().nodes).find(
+      (node) => node.kind === "imported" && node.source?.kind === "node" && node.name === "Mast"
+    )!.id;
+
+    // 1. Author LiftForks (2x speed, once + hold) + TiltMast (2x speed, once + hold) on Forklift in React Workbench
+    const authorHost = await mountFrameworkHost("react", authorEditor, "en");
+    cleanup = authorHost.cleanup;
+    await waitForCondition(
+      () => authorEditor.getRuntime()?.getNodeMotionPreviewState?.("forklift") === "ready",
+      "Forklift runtime target ready"
+    );
+
+    await clickTreeItem(authorHost.host, "Forklift");
+    await clickByText(authorHost.host, "Motion");
+    await clickByText(authorHost.host, "Add GLB animation clip");
+    await waitForCondition(
+      () => getNodeMotions(authorEditor.getSnapshot().nodes.forklift).length === 1,
+      "first glb-clip added"
+    );
+
+    const card0 = () => authorHost.host.querySelector<HTMLElement>("[data-motion-index='0']")!;
+    const speed0 = findSpinbutton(card0(), "Playback speed");
+    await userEvent.clear(speed0);
+    await userEvent.fill(speed0, "2");
+    await userEvent.keyboard("{Enter}");
+    await waitForCondition(() => {
+      const m = getNodeMotions(authorEditor.getSnapshot().nodes.forklift)[0];
+      return m?.kind === "glb-clip" && m.clipName === "LiftForks" && m.speed === 2;
+    }, "LiftForks configured");
+
+    // Add second clip (TiltMast) on the same Forklift object to verify multi-clip selection + parallel playback
+    await clickByText(authorHost.host, "Add GLB animation clip");
+    await waitForCondition(
+      () => getNodeMotions(authorEditor.getSnapshot().nodes.forklift).length === 2,
+      "second glb-clip added"
+    );
+    const card1 = () => authorHost.host.querySelector<HTMLElement>("[data-motion-index='1']")!;
+    await selectComboboxOption(card1(), "Animation clip", "animations/1");
+    const speed1 = findSpinbutton(card1(), "Playback speed");
+    await userEvent.clear(speed1);
+    await userEvent.fill(speed1, "2");
+    await userEvent.keyboard("{Enter}");
+    await waitForCondition(() => {
+      const m = getNodeMotions(authorEditor.getSnapshot().nodes.forklift)[1];
+      return m?.kind === "glb-clip" && m.clipName === "TiltMast" && m.speed === 2;
+    }, "TiltMast configured");
+
+    // Preview LiftForks in edit mode -> Fork lifts to y = 2; Stop restores edit pose y = 0
+    const authorFork = authorEditor.getRuntime()!.getNodeTarget(forkNodeId)!;
+    const authorMast = authorEditor.getRuntime()!.getNodeTarget(mastNodeId)!;
+    const authorBaseMastQuat = authorMast.quaternion.clone();
+    await clickByText(card0(), "Preview");
+    await waitForCondition(
+      () => Math.abs(authorFork.position.y - 2) < 0.08,
+      "edit preview lifts Fork to y = 2"
+    );
+    await clickByText(card0(), "Stop");
+    await waitForCondition(
+      () => Math.abs(authorFork.position.y) < 0.02,
+      "edit preview stop restores Fork to y = 0"
+    );
+    expect(authorMast.quaternion.angleTo(authorBaseMastQuat)).toBeLessThan(0.01);
+
+    // Export .ek3d from React Workbench
+    const exported = authorEditor.exportProject();
+    expect(exported.ok, "export forklift .ek3d").toBe(true);
+    const packageBytes = new Uint8Array(exported.packageBytes!);
+    authorHost.cleanup();
+    cleanup = null;
+    document.body.innerHTML = "";
+
+    // 2. Reopen in both React (en) and Vue (zh-CN) hosts with real WebGL viewports
+    for (const [framework, locale] of [["react", "en"], ["vue", "zh-CN"]] as const) {
+      const reopened = createEditor();
+      const restored = reopened.importProject(new Uint8Array(packageBytes));
+      expect(restored.ok, `${framework} import forklift .ek3d`).toBe(true);
+
+      const mounted = await mountFrameworkHost(framework, reopened, locale);
+      cleanup = mounted.cleanup;
+      const runtime = reopened.getRuntime()!;
+      await waitForCondition(
+        () => runtime.getNodeMotionPreviewState?.("forklift", 0) === "ready" &&
+          runtime.getNodeMotionPreviewState?.("forklift", 1) === "ready",
+        `${framework} forklift clips ready`
+      );
+
+      const forkObj = runtime.getNodeTarget(forkNodeId)!;
+      const mastObj = runtime.getNodeTarget(mastNodeId)!;
+      const baseMastQuat = mastObj.quaternion.clone();
+      const canvas = mounted.host.querySelector("canvas")!;
+      expect(canvas.getContext("webgl2") ?? canvas.getContext("webgl"), `${framework} WebGL context`).toBeTruthy();
+
+      // Enter presentation mode and click the Forklift in the WebGL viewport to trigger LiftForks + TiltMast
+      await clickByText(mounted.host, locale === "en" ? "Presentation mode" : "展示模式");
+      await waitForCondition(() => Boolean(runtime.isPresentationMode?.()), `${framework} presentation active`);
+
+      const rect = canvas.getBoundingClientRect();
+      const centerPos = { x: Math.round(rect.width / 2), y: Math.round(rect.height / 2) };
+      await userEvent.click(canvas, { position: centerPos });
+
+      await waitForCondition(
+        () => Math.abs(forkObj.position.y - 2) < 0.08 &&
+          Math.abs(mastObj.quaternion.angleTo(baseMastQuat) * (180 / Math.PI) - 30) < 2,
+        `${framework} click triggers LiftForks + TiltMast in parallel and holds at end`
+      );
+
+      // Exit presentation mode restores edit pose cleanly
+      await clickByText(mounted.host, locale === "en" ? "Exit presentation" : "退出展示");
+      await waitForCondition(() => !runtime.isPresentationMode?.(), `${framework} exit presentation`);
+      expect(forkObj.position.y, `${framework} Fork restored`).toBeCloseTo(0, 2);
+      expect(mastObj.quaternion.angleTo(baseMastQuat), `${framework} Mast restored`).toBeLessThan(0.01);
+
+      // Replace GLB asset with a version missing LiftForks/TiltMast -> displays missing-clip warning, preserves config, recovers on restore
+      await clickTreeItem(mounted.host, "Forklift");
+      await clickByText(mounted.host, locale === "en" ? "Motion" : "动效");
+      const reimported = await reopened.reimportGlbAsset({
+        assetId: "forklift-glb",
+        ownerObjectId: "forklift",
+        source: replacementGlb,
+        loader: new ThreeGltfLoaderAdapter()
+      });
+      expect(reimported.ok, `${framework} reimport replacement GLB`).toBe(true);
+      const expectedWarning = locale === "en"
+        ? "The referenced GLB animation clip is unavailable in the current model. Restore the asset or choose another clip."
+        : "引用的 GLB 动画片段在当前模型中不可用，请恢复资源或重新选择片段。";
+      await waitForCondition(
+        () => Boolean(mounted.host.textContent?.includes(expectedWarning)),
+        `${framework} displays missing clip warning`
+      );
+      expect(getNodeMotions(reopened.getSnapshot().nodes.forklift)).toMatchObject([
+        { kind: "glb-clip", clipName: "LiftForks", clipIndex: 0, speed: 2 },
+        { kind: "glb-clip", clipName: "TiltMast", clipIndex: 1, speed: 2 }
+      ]);
+
+      const restoredOriginal = await reopened.reimportGlbAsset({
+        assetId: "forklift-glb",
+        ownerObjectId: "forklift",
+        source: forkliftGlb,
+        loader: new ThreeGltfLoaderAdapter()
+      });
+      expect(restoredOriginal.ok, `${framework} restore original forklift GLB`).toBe(true);
+      await waitForCondition(
+        () => !mounted.host.textContent?.includes(expectedWarning) &&
+          runtime.getNodeMotionPreviewState?.("forklift", 0) === "ready",
+        `${framework} recovers after original forklift GLB restored`
+      );
+
+      mounted.cleanup();
+      cleanup = null;
+      document.body.innerHTML = "";
+    }
+  }, 60000);
 });
 
 async function mountFrameworkHost(
@@ -1517,6 +1693,154 @@ function createValveStationGlb(): Uint8Array<ArrayBuffer> {
     { name: "ValveHandleMesh", mesh: 0 },
     { name: "AlarmBeaconMesh", mesh: 0 }
   ], [0, 1], "ValvePartMesh");
+}
+
+function createAnimatedForkliftBrowserGlb(): Uint8Array<ArrayBuffer> {
+  const halfAngle = (30 * Math.PI / 180) / 2;
+  return buildAnimatedQuadGlb(
+    1.1,
+    [
+      { name: "Fork", children: [3] },
+      { name: "Mast", translation: [0, 0, -0.5], children: [4] },
+      { name: "Chassis", translation: [0, -0.5, 0], children: [5] },
+      { name: "ForkPlate", mesh: 0 },
+      { name: "MastColumn", mesh: 0 },
+      { name: "ChassisBody", mesh: 0 }
+    ],
+    [0, 1, 2],
+    "ForkliftPartMesh",
+    [
+      { name: "LiftForks", targetNode: 0, path: "translation", times: [0, 0.4], values: [0, 0, 0, 0, 2, 0] },
+      { name: "TiltMast", targetNode: 1, path: "rotation", times: [0, 0.4], values: [0, 0, 0, 1, Math.sin(halfAngle), 0, 0, Math.cos(halfAngle)] },
+      { name: "LowerForks", targetNode: 0, path: "translation", times: [0, 0.4], values: [0, 2, 0, 0, 0, 0] }
+    ]
+  );
+}
+
+function createForkliftReplacementBrowserGlb(): Uint8Array<ArrayBuffer> {
+  return buildAnimatedQuadGlb(
+    1.1,
+    [
+      { name: "Fork", children: [3] },
+      { name: "Mast", translation: [0, 0, -0.5], children: [4] },
+      { name: "Chassis", translation: [0, -0.5, 0], children: [5] },
+      { name: "ForkPlate", mesh: 0 },
+      { name: "MastColumn", mesh: 0 },
+      { name: "ChassisBody", mesh: 0 }
+    ],
+    [0, 1, 2],
+    "ForkliftPartMesh",
+    [
+      { name: "Drive", targetNode: 2, path: "translation", times: [0, 0.4], values: [0, -0.5, 0, 0, -0.5, 2] }
+    ]
+  );
+}
+
+function buildAnimatedQuadGlb(
+  halfSize: number,
+  nodes: Record<string, unknown>[],
+  rootNodes: number[],
+  meshName: string,
+  clips: readonly {
+    name: string;
+    targetNode: number;
+    path: "translation" | "rotation";
+    times: readonly number[];
+    values: readonly number[];
+  }[]
+): Uint8Array<ArrayBuffer> {
+  const positions = new Float32Array([
+    -halfSize, -halfSize, 0,
+     halfSize, -halfSize, 0,
+     halfSize,  halfSize, 0,
+    -halfSize,  halfSize, 0
+  ]);
+  const indices = new Uint16Array([0, 1, 2, 0, 2, 3]);
+  const chunks: { bytes: Uint8Array; target?: number }[] = [
+    { bytes: new Uint8Array(positions.buffer), target: 34962 },
+    { bytes: new Uint8Array(indices.buffer), target: 34963 }
+  ];
+  const accessors: Record<string, unknown>[] = [
+    { bufferView: 0, componentType: 5126, count: 4, type: "VEC3", min: [-halfSize, -halfSize, 0], max: [halfSize, halfSize, 0] },
+    { bufferView: 1, componentType: 5123, count: 6, type: "SCALAR", min: [0], max: [3] }
+  ];
+  const animations: Record<string, unknown>[] = [];
+  for (const clip of clips) {
+    const timeArr = new Float32Array(clip.times);
+    const valArr = new Float32Array(clip.values);
+    const timeViewIndex = chunks.length;
+    chunks.push({ bytes: new Uint8Array(timeArr.buffer) });
+    const valViewIndex = chunks.length;
+    chunks.push({ bytes: new Uint8Array(valArr.buffer) });
+    const timeAccessorIndex = accessors.length;
+    accessors.push({
+      bufferView: timeViewIndex,
+      componentType: 5126,
+      count: clip.times.length,
+      type: "SCALAR",
+      min: [Math.min(...clip.times)],
+      max: [Math.max(...clip.times)]
+    });
+    const valAccessorIndex = accessors.length;
+    accessors.push({
+      bufferView: valViewIndex,
+      componentType: 5126,
+      count: clip.times.length,
+      type: clip.path === "rotation" ? "VEC4" : "VEC3"
+    });
+    animations.push({
+      name: clip.name,
+      channels: [{ sampler: 0, target: { node: clip.targetNode, path: clip.path } }],
+      samplers: [{ input: timeAccessorIndex, interpolation: "LINEAR", output: valAccessorIndex }]
+    });
+  }
+
+  const bufferViews: Record<string, unknown>[] = [];
+  let offset = 0;
+  for (const chunk of chunks) {
+    offset = Math.ceil(offset / 4) * 4;
+    bufferViews.push({
+      buffer: 0,
+      byteOffset: offset,
+      byteLength: chunk.bytes.byteLength,
+      ...(chunk.target !== undefined ? { target: chunk.target } : {})
+    });
+    offset += chunk.bytes.byteLength;
+  }
+  const binPadded = Math.ceil(offset / 4) * 4;
+  const binBuffer = new ArrayBuffer(binPadded);
+  for (let i = 0; i < chunks.length; i += 1) {
+    new Uint8Array(binBuffer, bufferViews[i]!.byteOffset as number, chunks[i]!.bytes.byteLength).set(chunks[i]!.bytes);
+  }
+
+  const gltf = {
+    asset: { version: "2.0" },
+    scene: 0,
+    scenes: [{ nodes: rootNodes }],
+    nodes,
+    meshes: [{ name: meshName, primitives: [{ attributes: { POSITION: 0 }, indices: 1 }] }],
+    animations,
+    buffers: [{ byteLength: binPadded }],
+    bufferViews,
+    accessors
+  };
+  const jsonBytes = new TextEncoder().encode(JSON.stringify(gltf));
+  const jsonPadded = Math.ceil(jsonBytes.byteLength / 4) * 4;
+  const totalLength = 12 + 8 + jsonPadded + 8 + binPadded;
+  const glb = new Uint8Array(new ArrayBuffer(totalLength));
+  const view = new DataView(glb.buffer);
+  view.setUint32(0, 0x46546c67, true);
+  view.setUint32(4, 2, true);
+  view.setUint32(8, totalLength, true);
+  view.setUint32(12, jsonPadded, true);
+  view.setUint32(16, 0x4e4f534a, true);
+  glb.set(jsonBytes, 20);
+  for (let i = jsonBytes.byteLength; i < jsonPadded; i += 1) glb[20 + i] = 0x20;
+  const binOffset = 20 + jsonPadded;
+  view.setUint32(binOffset, binPadded, true);
+  view.setUint32(binOffset + 4, 0x004e4942, true);
+  glb.set(new Uint8Array(binBuffer), binOffset + 8);
+  return glb;
 }
 
 function findFirstMesh(root: { traverse(fn: (obj: unknown) => void): void }): Mesh | null {

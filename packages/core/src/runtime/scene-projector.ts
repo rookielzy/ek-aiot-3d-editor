@@ -1,4 +1,4 @@
-import { BoxGeometry, Group, Mesh, MeshBasicMaterial, Object3D, PerspectiveCamera, Scene } from "three";
+import { BoxGeometry, Group, Mesh, MeshBasicMaterial, Object3D, PerspectiveCamera, Scene, type AnimationClip } from "three";
 import { getGlbImportManifestFromMetadata, glbImportDiagnosticToProblem, normalizeGltfLoaderOutput, type GlbImportDiagnostic, type GlbImportManifest } from "../assets/import-pipeline";
 import { AssetResolverBridge } from "../assets/resolver";
 import { createMissingAssetProblem, type Problem } from "../assets/problems";
@@ -53,6 +53,7 @@ export class SceneProjector {
   #problems: Problem[] = [];
   #loadTokens = new Map<string, number>();
   #loadedManifests = new Map<string, GlbImportManifest>();
+  #loadedAnimations = new Map<string, AnimationClip[]>();
   #runtimeObjectAssetSignatures = new Map<string, string>();
   #projectionGeneration = 0;
   #disposed = false;
@@ -85,6 +86,10 @@ export class SceneProjector {
 
   get shadowSummary(): RuntimeLightShadowSummary {
     return this.#lights.shadowSummary;
+  }
+
+  getLoadedAnimations(objectId: string): readonly AnimationClip[] {
+    return this.#loadedAnimations.get(objectId) ?? [];
   }
 
   setRendererShadowMapAvailable(available: boolean): void {
@@ -314,6 +319,7 @@ export class SceneProjector {
       }
       this.#releaseImportedTargetsForOwner(object.id, new Set());
       this.#setLoadedManifest(object, replacement.manifest);
+      this.#setLoadedAnimations(object.id, replacement.animations);
       this.#runtimeObjectAssetSignatures.set(object.id, replacement.assetSignature);
       this.objects.set(node.id, replacement.object, {
         kind: "object",
@@ -340,6 +346,7 @@ export class SceneProjector {
         return null;
       }
       this.#setLoadedManifest(object, created.manifest);
+      this.#setLoadedAnimations(object.id, created.animations);
       this.#runtimeObjectAssetSignatures.set(object.id, created.assetSignature);
       runtimeObject = created.object;
       this.objects.set(node.id, runtimeObject, {
@@ -567,6 +574,7 @@ export class SceneProjector {
     this.#problems = [];
     this.#loadTokens.clear();
     this.#loadedManifests.clear();
+    this.#loadedAnimations.clear();
     this.#runtimeObjectAssetSignatures.clear();
   }
 
@@ -574,7 +582,7 @@ export class SceneProjector {
     object: SceneObject,
     generation: number,
     resolution?: RuntimeAssetResolution
-  ): Promise<{ object: Object3D; manifest?: GlbImportManifest; assetSignature: string } | null> {
+  ): Promise<{ object: Object3D; animations?: AnimationClip[]; manifest?: GlbImportManifest; assetSignature: string } | null> {
     if (!this.#isActive(generation)) {
       return null;
     }
@@ -626,6 +634,7 @@ export class SceneProjector {
       }
       return {
         object: loadResult.scene,
+        ...(loadResult.animations ? { animations: loadResult.animations } : {}),
         ...(loadResult.manifest ? { manifest: loadResult.manifest } : {}),
         assetSignature: resolution.signature
       };
@@ -690,6 +699,14 @@ export class SceneProjector {
       return;
     }
     this.#loadedManifests.delete(object.id);
+  }
+
+  #setLoadedAnimations(objectId: string, animations: AnimationClip[] | undefined): void {
+    if (animations && animations.length > 0) {
+      this.#loadedAnimations.set(objectId, [...animations]);
+      return;
+    }
+    this.#loadedAnimations.delete(objectId);
   }
 
   #projectImportedTargetsForOwner(object: SceneObject, snapshot: SceneSnapshot, ownerRoot: Object3D): void {
@@ -850,6 +867,7 @@ export class SceneProjector {
       }
       if (target?.kind === "object" && target.objectId) {
         this.#loadedManifests.delete(target.objectId);
+        this.#loadedAnimations.delete(target.objectId);
         this.#runtimeObjectAssetSignatures.delete(target.objectId);
       }
       this.objects.delete(nodeId);
@@ -865,6 +883,7 @@ export class SceneProjector {
         }
         if (target.kind === "object" && target.objectId) {
           this.#loadedManifests.delete(target.objectId);
+          this.#loadedAnimations.delete(target.objectId);
           this.#runtimeObjectAssetSignatures.delete(target.objectId);
         }
         if (target.kind !== "light") {

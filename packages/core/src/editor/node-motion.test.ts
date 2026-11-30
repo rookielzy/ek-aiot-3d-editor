@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { BoxGeometry, Color, Mesh, MeshBasicMaterial, MeshStandardMaterial, Vector3 } from "three";
 import { GLTFLoader } from "three/examples/jsm/loaders/GLTFLoader.js";
-import { AssetResolverBridge, attachGlbImportManifestMetadata, buildDataConfigProblems, buildNodeMotionFields, buildSaveDataConnectionCommand, buildSaveDataObjectBindingCommand, buildSaveDataQueryCommand, buildWorkbenchModel, computePathMotionLength, createDefaultDataQueryUpdatePolicy, createEditor, createGlbImportManifest, createNodeMotionForNode, DEFAULT_DATA_MAPPING_MOTION, DEFAULT_FOLLOW_MOTION, DEFAULT_LOOK_AT_MOTION, DEFAULT_PATH_MOTION, DEFAULT_SCALE_MOTION, evaluateNodeMotionDataCondition, evaluateNodeMotionDataMapping, evaluatePathMotionSample, getNodeMotionPropertyChannel, getNodeMotionPropertyChannels, getNodeMotions, isNodeMotionFollowTargetResolved, isNodeMotionTargetMissing, isNodeMotionTriggerTargetMissing, NODE_MOTION_DATA_MAPPING_PROPERTIES, NODE_MOTION_DATA_OPERATORS, NODE_MOTION_EASINGS, NODE_MOTION_FOLLOW_AXES, NODE_MOTION_LOOK_AT_AXES, NODE_MOTION_PATH_FORWARD_AXES, NODE_MOTION_PATH_TIMING_MODES, NODE_MOTION_SCALE_ORIGINS, NODE_MOTION_TRIGGER_KINDS, resolveNodeMotionPathTarget, resolveNodeMotionTrigger, resolvePathMotionDurationSeconds, supportsNodeScaleMotion, updateNodeMotionField, validateSceneSnapshot, type DataMappingMotion, type DataRequestExecutor, type DataResponseDescriptor, type Editor, type FollowMotion, type LookAtMotion, type NodeMotion, type NodeMotionDataConditionTrigger, type PathMotion, type ScaleMotion } from "../index";
+import { AssetResolverBridge, attachGlbImportManifestMetadata, buildDataConfigProblems, buildNodeMotionFields, buildSaveDataConnectionCommand, buildSaveDataObjectBindingCommand, buildSaveDataQueryCommand, buildWorkbenchModel, computePathMotionLength, createDefaultDataQueryUpdatePolicy, createEditor, createGlbImportManifest, createNodeMotionForNode, DEFAULT_DATA_MAPPING_MOTION, DEFAULT_FOLLOW_MOTION, DEFAULT_GLB_CLIP_MOTION, DEFAULT_LOOK_AT_MOTION, DEFAULT_PATH_MOTION, DEFAULT_SCALE_MOTION, evaluateGlbClipFrame, evaluateNodeMotionDataCondition, evaluateNodeMotionDataMapping, evaluatePathMotionSample, getGlbAnimationClipsFromSnapshot, getNodeMotionPropertyChannel, getNodeMotionPropertyChannels, getNodeMotions, isNodeMotionClipMissing, isNodeMotionClipResolvedInSnapshot, isNodeMotionFollowTargetResolved, isNodeMotionTargetMissing, isNodeMotionTriggerTargetMissing, NODE_MOTION_DATA_MAPPING_PROPERTIES, NODE_MOTION_DATA_OPERATORS, NODE_MOTION_EASINGS, NODE_MOTION_FOLLOW_AXES, NODE_MOTION_KINDS, NODE_MOTION_LOOK_AT_AXES, NODE_MOTION_PATH_FORWARD_AXES, NODE_MOTION_PATH_TIMING_MODES, NODE_MOTION_SCALE_ORIGINS, NODE_MOTION_TRIGGER_KINDS, resolveGlbAnimationClip, resolveNodeMotionPathTarget, resolveNodeMotionTrigger, resolvePathMotionDurationSeconds, supportsNodeGlbClipMotion, supportsNodeScaleMotion, updateNodeMotionField, validateSceneSnapshot, type DataMappingMotion, type DataRequestExecutor, type DataResponseDescriptor, type Editor, type FollowMotion, type GlbClipMotion, type LookAtMotion, type NodeMotion, type NodeMotionDataConditionTrigger, type PathMotion, type ScaleMotion } from "../index";
 
 describe("node motion authoring", () => {
   it("commits, validates, copies, removes, and restores motion through Editor", () => {
@@ -4444,7 +4444,801 @@ describe("device data motion authoring, evaluation, and diagnostics", () => {
       editor.dispose();
     }
   });
+
+  it("validates, evaluates, resolves, persists, undoes, and diagnoses glb-clip motions", () => {
+    expect(NODE_MOTION_KINDS).toContain("glb-clip");
+
+    const clipMotion: GlbClipMotion = {
+      id: "lift-clip",
+      kind: "glb-clip",
+      clipName: "LiftForks",
+      clipIndex: 0,
+      speed: 2,
+      playback: { mode: "ping-pong", delaySeconds: 0.5, endBehavior: "hold" },
+      repetitions: 2,
+      trigger: { kind: "click" }
+    };
+    expect(getNodeMotionPropertyChannel(clipMotion)).toBe("glb-clip");
+    expect(getNodeMotionPropertyChannels(clipMotion)).toEqual(["glb-clip"]);
+    expect(resolveNodeMotionTrigger(clipMotion)).toEqual({ kind: "click" });
+
+    // Pure clip resolution: exact match, duplicate name disambiguation, index shift by name, missing name never silently falls back to wrong clip
+    const v1Clips = [
+      { id: "animations/0", index: 0, name: "LiftForks" },
+      { id: "animations/1", index: 1, name: "TiltMast" },
+      { id: "animations/2", index: 2, name: "TiltMast" },
+      { id: "animations/3", index: 3 }
+    ];
+    expect(resolveGlbAnimationClip(v1Clips, { clipName: "LiftForks", clipIndex: 0 })?.index).toBe(0);
+    expect(resolveGlbAnimationClip(v1Clips, { clipName: "TiltMast", clipIndex: 2 })?.index).toBe(2);
+    expect(resolveGlbAnimationClip(v1Clips, { clipIndex: 3 })?.index).toBe(3);
+    const reorderedClips = [
+      { id: "animations/0", index: 0, name: "Drive" },
+      { id: "animations/1", index: 1, name: "LiftForks" }
+    ];
+    expect(resolveGlbAnimationClip(reorderedClips, { clipName: "LiftForks", clipIndex: 0 })?.index).toBe(1);
+    expect(resolveGlbAnimationClip([{ id: "animations/0", index: 0, name: "Drive" }], { clipName: "LiftForks", clipIndex: 0 })).toBeNull();
+
+    // Pure frame evaluator: once, loop (infinite + finite), ping-pong (infinite + finite), delay, speed, hold/reset
+    expect(evaluateGlbClipFrame(250, 2, 2, { mode: "once", delaySeconds: 0.5, endBehavior: "hold" })).toEqual({
+      clipTimeSeconds: 0, active: true, inDelay: true, inFirstLeg: true, handoffProgress: 0, resetToBase: false
+    });
+    expect(evaluateGlbClipFrame(1000, 2, 2, { mode: "once", delaySeconds: 0.5, endBehavior: "hold" })).toMatchObject({
+      clipTimeSeconds: 1, active: true, inDelay: false, inFirstLeg: true, resetToBase: false
+    });
+    expect(evaluateGlbClipFrame(1500, 2, 2, { mode: "once", delaySeconds: 0.5, endBehavior: "hold" })).toMatchObject({
+      clipTimeSeconds: 2, active: false, resetToBase: false
+    });
+    expect(evaluateGlbClipFrame(1500, 2, 2, { mode: "once", delaySeconds: 0.5, endBehavior: "reset" })).toMatchObject({
+      clipTimeSeconds: 2, active: false, resetToBase: true
+    });
+    // Loop x2 at 2x speed on 2s clip -> finishes at 2.0s wall clock
+    expect(evaluateGlbClipFrame(1250, 2, 2, { mode: "loop", delaySeconds: 0, endBehavior: "hold" }, 2)).toMatchObject({
+      clipTimeSeconds: 0.5, active: true, inFirstLeg: false, resetToBase: false
+    });
+    expect(evaluateGlbClipFrame(2000, 2, 2, { mode: "loop", delaySeconds: 0, endBehavior: "hold" }, 2)).toMatchObject({
+      clipTimeSeconds: 2, active: false, resetToBase: false
+    });
+    expect(evaluateGlbClipFrame(2000, 2, 2, { mode: "loop", delaySeconds: 0, endBehavior: "reset" }, 2)).toMatchObject({
+      clipTimeSeconds: 2, active: false, resetToBase: true
+    });
+    // Ping-pong x1 at 2x speed on 2s clip -> peak at 1.0s (clipTime=2), return halfway at 1.5s (clipTime=1), done at 2.0s (clipTime=0)
+    expect(evaluateGlbClipFrame(1000, 2, 2, { mode: "ping-pong", delaySeconds: 0, endBehavior: "hold" }, 1)).toMatchObject({
+      clipTimeSeconds: 2, active: true
+    });
+    expect(evaluateGlbClipFrame(1500, 2, 2, { mode: "ping-pong", delaySeconds: 0, endBehavior: "hold" }, 1)).toMatchObject({
+      clipTimeSeconds: 1, active: true
+    });
+    expect(evaluateGlbClipFrame(2000, 2, 2, { mode: "ping-pong", delaySeconds: 0, endBehavior: "hold" }, 1)).toMatchObject({
+      clipTimeSeconds: 0, active: false, resetToBase: false
+    });
+
+    const manifest = createGlbImportManifest({
+      gltf: {
+        parser: {
+          json: {
+            asset: { version: "2.0" },
+            nodes: [{ name: "Fork" }, { name: "Mast" }],
+            animations: [
+              { name: "LiftForks", channels: [{}], samplers: [{}] },
+              { name: "TiltMast", channels: [{}], samplers: [{}] }
+            ]
+          }
+        }
+      }
+    });
+
+    const editor = createEditor();
+    try {
+      expect(editor.dispatch({
+        type: "import-glb",
+        objectId: "forklift",
+        name: "Forklift",
+        expandImportedTargets: true,
+        asset: {
+          id: "forklift-asset",
+          metadata: attachGlbImportManifestMetadata(undefined, manifest)
+        }
+      }).ok).toBe(true);
+
+      const forkNode = Object.values(editor.getSnapshot().nodes).find(
+        (node) => node.kind === "imported" && node.name === "Fork"
+      )!;
+      expect(supportsNodeGlbClipMotion(editor.getSnapshot().nodes.forklift)).toBe(true);
+      expect(supportsNodeGlbClipMotion(forkNode)).toBe(false);
+
+      // Imported subnode cannot author glb-clip; GLB owner object can
+      expect(editor.dispatch({
+        type: "set-node-motions",
+        nodeId: forkNode.id,
+        motions: [clipMotion]
+      }).ok).toBe(false);
+
+      const created = createNodeMotionForNode("glb-clip", editor.getSnapshot(), "forklift") as GlbClipMotion;
+      expect(created).toEqual({ kind: "glb-clip", clipName: "LiftForks", clipIndex: 0, speed: 1 });
+      expect(getGlbAnimationClipsFromSnapshot(editor.getSnapshot(), "forklift").map((c) => c.name)).toEqual([
+        "LiftForks",
+        "TiltMast"
+      ]);
+
+      expect(editor.dispatch({
+        type: "set-node-motions",
+        nodeId: "forklift",
+        motions: [clipMotion]
+      }).ok).toBe(true);
+      expect(validateSceneSnapshot(editor.getSnapshot()).ok).toBe(true);
+      expect(isNodeMotionClipResolvedInSnapshot(editor.getSnapshot(), "forklift", clipMotion)).toBe(true);
+      expect(isNodeMotionClipMissing(editor.getSnapshot(), "forklift", clipMotion)).toBe(false);
+      expect(buildDataConfigProblems(editor.getSnapshot())).toEqual([]);
+
+      // Field updates: select second clip, change mode to once (strips repetitions), set invalid values
+      const switchedClip = updateNodeMotionField(clipMotion, "motion.clip", "animations/1", {
+        snapshot: editor.getSnapshot(),
+        nodeId: "forklift"
+      }) as GlbClipMotion;
+      expect(switchedClip).toMatchObject({ clipName: "TiltMast", clipIndex: 1 });
+
+      const switchedOnce = updateNodeMotionField(switchedClip, "motion.playbackMode", "once", {
+        snapshot: editor.getSnapshot(),
+        nodeId: "forklift"
+      }) as GlbClipMotion;
+      expect(switchedOnce.playback?.mode).toBe("once");
+      expect(switchedOnce.repetitions).toBeUndefined();
+
+      const onceFields = buildNodeMotionFields(switchedOnce, "ready", { snapshot: editor.getSnapshot(), nodeId: "forklift" });
+      expect(onceFields.some((f) => f.id === "motion.repetitions")).toBe(false);
+      expect(onceFields.some((f) => f.id === "motion.endBehavior")).toBe(true);
+
+      const infiniteLoop = updateNodeMotionField(clipMotion, "motion.repetitions", "0", {
+        snapshot: editor.getSnapshot(),
+        nodeId: "forklift"
+      }) as GlbClipMotion;
+      expect(infiniteLoop.repetitions).toBeUndefined();
+      const infFields = buildNodeMotionFields(infiniteLoop, "ready", { snapshot: editor.getSnapshot(), nodeId: "forklift" });
+      expect(infFields.some((f) => f.id === "motion.repetitions")).toBe(true);
+      expect(infFields.some((f) => f.id === "motion.endBehavior")).toBe(false);
+
+      expect(updateNodeMotionField(clipMotion, "motion.clipSpeed", "0")).toBeNull();
+      expect(updateNodeMotionField(clipMotion, "motion.clipSpeed", "-1")).toBeNull();
+      expect(updateNodeMotionField(clipMotion, "motion.repetitions", "-1")).toBeNull();
+      expect(updateNodeMotionField(clipMotion, "motion.repetitions", "1.5")).toBeNull();
+
+      // Snapshot validation rejects malformed glb-clip motions
+      const invalidCases: unknown[] = [
+        { ...DEFAULT_GLB_CLIP_MOTION, speed: 0 },
+        { ...DEFAULT_GLB_CLIP_MOTION, speed: -2 },
+        { ...DEFAULT_GLB_CLIP_MOTION, clipName: "   " },
+        { ...DEFAULT_GLB_CLIP_MOTION, clipIndex: -1 },
+        { ...DEFAULT_GLB_CLIP_MOTION, clipIndex: 0.5 },
+        { ...DEFAULT_GLB_CLIP_MOTION, repetitions: 2 },
+        { ...DEFAULT_GLB_CLIP_MOTION, playback: { mode: "loop", delaySeconds: 0, endBehavior: "hold" }, repetitions: 0 },
+        { ...DEFAULT_GLB_CLIP_MOTION, playback: { mode: "loop", delaySeconds: 0, endBehavior: "hold" }, repetitions: 1.5 }
+      ];
+      for (const bad of invalidCases) {
+        const candidate = structuredClone(editor.getSnapshot());
+        (candidate.nodes.forklift as Extract<typeof candidate.nodes.forklift, { kind: "object" }>).motion = bad as NodeMotion;
+        expect(validateSceneSnapshot(candidate).ok).toBe(false);
+      }
+
+      // Undo/redo works cleanly
+      expect(editor.undo().ok).toBe(true);
+      expect(getNodeMotions(editor.getSnapshot().nodes.forklift)).toEqual([]);
+      expect(editor.redo().ok).toBe(true);
+      expect(getNodeMotions(editor.getSnapshot().nodes.forklift)).toEqual([clipMotion]);
+    } finally {
+      editor.dispose();
+    }
+  });
+
+  it("previews and plays multi-clip forklift GLB with speed, loop/ping-pong repetitions, hold/reset, and .ek3d round-trip", async () => {
+    const forkliftGlb = createAnimatedForkliftGlb();
+    const loader = createGlbParseLoader(forkliftGlb);
+    const editor = createEditor();
+    try {
+      const imported = await editor.importGlbAsset({
+        objectId: "forklift",
+        name: "Forklift",
+        expandImportedTargets: true,
+        loader,
+        asset: { id: "forklift-glb", kind: "glb", label: "forklift.glb", source: forkliftGlb }
+      });
+      expect(imported.ok).toBe(true);
+      const forkNodeId = Object.values(editor.getSnapshot().nodes).find(
+        (node) => node.kind === "imported" && node.name === "Fork"
+      )!.id;
+      const mastNodeId = Object.values(editor.getSnapshot().nodes).find(
+        (node) => node.kind === "imported" && node.name === "Mast"
+      )!.id;
+
+      const harness = createAnimatedGlbRuntimeHarness(() => forkliftGlb);
+      const runtime = harness.mount(editor);
+      await runtime.project();
+      expect(runtime.getGlbAnimationClips!("forklift").map((clip) => clip.name)).toEqual([
+        "LiftForks",
+        "TiltMast",
+        "LowerForks",
+        "LiftAndTilt"
+      ]);
+
+      // 1. Edit preview: LiftForks (2s, Fork.y 0 -> 2) at 2x speed, once + hold
+      expect(editor.dispatch({
+        type: "set-node-motions",
+        nodeId: "forklift",
+        motions: [{
+          id: "lift",
+          kind: "glb-clip",
+          clipName: "LiftForks",
+          clipIndex: 0,
+          speed: 2,
+          playback: { mode: "once", delaySeconds: 0, endBehavior: "hold" },
+          trigger: { kind: "click" }
+        }]
+      }).ok).toBe(true);
+      expect(editor.dispatch({ type: "select-node", nodeId: "forklift" }).ok).toBe(true);
+      await runtime.project();
+
+      const forkObj = runtime.getNodeTarget(forkNodeId)!;
+      const mastObj = runtime.getNodeTarget(mastNodeId)!;
+      expect(forkObj.position.y).toBeCloseTo(0, 5);
+      expect(runtime.startNodeMotionPreview!("forklift", 0)).toBe(true);
+      harness.frame(0);
+      expect(forkObj.position.y).toBeCloseTo(0, 4);
+      harness.frame(500); // 0.5s * 2x = 1.0s clip time -> y = 1.0
+      expect(forkObj.position.y).toBeCloseTo(1.0, 3);
+      harness.frame(1000); // 1.0s * 2x = 2.0s clip time -> y = 2.0 (completed & held)
+      expect(forkObj.position.y).toBeCloseTo(2.0, 3);
+      expect(harness.frames.size).toBe(0);
+
+      // Stopping edit preview restores edit pose cleanly
+      runtime.stopNodeMotionPreview!();
+      expect(forkObj.position.y).toBeCloseTo(0, 5);
+      expect(mastObj.rotation.x).toBeCloseTo(0, 5);
+
+      // 2. Ping-pong with 1 repetition at 2x speed -> lifts up to 2.0 at 1s, returns to 0.0 at 2s and stops
+      expect(editor.dispatch({
+        type: "set-node-motions",
+        nodeId: "forklift",
+        motions: [{
+          id: "lift-cycle",
+          kind: "glb-clip",
+          clipName: "LiftForks",
+          clipIndex: 0,
+          speed: 2,
+          playback: { mode: "ping-pong", delaySeconds: 0, endBehavior: "hold" },
+          repetitions: 1,
+          trigger: { kind: "click" }
+        }]
+      }).ok).toBe(true);
+      await runtime.project();
+      expect(runtime.startNodeMotionPreview!("forklift", 0)).toBe(true);
+      harness.frame(0);
+      harness.frame(1000); // Peak of round-trip
+      expect(forkObj.position.y).toBeCloseTo(2.0, 3);
+      harness.frame(1500); // Halfway back down
+      expect(forkObj.position.y).toBeCloseTo(1.0, 3);
+      harness.frame(2000); // Completed 1 round-trip -> stops at bottom
+      expect(forkObj.position.y).toBeCloseTo(0.0, 3);
+      expect(harness.frames.size).toBe(0);
+      runtime.stopNodeMotionPreview!();
+
+      // 3. Loop x2 with reset endBehavior -> resets back to edit pose after 2 cycles
+      expect(editor.dispatch({
+        type: "set-node-motions",
+        nodeId: "forklift",
+        motions: [{
+          id: "lift-twice",
+          kind: "glb-clip",
+          clipName: "LiftForks",
+          clipIndex: 0,
+          speed: 2,
+          playback: { mode: "loop", delaySeconds: 0, endBehavior: "reset" },
+          repetitions: 2,
+          trigger: { kind: "click" }
+        }]
+      }).ok).toBe(true);
+      await runtime.project();
+      expect(runtime.startNodeMotionPreview!("forklift", 0)).toBe(true);
+      harness.frame(0);
+      harness.frame(1500); // Middle of 2nd cycle (scaledTime=3.0 -> clipTime=1.0)
+      expect(forkObj.position.y).toBeCloseTo(1.0, 3);
+      harness.frame(2000); // Finished 2 cycles -> reset to edit pose (0)
+      expect(forkObj.position.y).toBeCloseTo(0.0, 3);
+      expect(harness.frames.size).toBe(0);
+      runtime.stopNodeMotionPreview!();
+
+      // 4. Configure LiftForks (once + hold) for .ek3d export & presentation restore
+      expect(editor.dispatch({
+        type: "set-node-motions",
+        nodeId: "forklift",
+        motions: [{
+          id: "lift",
+          kind: "glb-clip",
+          clipName: "LiftForks",
+          clipIndex: 0,
+          speed: 2,
+          playback: { mode: "once", delaySeconds: 0, endBehavior: "hold" },
+          trigger: { kind: "click" }
+        }]
+      }).ok).toBe(true);
+      const exported = editor.exportProject();
+      expect(exported.ok).toBe(true);
+
+      const restoredEditor = createEditor();
+      try {
+        expect(restoredEditor.importProject(new Uint8Array(exported.packageBytes!)).ok).toBe(true);
+        const restoredHarness = createAnimatedGlbRuntimeHarness(() => forkliftGlb);
+        const restoredRuntime = restoredHarness.mount(restoredEditor);
+        await restoredRuntime.project();
+
+        const restoredFork = restoredRuntime.getNodeTarget(forkNodeId)!;
+        restoredRuntime.setPresentationMode!(true);
+        expect(restoredRuntime.triggerPresentationNode!("forklift", "lift")).toBe(true);
+        restoredHarness.frame(0);
+        restoredHarness.frame(1000);
+        expect(restoredFork.position.y).toBeCloseTo(2.0, 3);
+        expect(restoredHarness.frames.size).toBe(0);
+
+        // Exiting presentation mode restores edit state cleanly
+        restoredRuntime.setPresentationMode!(false);
+        expect(restoredFork.position.y).toBeCloseTo(0, 5);
+      } finally {
+        restoredEditor.dispose();
+      }
+    } finally {
+      editor.dispose();
+    }
+  });
+
+  it("enforces ADR 0002 property control: parallel clips/motions, real-time data-mapping precedence, and smooth same-property handoff", async () => {
+    const forkliftGlb = createAnimatedForkliftGlb();
+    const loader = createGlbParseLoader(forkliftGlb);
+    const editor = createEditor();
+    try {
+      const imported = await editor.importGlbAsset({
+        objectId: "forklift",
+        name: "Forklift",
+        expandImportedTargets: true,
+        loader,
+        asset: { id: "forklift-glb", kind: "glb", label: "forklift.glb", source: forkliftGlb }
+      });
+      expect(imported.ok).toBe(true);
+      const forkNodeId = Object.values(editor.getSnapshot().nodes).find(
+        (node) => node.kind === "imported" && node.name === "Fork"
+      )!.id;
+      const mastNodeId = Object.values(editor.getSnapshot().nodes).find(
+        (node) => node.kind === "imported" && node.name === "Mast"
+      )!.id;
+
+      // Author parallel clips (LiftForks + TiltMast) + LowerForks + combined LiftAndTilt on forklift
+      expect(editor.dispatch({
+        type: "set-node-motions",
+        nodeId: "forklift",
+        motions: [
+          { id: "lift", kind: "glb-clip", clipName: "LiftForks", clipIndex: 0, speed: 1, playback: { mode: "once", delaySeconds: 0, endBehavior: "hold" } },
+          { id: "tilt", kind: "glb-clip", clipName: "TiltMast", clipIndex: 1, speed: 1, playback: { mode: "once", delaySeconds: 0, endBehavior: "hold" } },
+          { id: "lower", kind: "glb-clip", clipName: "LowerForks", clipIndex: 2, speed: 1, playback: { mode: "once", delaySeconds: 0, endBehavior: "hold" } },
+          { id: "combo", kind: "glb-clip", clipName: "LiftAndTilt", clipIndex: 3, speed: 1, playback: { mode: "once", delaySeconds: 0, endBehavior: "hold" } }
+        ]
+      }).ok).toBe(true);
+      // Author parametric one-way translation on Fork (position) and fixed-rotation on Fork (rotation)
+      expect(editor.dispatch({
+        type: "set-node-motions",
+        nodeId: forkNodeId,
+        motions: [
+          { id: "fork-move", kind: "one-way-translation", axis: "y", distance: 4, durationSeconds: 1, easing: "linear" },
+          { id: "fork-spin", kind: "fixed-rotation", axis: "y", degrees: 90, durationSeconds: 1, easing: "linear" }
+        ]
+      }).ok).toBe(true);
+
+      const harness = createAnimatedGlbRuntimeHarness(() => forkliftGlb);
+      const runtime = harness.mount(editor);
+      await runtime.project();
+      const forkObj = runtime.getNodeTarget(forkNodeId)!;
+      const mastObj = runtime.getNodeTarget(mastNodeId)!;
+      const baseMastQuat = mastObj.quaternion.clone();
+
+      runtime.setPresentationMode!(true);
+
+      // 1. Parallel non-conflicting clips (LiftForks on Fork.position + TiltMast on Mast.rotation) + Fork.rotation
+      expect(runtime.triggerPresentationNode!("forklift", "lift")).toBe(true);
+      expect(runtime.triggerPresentationNode!("forklift", "tilt")).toBe(true);
+      expect(runtime.triggerPresentationNode!(forkNodeId, "fork-spin")).toBe(true);
+      harness.frame(0);
+      harness.frame(1000); // LiftForks at t=1s -> y=1.0; TiltMast at t=1s -> 30°; Fork spin -> 90°
+      expect(forkObj.position.y).toBeCloseTo(1.0, 2);
+      expect(mastObj.quaternion.angleTo(baseMastQuat) * (180 / Math.PI)).toBeCloseTo(30, 1);
+      expect(forkObj.rotation.y * (180 / Math.PI)).toBeCloseTo(90, 1);
+
+      // 2. Smooth same-property handoff: LowerForks (2 -> 0) triggered while Fork is at y = 1.0 (no jump to 2.0!)
+      expect(runtime.triggerPresentationNode!("forklift", "lower")).toBe(true);
+      harness.frame(1000); // First frame of LowerForks: stays at y = 1.0 (continuous handoff!)
+      expect(forkObj.position.y).toBeCloseTo(1.0, 2);
+      harness.frame(2000); // Midpoint of LowerForks (t=1s): smoothly between 1.0 and 0.0 -> 0.5
+      expect(forkObj.position.y).toBeCloseTo(0.5, 2);
+      harness.frame(3000); // End of LowerForks: arrives at 0.0
+      expect(forkObj.position.y).toBeCloseTo(0.0, 2);
+
+      // 3. GLB clip -> parametric motion handoff on Fork.position
+      expect(runtime.triggerPresentationNode!("forklift", "lift")).toBe(true);
+      harness.frame(3000);
+      harness.frame(4000); // Fork at y = 1.0
+      expect(forkObj.position.y).toBeCloseTo(1.0, 2);
+      expect(runtime.triggerPresentationNode!(forkNodeId, "fork-move")).toBe(true);
+      harness.frame(4000); // Parametric starts from y = 1.0
+      expect(forkObj.position.y).toBeCloseTo(1.0, 2);
+      harness.frame(4500); // Halfway from 1.0 to 4.0 -> 2.5
+      expect(forkObj.position.y).toBeCloseTo(2.5, 2);
+
+      // 4. Parametric -> GLB clip handoff on Fork.position
+      expect(runtime.triggerPresentationNode!("forklift", "lower")).toBe(true);
+      harness.frame(4500); // LowerForks starts from live y = 2.5 (no jump to 2.0!)
+      expect(forkObj.position.y).toBeCloseTo(2.5, 2);
+      harness.frame(6500); // Finishes cleanly at 0.0
+      expect(forkObj.position.y).toBeCloseTo(0.0, 2);
+
+      // 5. Re-triggering a partially-yielded multi-track GLB clip reclaims the yielded channel from a competing demo motion
+      runtime.setPresentationMode!(false);
+      runtime.setPresentationMode!(true);
+      expect(runtime.triggerPresentationNode!("forklift", "combo")).toBe(true); // LiftAndTilt (Fork.position + Mast.rotation)
+      harness.frame(0);
+      harness.frame(500); // Fork y=1.0, Mast 15°
+      expect(forkObj.position.y).toBeCloseTo(1.0, 2);
+      // LowerForks takes over Fork.position, leaving LiftAndTilt holding only Mast.rotation
+      expect(runtime.triggerPresentationNode!("forklift", "lower")).toBe(true);
+      harness.frame(500);
+      harness.frame(1500); // Fork moves down toward 0.5 while LiftAndTilt finishes Mast at 30°
+      expect(forkObj.position.y).toBeCloseTo(0.5, 2);
+      // Re-triggering LiftAndTilt reclaims Fork.position smoothly from 0.5 back up to 2.0!
+      expect(runtime.triggerPresentationNode!("forklift", "combo")).toBe(true);
+      harness.frame(1500);
+      expect(forkObj.position.y).toBeCloseTo(0.5, 2);
+      harness.frame(2500);
+      expect(forkObj.position.y).toBeCloseTo(2.0, 2);
+
+      // 6. Real-time data mapping takes precedence over GLB clip on Fork.position while non-conflicting Mast.rotation still plays
+      runtime.setPresentationMode!(false);
+      expect(forkObj.position.y).toBeCloseTo(0, 5);
+      expect(mastObj.quaternion.angleTo(baseMastQuat)).toBeCloseTo(0, 5);
+
+      runtime.setPresentationMode!(true);
+      runtime.setDataMotionMappings!([{
+        nodeId: forkNodeId,
+        motionIndex: 0,
+        property: "position",
+        axis: "y",
+        value: 1.75
+      }]);
+      expect(forkObj.position.y).toBeCloseTo(1.75, 4);
+
+      // Pure Fork.position clip is blocked by active data-mapping
+      expect(runtime.triggerPresentationNode!("forklift", "lift")).toBe(false);
+      expect(forkObj.position.y).toBeCloseTo(1.75, 4);
+
+      // Multi-track clip LiftAndTilt: Fork.position yields to data-mapping (stays 1.75), Mast.rotation still plays to 30°!
+      expect(runtime.triggerPresentationNode!("forklift", "combo")).toBe(true);
+      harness.frame(0);
+      harness.frame(1000);
+      expect(forkObj.position.y).toBeCloseTo(1.75, 4);
+      expect(mastObj.quaternion.angleTo(baseMastQuat) * (180 / Math.PI)).toBeCloseTo(30, 1);
+
+      // Exit presentation restores everything cleanly
+      runtime.setPresentationMode!(false);
+      expect(forkObj.position.y).toBeCloseTo(0, 5);
+      expect(mastObj.quaternion.angleTo(baseMastQuat)).toBeCloseTo(0, 5);
+    } finally {
+      editor.dispose();
+    }
+  });
+
+  it("preserves glb-clip config and reports locatable problems when asset replacement removes a clip, then recovers", async () => {
+    const forkliftV1 = createAnimatedForkliftGlb();
+    const forkliftV2NoLift = createForkliftWithoutLiftGlb();
+    let currentGlb = forkliftV1;
+    const editor = createEditor();
+    try {
+      const imported = await editor.importGlbAsset({
+        objectId: "forklift",
+        name: "Forklift",
+        expandImportedTargets: true,
+        loader: createGlbParseLoader(forkliftV1),
+        asset: { id: "forklift-glb", kind: "glb", label: "forklift.glb", source: forkliftV1 }
+      });
+      expect(imported.ok).toBe(true);
+
+      const savedClip: GlbClipMotion = {
+        id: "lift",
+        kind: "glb-clip",
+        clipName: "LiftForks",
+        clipIndex: 0,
+        speed: 1.5,
+        playback: { mode: "loop", delaySeconds: 0.2, endBehavior: "hold" },
+        repetitions: 3
+      };
+      expect(editor.dispatch({
+        type: "set-node-motions",
+        nodeId: "forklift",
+        motions: [savedClip]
+      }).ok).toBe(true);
+
+      const harness = createAnimatedGlbRuntimeHarness(() => currentGlb);
+      const runtime = harness.mount(editor);
+      await runtime.project();
+      expect(runtime.getNodeMotionPreviewState!("forklift", 0)).toBe("ready");
+      expect(runtime.getProblems().filter((p) => p.code === "motion-glb-clip-missing")).toEqual([]);
+
+      // 1. Replace asset via reimportGlbAsset -> manifest updated, config preserved, config-motion-clip-missing reported
+      currentGlb = forkliftV2NoLift;
+      const reimported = await editor.reimportGlbAsset({
+        assetId: "forklift-glb",
+        ownerObjectId: "forklift",
+        source: forkliftV2NoLift,
+        loader: createGlbParseLoader(forkliftV2NoLift)
+      });
+      expect(reimported.ok).toBe(true);
+      await runtime.project();
+
+      // Saved config is preserved intact
+      expect(getNodeMotions(editor.getSnapshot().nodes.forklift)).toEqual([savedClip]);
+      expect(runtime.getNodeMotionPreviewState!("forklift", 0)).toBe("clip-missing");
+      expect(isNodeMotionClipMissing(editor.getSnapshot(), "forklift", savedClip, runtime)).toBe(true);
+      // Headless workbench reports config-motion-clip-missing (with assetId); live runtime reports motion-glb-clip-missing without duplicates
+      const headlessProblems = buildWorkbenchModel(editor.getSnapshot()).problems.items;
+      expect(headlessProblems.filter((p) => p.code === "config-motion-clip-missing")).toMatchObject([
+        { code: "config-motion-clip-missing", assetId: "forklift-glb" }
+      ]);
+      const liveProblems = buildWorkbenchModel(editor.getSnapshot(), {
+        runtimeReady: true,
+        runtimeProblems: runtime.getProblems()
+      }).problems.items;
+      expect(liveProblems.filter((p) => p.code === "motion-glb-clip-missing")).toHaveLength(1);
+      expect(liveProblems.filter((p) => p.code === "config-motion-clip-missing")).toHaveLength(0);
+
+      // 2. Recovering via replaceAsset (without reimport) clears live workbench problems completely
+      currentGlb = forkliftV1;
+      const recoveredViaReplace = await editor.replaceAsset({
+        assetId: "forklift-glb",
+        kind: "glb",
+        source: forkliftV1
+      });
+      expect(recoveredViaReplace.ok).toBe(true);
+      await runtime.project();
+      expect(runtime.getNodeMotionPreviewState!("forklift", 0)).toBe("ready");
+      expect(
+        buildWorkbenchModel(editor.getSnapshot(), {
+          runtimeReady: true,
+          runtimeProblems: runtime.getProblems()
+        }).problems.items.filter((p) => p.code === "motion-glb-clip-missing" || p.code === "config-motion-clip-missing")
+      ).toEqual([]);
+
+      // 3. Restore original GLB via reimportGlbAsset -> config problem also clears
+      const restored = await editor.reimportGlbAsset({
+        assetId: "forklift-glb",
+        ownerObjectId: "forklift",
+        source: forkliftV1,
+        loader: createGlbParseLoader(forkliftV1)
+      });
+      expect(restored.ok).toBe(true);
+      await runtime.project();
+      expect(runtime.getNodeMotionPreviewState!("forklift", 0)).toBe("ready");
+      expect(buildDataConfigProblems(editor.getSnapshot())).toEqual([]);
+      expect(runtime.getProblems().filter((p) => p.code === "motion-glb-clip-missing")).toEqual([]);
+
+      // 4. Replace asset bytes via replaceAsset (without reimport manifest update) -> runtime reports motion-glb-clip-missing
+      currentGlb = forkliftV2NoLift;
+      const replaced = await editor.replaceAsset({
+        assetId: "forklift-glb",
+        kind: "glb",
+        source: forkliftV2NoLift
+      });
+      expect(replaced.ok).toBe(true);
+      await runtime.project();
+      expect(getNodeMotions(editor.getSnapshot().nodes.forklift)).toEqual([savedClip]);
+      expect(runtime.getNodeMotionPreviewState!("forklift", 0)).toBe("clip-missing");
+      expect(runtime.getProblems().filter((p) => p.code === "motion-glb-clip-missing")).toMatchObject([
+        {
+          code: "motion-glb-clip-missing",
+          target: { kind: "object", objectId: "forklift" },
+          metadata: { nodeId: "forklift", motionIndex: 0, clipRef: "LiftForks" }
+        }
+      ]);
+    } finally {
+      editor.dispose();
+    }
+  });
 });
+
+function createGlbParseLoader(glb: Uint8Array<ArrayBuffer>) {
+  return {
+    load: async () => (await new GLTFLoader().parseAsync(glb.buffer, "")).scene,
+    analyze: async () => {
+      const gltf = await new GLTFLoader().parseAsync(glb.buffer, "");
+      const manifest = createGlbImportManifest({
+        gltf,
+        scene: gltf.scene,
+        animations: gltf.animations
+      });
+      return { scene: gltf.scene, animations: gltf.animations, manifest, diagnostics: manifest.diagnostics };
+    }
+  };
+}
+
+function createAnimatedGlbRuntimeHarness(getGlb: () => Uint8Array<ArrayBuffer>) {
+  const frames = new Map<number, FrameRequestCallback>();
+  let handle = 0;
+  let version = 0;
+  let lastBytes: Uint8Array | null = null;
+  return {
+    frames,
+    mount: (host: Editor) => host.mountRuntime({
+      container: document.createElement("div"),
+      resolver: new AssetResolverBridge((asset) => {
+        const bytes = getGlb();
+        if (bytes !== lastBytes) {
+          lastBytes = bytes;
+          version += 1;
+        }
+        return { uri: `/${asset.id}.glb?v=${version}`, metadata: { byteSize: bytes.byteLength, checksum: `v${version}` } };
+      }),
+      loader: {
+        load: async () => (await new GLTFLoader().parseAsync(getGlb().buffer, "")).scene,
+        analyze: async () => {
+          const gltf = await new GLTFLoader().parseAsync(getGlb().buffer, "");
+          const manifest = createGlbImportManifest({
+            gltf,
+            scene: gltf.scene,
+            animations: gltf.animations
+          });
+          return { scene: gltf.scene, animations: gltf.animations, manifest, diagnostics: manifest.diagnostics };
+        }
+      },
+      rendererFactory: (container) => ({
+        domElement: container.ownerDocument.createElement("canvas"),
+        setSize() {}, render() {}, dispose() {}
+      }),
+      scheduleFrame: (callback) => {
+        frames.set(++handle, callback);
+        return handle;
+      },
+      cancelFrame: (id) => { frames.delete(id); }
+    }),
+    frame: (time: number) => {
+      expect(frames.size).toBe(1);
+      const pending = [...frames.values()][0];
+      frames.clear();
+      pending(time);
+    }
+  };
+}
+
+function createAnimatedForkliftGlb(): Uint8Array<ArrayBuffer> {
+  // Forklift with Fork (node 0), Mast (node 1), Chassis (node 2)
+  // Clips:
+  // 0: LiftForks (2s): Fork.translation [0,0,0] -> [0,2,0]
+  // 1: TiltMast (1s): Mast.rotation identity -> 30° around X
+  // 2: LowerForks (2s): Fork.translation [0,2,0] -> [0,0,0]
+  // 3: LiftAndTilt (1s): Fork.translation [0,0,0] -> [0,2,0] AND Mast.rotation identity -> 30° around X
+  const halfAngle = (30 * Math.PI / 180) / 2;
+  const sinHalf = Math.sin(halfAngle);
+  const cosHalf = Math.cos(halfAngle);
+
+  const times2s = new Float32Array([0, 2]);
+  const times1s = new Float32Array([0, 1]);
+  const liftPos = new Float32Array([0, 0, 0, 0, 2, 0]);
+  const lowerPos = new Float32Array([0, 2, 0, 0, 0, 0]);
+  const tiltQuat = new Float32Array([0, 0, 0, 1, sinHalf, 0, 0, cosHalf]);
+
+  return encodeBinaryGlb(
+    {
+      asset: { version: "2.0" },
+      scene: 0,
+      scenes: [{ nodes: [0, 1, 2] }],
+      nodes: [
+        { name: "Fork" },
+        { name: "Mast" },
+        { name: "Chassis" }
+      ],
+      animations: [
+        {
+          name: "LiftForks",
+          channels: [{ sampler: 0, target: { node: 0, path: "translation" } }],
+          samplers: [{ input: 0, interpolation: "LINEAR", output: 2 }]
+        },
+        {
+          name: "TiltMast",
+          channels: [{ sampler: 0, target: { node: 1, path: "rotation" } }],
+          samplers: [{ input: 1, interpolation: "LINEAR", output: 4 }]
+        },
+        {
+          name: "LowerForks",
+          channels: [{ sampler: 0, target: { node: 0, path: "translation" } }],
+          samplers: [{ input: 0, interpolation: "LINEAR", output: 3 }]
+        },
+        {
+          name: "LiftAndTilt",
+          channels: [
+            { sampler: 0, target: { node: 0, path: "translation" } },
+            { sampler: 1, target: { node: 1, path: "rotation" } }
+          ],
+          samplers: [
+            { input: 1, interpolation: "LINEAR", output: 2 },
+            { input: 1, interpolation: "LINEAR", output: 4 }
+          ]
+        }
+      ],
+      accessors: [
+        { bufferView: 0, componentType: 5126, count: 2, type: "SCALAR", min: [0], max: [2] },
+        { bufferView: 1, componentType: 5126, count: 2, type: "SCALAR", min: [0], max: [1] },
+        { bufferView: 2, componentType: 5126, count: 2, type: "VEC3", min: [0, 0, 0], max: [0, 2, 0] },
+        { bufferView: 3, componentType: 5126, count: 2, type: "VEC3", min: [0, 0, 0], max: [0, 2, 0] },
+        { bufferView: 4, componentType: 5126, count: 2, type: "VEC4" }
+      ]
+    },
+    [times2s, times1s, liftPos, lowerPos, tiltQuat]
+  );
+}
+
+function createForkliftWithoutLiftGlb(): Uint8Array<ArrayBuffer> {
+  const times1s = new Float32Array([0, 1]);
+  const drivePos = new Float32Array([0, 0, 0, 0, 0, 3]);
+  return encodeBinaryGlb(
+    {
+      asset: { version: "2.0" },
+      scene: 0,
+      scenes: [{ nodes: [0, 1, 2] }],
+      nodes: [
+        { name: "Fork" },
+        { name: "Mast" },
+        { name: "Chassis" }
+      ],
+      animations: [
+        {
+          name: "Drive",
+          channels: [{ sampler: 0, target: { node: 2, path: "translation" } }],
+          samplers: [{ input: 0, interpolation: "LINEAR", output: 1 }]
+        }
+      ],
+      accessors: [
+        { bufferView: 0, componentType: 5126, count: 2, type: "SCALAR", min: [0], max: [1] },
+        { bufferView: 1, componentType: 5126, count: 2, type: "VEC3", min: [0, 0, 0], max: [0, 0, 3] }
+      ]
+    },
+    [times1s, drivePos]
+  );
+}
+
+function encodeBinaryGlb(gltf: Record<string, unknown>, views: readonly Float32Array[]): Uint8Array<ArrayBuffer> {
+  const bufferViews: { buffer: number; byteOffset: number; byteLength: number }[] = [];
+  let offset = 0;
+  for (const view of views) {
+    bufferViews.push({ buffer: 0, byteOffset: offset, byteLength: view.byteLength });
+    offset += view.byteLength;
+  }
+  const binPadded = Math.ceil(offset / 4) * 4;
+  const binBuffer = new ArrayBuffer(binPadded);
+  for (let i = 0; i < views.length; i += 1) {
+    new Uint8Array(binBuffer, bufferViews[i]!.byteOffset, views[i]!.byteLength).set(
+      new Uint8Array(views[i]!.buffer, views[i]!.byteOffset, views[i]!.byteLength)
+    );
+  }
+  const fullGltf = { ...gltf, buffers: [{ byteLength: offset }], bufferViews };
+  const jsonBytes = new TextEncoder().encode(JSON.stringify(fullGltf));
+  const jsonPadded = Math.ceil(jsonBytes.byteLength / 4) * 4;
+  const totalLength = 12 + 8 + jsonPadded + 8 + binPadded;
+  const glb = new Uint8Array(new ArrayBuffer(totalLength));
+  const dv = new DataView(glb.buffer);
+  dv.setUint32(0, 0x46546c67, true);
+  dv.setUint32(4, 2, true);
+  dv.setUint32(8, totalLength, true);
+  dv.setUint32(12, jsonPadded, true);
+  dv.setUint32(16, 0x4e4f534a, true);
+  glb.set(jsonBytes, 20);
+  for (let i = jsonBytes.byteLength; i < jsonPadded; i += 1) glb[20 + i] = 0x20;
+  const binOffset = 20 + jsonPadded;
+  dv.setUint32(binOffset, binPadded, true);
+  dv.setUint32(binOffset + 4, 0x004e4942, true);
+  glb.set(new Uint8Array(binBuffer), binOffset + 8);
+  return glb;
+}
 
 function createMotionRuntimeHarness(glb: Uint8Array<ArrayBuffer>, uri: string) {
   const frames = new Map<number, FrameRequestCallback>();

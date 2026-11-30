@@ -308,6 +308,7 @@ export class CoreEditor implements EditorWithGlbImport {
         : normalizeGltfLoaderOutput(await adapter.load(resolved));
       const manifest = sanitizeGlbImportManifestForMetadata(loadResult.manifest ?? createGlbImportManifest({
         scene: loadResult.scene,
+        animations: loadResult.animations,
         resolved,
         diagnostics: loadResult.diagnostics
       }));
@@ -417,6 +418,7 @@ export class CoreEditor implements EditorWithGlbImport {
         : normalizeGltfLoaderOutput(await adapter.load(resolved));
       const manifest = sanitizeGlbImportManifestForMetadata(loadResult.manifest ?? createGlbImportManifest({
         scene: loadResult.scene,
+        animations: loadResult.animations,
         resolved,
         diagnostics: loadResult.diagnostics
       }));
