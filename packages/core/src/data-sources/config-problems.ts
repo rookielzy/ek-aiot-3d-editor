@@ -5,9 +5,11 @@ import {
   getNodeMotionDataBindingRef,
   getNodeMotions,
   hasGlbImportManifestInSnapshot,
+  isCameraTransitionMotion,
   isExplodeMotion,
   isFlowDataMappingProperty,
   isGlbClipMotion,
+  isNodeMotionCameraViewResolved,
   isNodeMotionClipResolvedInSnapshot,
   isNodeMotionExplodePartResolved,
   isNodeMotionFollowTargetResolved,
@@ -86,6 +88,11 @@ const CONFIG_PROBLEM_CODES = {
   "config-motion-flow-missing": {
     title: "Motion references a missing flow indicator",
     detail: "Flow mapping on node {nodeId} requires a configured flow indicator ({flowMotionId}).",
+    severity: "error"
+  },
+  "config-motion-camera-missing": {
+    title: "Motion references a missing camera view",
+    detail: "Camera transition on node {nodeId} references camera view {cameraViewId}, which is not part of the saved camera views.",
     severity: "error"
   }
 } as const;
@@ -242,7 +249,7 @@ export function inspectNodeMotionDataConfig(
  * unloaded model are recoverable and deliberately absent here.
  */
 export function buildDataConfigProblems(
-  snapshot: Pick<SceneSnapshot, "nodes" | "dataSources"> & Partial<Pick<SceneSnapshot, "objects" | "assets">>
+  snapshot: Pick<SceneSnapshot, "nodes" | "dataSources"> & Partial<Pick<SceneSnapshot, "objects" | "assets" | "cameras">>
 ): Problem[] {
   const problems: Problem[] = [];
   const queries = snapshot.dataSources.queries;
@@ -371,6 +378,19 @@ export function buildDataConfigProblems(
           }
         }
       }
+      if (isCameraTransitionMotion(motion) && !isNodeMotionCameraViewResolved(snapshot, motion.cameraViewId)) {
+        const target = motionConfigTarget(node, null, null, null);
+        problems.push(createConfigProblem(
+          "config-motion-camera-missing",
+          target,
+          {
+            nodeId: node.id,
+            cameraViewId: motion.cameraViewId ?? "(none)",
+            motionIndex
+          },
+          `data:config:motion:${node.id}:${motionIndex}:config-motion-camera-missing`
+        ));
+      }
       const inspection = inspectNodeMotionDataConfig(snapshot, node.id, motion);
       if (!inspection || inspection.status === "ok" || inspection.status === "query-missing") {
         continue;
@@ -460,7 +480,7 @@ function motionConfigTarget(
  * only a reconnect that keeps the configuration editable.
  */
 export function classifyDataConfigProblems(
-  snapshot: Pick<SceneSnapshot, "nodes" | "dataSources"> & Partial<Pick<SceneSnapshot, "objects" | "assets">>,
+  snapshot: Pick<SceneSnapshot, "nodes" | "dataSources"> & Partial<Pick<SceneSnapshot, "objects" | "assets" | "cameras">>,
   credentials: readonly DataCredentialDescriptor[]
 ): DataRestoreOutcome {
   const configProblems = buildDataConfigProblems(snapshot);

@@ -856,6 +856,7 @@ describe("core public API", () => {
     expect(NODE_MOTION_KINDS).toContain("scan-light");
     expect(NODE_MOTION_KINDS).toContain("flow-indicator");
     expect(NODE_MOTION_KINDS).toContain("particle");
+    expect(NODE_MOTION_KINDS).toContain("camera-transition");
     expect(NODE_MOTION_MATERIAL_PROPERTIES).toEqual(["color", "highlight", "opacity"]);
     expect(NODE_MOTION_SCALE_ORIGINS).toContain(scaleOrigin);
     expect(NODE_MOTION_EASINGS).toContain(motionEasing);

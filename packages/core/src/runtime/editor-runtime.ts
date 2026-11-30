@@ -19,10 +19,12 @@ import {
   isExplodeMotion,
   isFlowDataMappingProperty,
   isGlbClipMotion,
+  isNodeMotionCameraViewResolved,
   isNodeMotionExplodePartResolved,
   isNodeMotionFollowTargetResolved,
   isTargetConstraintMotion,
   resolveGlbAnimationClip,
+  resolveNodeMotionCameraView,
   resolveNodeMotionExplodeAction,
   resolveNodeMotionFlowTarget,
   resolveNodeMotionParticleAction,
@@ -34,6 +36,7 @@ import {
   supportsNodeMotionExplodePart,
   supportsNodeMotionKind,
   supportsNodeMotionPlayback,
+  type CameraTransitionMotion,
   type ExplodeMotion,
   type ExplodePhase,
   type FlowIndicatorMotion,
@@ -46,6 +49,14 @@ import {
   type PathMotion
 } from "../snapshot/node-motion";
 import type { NodeMotionDataMappingAssignment } from "./node-motion-data";
+import {
+  applyCameraTransitionFrame,
+  captureRuntimeCameraBrowseState,
+  createActiveCameraTransitionTrack,
+  restoreRuntimeCameraBrowseState,
+  type ActiveCameraTransitionTrack,
+  type RuntimeCameraBrowseState
+} from "./node-motion-camera";
 import {
   applyExplodeTrackFrame,
   createActiveExplodeTrack,
@@ -192,7 +203,7 @@ export interface EditorRuntime {
 export type RuntimeProjectionSubscriber = () => void;
 export type NodeMotionExplodePartStatus = "loading" | "missing" | "unresolved" | "not-transformable" | "ready";
 export type NodeMotionPreviewState = "unavailable" | "loading" | "asset-unavailable" |
-  "target-unresolved" | "target-not-transformable" | "material-unsupported" | "mesh-unsupported" | "path-missing" | "flow-missing" | "target-missing" | "clip-missing" | "part-missing" | "ready" | "playing";
+  "target-unresolved" | "target-not-transformable" | "material-unsupported" | "mesh-unsupported" | "path-missing" | "flow-missing" | "target-missing" | "clip-missing" | "part-missing" | "camera-missing" | "ready" | "playing";
 
 export interface ActiveNodeMotionPreviewRef {
   nodeId: string;
@@ -201,6 +212,7 @@ export interface ActiveNodeMotionPreviewRef {
 
 const MOTION_AXES = { x: new Vector3(1, 0, 0), y: new Vector3(0, 1, 0), z: new Vector3(0, 0, 1) };
 const DEG_TO_RAD = Math.PI / 180;
+const PRESENTATION_CAMERA_TRACK_KEY = "__scene__\0camera";
 
 interface RuntimeNodeMotionBase {
   nodeId: string;
@@ -244,6 +256,7 @@ interface RuntimeMotionTrack {
   flowMotionIndex: number | null;
   ownsFlowTrack: boolean;
   particleTrack: ActiveParticleTrack | null;
+  cameraTrack: ActiveCameraTransitionTrack | null;
   firstFrame: number | null;
   lastFrame: number | null;
   active: boolean;
@@ -326,6 +339,7 @@ export class ThreeEditorRuntime implements EditorRuntime {
   #cancelFrame: RuntimeAnimationFrameCancel;
   #pendingFrame: number | null = null;
   #motionPreview: ActiveNodeMotionPreviewSession | null = null;
+  #previewCameraBase: RuntimeCameraBrowseState | null = null;
   #previewMaterials: NodeMotionMaterialController;
   #previewGlbClips: NodeMotionGlbClipController;
   #previewScanLights: NodeMotionScanLightController;
@@ -335,6 +349,9 @@ export class ThreeEditorRuntime implements EditorRuntime {
   #presentationMode = false;
   #presentationPointerListenersMounted = false;
   #presentationNodeBases = new Map<string, RuntimeNodeMotionBase>();
+  #presentationCameraBase: RuntimeCameraBrowseState | null = null;
+  #presentationCameraTransitioned = false;
+  #applyingCameraTransition = false;
   #presentationTracks = new Map<string, RuntimeMotionTrack>();
   #presentationMaterials: NodeMotionMaterialController;
   #presentationGlbClips: NodeMotionGlbClipController;
@@ -367,6 +384,12 @@ export class ThreeEditorRuntime implements EditorRuntime {
   } | null = null;
   #marqueeDragging = false;
   #handleControlsChange = () => {
+    this.invalidateRender();
+  };
+  #handleCameraControlsChange = () => {
+    if (!this.#applyingCameraTransition) {
+      this.#cancelActiveCameraTransitions();
+    }
     this.invalidateRender();
   };
   #handlePointerDown = (event: PointerEvent) => {
@@ -997,6 +1020,11 @@ export class ThreeEditorRuntime implements EditorRuntime {
     if (motion?.kind === "particle") {
       return "ready";
     }
+    if (motion?.kind === "camera-transition") {
+      return isNodeMotionCameraViewResolved(this.#projectedSnapshot, motion.cameraViewId)
+        ? "ready"
+        : "camera-missing";
+    }
     if (motion?.kind === "data-mapping" && isFlowDataMappingProperty(motion.property)) {
       if (!resolveNodeMotionFlowTarget(node, motion.flowMotionId)) {
         return "flow-missing";
@@ -1083,6 +1111,7 @@ export class ThreeEditorRuntime implements EditorRuntime {
       return created;
     };
     const channelTracks = new Map<string, RuntimeMotionTrack>();
+    let previewCameraBase: RuntimeCameraBrowseState | null = null;
     const restorePreviewControllers = () => {
       this.#previewMaterials.restoreAll();
       this.#previewGlbClips.restoreAll();
@@ -1263,6 +1292,24 @@ export class ThreeEditorRuntime implements EditorRuntime {
       ) {
         continue;
       }
+      let cameraTrack: ActiveCameraTransitionTrack | null = null;
+      if (entry.motion.kind === "camera-transition") {
+        const targetView = resolveNodeMotionCameraView(snapshot, entry.motion.cameraViewId);
+        if (!targetView) {
+          if (motionIndex !== undefined) {
+            restorePreviewControllers();
+            return false;
+          }
+          continue;
+        }
+        const fromCamera: RuntimeCameraBrowseState = previewCameraBase ?? captureRuntimeCameraBrowseState(this.camera, this.#controls, targetView.target);
+        previewCameraBase ??= fromCamera;
+        cameraTrack = createActiveCameraTransitionTrack(
+          cloneNodeMotion(entry.motion) as CameraTransitionMotion,
+          fromCamera,
+          targetView
+        );
+      }
       const track = createRuntimeMotionTrack(
         nodeId,
         entry.index,
@@ -1274,6 +1321,7 @@ export class ThreeEditorRuntime implements EditorRuntime {
           flowIndicators: this.#previewFlowIndicators,
           particles: this.#previewParticles,
           particleStartPrewarmed: entry.motion.kind === "particle" && resolveNodeMotionParticleAction(entry.motion) === "stop",
+          cameraTrack,
           objects: this.projector.objects,
           isChannelHandoff: false,
           node,
@@ -1340,6 +1388,7 @@ export class ThreeEditorRuntime implements EditorRuntime {
       return false;
     }
 
+    this.#previewCameraBase = previewCameraBase;
     this.#motionPreview = {
       nodeId,
       motionIndex: motionIndex ?? null,
@@ -1369,6 +1418,11 @@ export class ThreeEditorRuntime implements EditorRuntime {
     this.#previewScanLights.restoreAll();
     this.#previewFlowIndicators.restoreAll();
     this.#previewParticles.restoreAll();
+    if (this.#previewCameraBase) {
+      const cameraBase = this.#previewCameraBase;
+      this.#previewCameraBase = null;
+      this.#restoreCameraBase(cameraBase);
+    }
     this.#syncSelectionVisuals();
     this.#syncRendererShadowMap();
     this.setTransformEnabled(this.#transformEnabled, this.#allowDataDisplays);
@@ -1394,6 +1448,8 @@ export class ThreeEditorRuntime implements EditorRuntime {
       this.#finishAnchorPick(null);
       this.#cancelMarquee();
       this.#pointerStart = null;
+      this.#presentationCameraBase = captureRuntimeCameraBrowseState(this.camera, this.#controls);
+      this.#presentationCameraTransitioned = false;
       this.#syncPresentationPointerListeners(true);
       this.#viewportHelpers?.setState(PRESENTATION_HIDDEN_HELPERS);
       this.#lightHelpers?.setState(PRESENTATION_HIDDEN_HELPERS);
@@ -1494,6 +1550,9 @@ export class ThreeEditorRuntime implements EditorRuntime {
     }
     if (motion.kind === "particle") {
       return this.#triggerPresentationParticleMotion(nodeId, motionIndex, motion, object, node);
+    }
+    if (motion.kind === "camera-transition") {
+      return this.#triggerPresentationCameraTransitionMotion(nodeId, motionIndex, motion, object, node);
     }
 
     const primaryChannel = getNodeMotionPropertyChannel(motion);
@@ -1635,6 +1694,74 @@ export class ThreeEditorRuntime implements EditorRuntime {
     );
     if (!nextTrack) return false;
     this.#presentationTracks.set(trackKey, nextTrack);
+    this.invalidateRender();
+    return true;
+  }
+
+  #applyCameraWithGuard<T>(fn: () => T): T {
+    const previous = this.#applyingCameraTransition;
+    this.#applyingCameraTransition = true;
+    try {
+      return fn();
+    } finally {
+      this.#applyingCameraTransition = previous;
+    }
+  }
+
+  #restoreCameraBase(state: RuntimeCameraBrowseState): void {
+    this.#applyCameraWithGuard(() => {
+      restoreRuntimeCameraBrowseState(this.camera, state, this.#controls);
+    });
+  }
+
+  #cancelActiveCameraTransitions(): void {
+    this.#presentationTracks.delete(PRESENTATION_CAMERA_TRACK_KEY);
+    if (this.#motionPreview) {
+      for (const track of this.#motionPreview.tracks) {
+        if (track.motion.kind === "camera-transition") {
+          track.active = false;
+        }
+      }
+    }
+  }
+
+  #triggerPresentationCameraTransitionMotion(
+    nodeId: string,
+    motionIndex: number,
+    motion: CameraTransitionMotion,
+    object: Object3D,
+    node: SceneNode | undefined
+  ): boolean {
+    const targetView = resolveNodeMotionCameraView(this.#projectedSnapshot ?? undefined, motion.cameraViewId);
+    if (!targetView) return false;
+    const existing = this.#presentationTracks.get(PRESENTATION_CAMERA_TRACK_KEY);
+    if (existing && existing.active && existing.nodeId === nodeId && existing.motionIndex === motionIndex) {
+      return true;
+    }
+    const fromCamera = captureRuntimeCameraBrowseState(this.camera, this.#controls, targetView.target);
+    this.#presentationCameraBase ??= fromCamera;
+    this.#presentationCameraTransitioned = true;
+    const cameraTrack = createActiveCameraTransitionTrack(
+      cloneNodeMotion(motion) as CameraTransitionMotion,
+      fromCamera,
+      targetView
+    );
+    const base = this.#getOrCreatePresentationNodeBase(nodeId, object);
+    const nextTrack = createRuntimeMotionTrack(
+      nodeId,
+      motionIndex,
+      base,
+      motion,
+      {
+        materials: this.#presentationMaterials,
+        cameraTrack,
+        objects: this.projector.objects,
+        isChannelHandoff: Boolean(existing?.active),
+        node
+      }
+    );
+    if (!nextTrack) return false;
+    this.#presentationTracks.set(PRESENTATION_CAMERA_TRACK_KEY, nextTrack);
     this.invalidateRender();
     return true;
   }
@@ -2009,6 +2136,13 @@ export class ThreeEditorRuntime implements EditorRuntime {
     this.#presentationScanLights.restoreAll();
     this.#presentationFlowIndicators.restoreAll();
     this.#presentationParticles.restoreAll();
+    const cameraBase = this.#presentationCameraBase;
+    const shouldRestoreCamera = this.#presentationCameraTransitioned && cameraBase !== null;
+    this.#presentationCameraBase = null;
+    this.#presentationCameraTransitioned = false;
+    if (shouldRestoreCamera) {
+      this.#restoreCameraBase(cameraBase);
+    }
     this.#presentationNodeBases.clear();
     this.#presentationTracks.clear();
   }
@@ -2144,19 +2278,24 @@ export class ThreeEditorRuntime implements EditorRuntime {
       if (this.#disposed) {
         return;
       }
-      this.#controls?.update();
+      this.#applyCameraWithGuard(() => {
+        this.#controls?.update();
+      });
       const preview = this.#motionPreview;
       let continueMotion = false;
       if (preview) {
-        const stepped = stepMotionTracks(
-          preview.tracks,
-          time,
-          this.#previewMaterials,
-          this.#previewGlbClips,
-          this.#previewScanLights,
-          this.#previewFlowIndicators,
-          this.#previewParticles,
-          this.projector.objects
+        const stepped = this.#applyCameraWithGuard(() =>
+          stepMotionTracks(
+            preview.tracks,
+            time,
+            this.#previewMaterials,
+            this.#previewGlbClips,
+            this.#previewScanLights,
+            this.#previewFlowIndicators,
+            this.#previewParticles,
+            this.projector.objects,
+            { camera: this.camera, controls: this.#controls }
+          )
         );
         continueMotion = stepped.continueMotion;
         if (stepped.updatedObjects.size > 0) {
@@ -2164,20 +2303,24 @@ export class ThreeEditorRuntime implements EditorRuntime {
           this.#syncRendererShadowMap();
         }
       } else if (this.#presentationTracks.size > 0) {
-        const stepped = stepMotionTracks(
-          this.#presentationTracks.values(),
-          time,
-          this.#presentationMaterials,
-          this.#presentationGlbClips,
-          this.#presentationScanLights,
-          this.#presentationFlowIndicators,
-          this.#presentationParticles,
-          this.projector.objects,
-          this.#presentationNodeBases
+        const stepped = this.#applyCameraWithGuard(() =>
+          stepMotionTracks(
+            this.#presentationTracks.values(),
+            time,
+            this.#presentationMaterials,
+            this.#presentationGlbClips,
+            this.#presentationScanLights,
+            this.#presentationFlowIndicators,
+            this.#presentationParticles,
+            this.projector.objects,
+            { bases: this.#presentationNodeBases, camera: this.camera, controls: this.#controls }
+          )
         );
         for (const [key, track] of [...this.#presentationTracks]) {
           if (track.motion.kind === "particle" && !track.active && track.particleTrack) {
             this.#presentationParticles.disposeTrack(track.particleTrack);
+            this.#presentationTracks.delete(key);
+          } else if (track.motion.kind === "camera-transition" && !track.active) {
             this.#presentationTracks.delete(key);
           }
         }
@@ -2195,7 +2338,10 @@ export class ThreeEditorRuntime implements EditorRuntime {
 
   resetCamera(): void {
     this.#assertActive();
-    resetCameraView(this.camera, this.#controls ?? undefined);
+    this.#cancelActiveCameraTransitions();
+    this.#applyCameraWithGuard(() => {
+      resetCameraView(this.camera, this.#controls ?? undefined);
+    });
     this.invalidateRender();
   }
 
@@ -2209,8 +2355,11 @@ export class ThreeEditorRuntime implements EditorRuntime {
       .map((nodeId) => this.projector.objects.getTarget(nodeId))
       .filter(isFrameableTarget)
       .map((target) => target.object));
-    const framed = frameCameraToObjects(this.camera, targets, this.#controls ?? undefined, options);
+    const framed = this.#applyCameraWithGuard(() =>
+      frameCameraToObjects(this.camera, targets, this.#controls ?? undefined, options)
+    );
     if (framed) {
+      this.#cancelActiveCameraTransitions();
       this.invalidateRender();
     }
     return framed;
@@ -2218,15 +2367,18 @@ export class ThreeEditorRuntime implements EditorRuntime {
 
   frameAll(options?: RuntimeCameraFrameOptions): boolean {
     this.#assertActive();
-    const framed = frameCameraToObjects(
-      this.camera,
-      uniqueObjects([...this.projector.objects.targetEntries()]
-        .filter(([, target]) => target.pickable)
-        .map(([, target]) => target.object)),
-      this.#controls ?? undefined,
-      options
+    const framed = this.#applyCameraWithGuard(() =>
+      frameCameraToObjects(
+        this.camera,
+        uniqueObjects([...this.projector.objects.targetEntries()]
+          .filter(([, target]) => target.pickable)
+          .map(([, target]) => target.object)),
+        this.#controls ?? undefined,
+        options
+      )
     );
     if (framed) {
+      this.#cancelActiveCameraTransitions();
       this.invalidateRender();
     }
     return framed;
@@ -2239,7 +2391,10 @@ export class ThreeEditorRuntime implements EditorRuntime {
 
   applyCameraView(view: AuthoredCameraView): void {
     this.#assertActive();
-    applyAuthoredCameraViewToRuntime(this.camera, view, this.#controls);
+    this.#cancelActiveCameraTransitions();
+    this.#applyCameraWithGuard(() => {
+      applyAuthoredCameraViewToRuntime(this.camera, view, this.#controls);
+    });
     this.invalidateRender();
   }
 
@@ -2323,7 +2478,7 @@ export class ThreeEditorRuntime implements EditorRuntime {
         domElement: this.#renderer.domElement,
         options: this.#interactions.camera
       });
-      this.#controls.addEventListener("change", this.#handleControlsChange);
+      this.#controls.addEventListener("change", this.#handleCameraControlsChange);
     }
 
     if (this.#interactions.selectionVisuals) {
@@ -2427,7 +2582,7 @@ export class ThreeEditorRuntime implements EditorRuntime {
     this.#renderer.domElement.ownerDocument?.removeEventListener("keydown", this.#handleKeyDown);
     this.#resizeObserver?.disconnect();
     this.#resizeObserver = null;
-    this.#controls?.removeEventListener("change", this.#handleControlsChange);
+    this.#controls?.removeEventListener("change", this.#handleCameraControlsChange);
     this.#controls?.dispose();
     this.#controls = null;
     this.#unsubscribeSnap?.();
@@ -2849,6 +3004,12 @@ function syncGlbClipBoundBases(
   }
 }
 
+interface StepMotionTracksContext {
+  bases?: ReadonlyMap<string, RuntimeNodeMotionBase>;
+  camera?: PerspectiveCamera;
+  controls?: ViewportCameraControls | null;
+}
+
 function stepMotionTracks(
   tracks: Iterable<RuntimeMotionTrack>,
   time: number,
@@ -2858,8 +3019,9 @@ function stepMotionTracks(
   flowIndicators: NodeMotionFlowIndicatorController,
   particles: NodeMotionParticleController,
   objects: ThreeEditorRuntime["projector"]["objects"],
-  bases?: ReadonlyMap<string, RuntimeNodeMotionBase>
+  context: StepMotionTracksContext = {}
 ): { continueMotion: boolean; updatedObjects: Set<Object3D> } {
+  const { bases, camera, controls } = context;
   let continueMotion = false;
   const updatedObjects = new Set<Object3D>();
   const primaryUpdated = new Set<Object3D>();
@@ -2882,6 +3044,15 @@ function stepMotionTracks(
       continue;
     }
     track.firstFrame ??= time;
+    if (track.motion.kind === "camera-transition" && track.cameraTrack) {
+      const elapsedMs = Math.max(0, time - track.firstFrame);
+      track.active = camera
+        ? applyCameraTransitionFrame(camera, controls, track.cameraTrack, elapsedMs)
+        : false;
+      track.lastFrame = time;
+      if (track.active) continueMotion = true;
+      continue;
+    }
     if (track.motion.kind === "explode" && track.explodeTrack) {
       const elapsedMs = Math.max(0, time - track.firstFrame);
       const stepped = applyExplodeTrackFrame(track.explodeTrack, elapsedMs, syncNodeMotionObjectPosition);
@@ -2984,6 +3155,7 @@ interface CreateRuntimeMotionTrackOptions {
   flowIndicators?: NodeMotionFlowIndicatorController;
   particles?: NodeMotionParticleController;
   particleStartPrewarmed?: boolean;
+  cameraTrack?: ActiveCameraTransitionTrack | null;
   objects: ThreeEditorRuntime["projector"]["objects"];
   isChannelHandoff: boolean;
   node?: SceneNode;
@@ -3129,6 +3301,7 @@ function createRuntimeMotionTrack(
   let flowMotionIndex: number | null = null;
   let ownsFlowTrack = false;
   let particleTrack: ActiveParticleTrack | null = null;
+  const cameraTrack = options.cameraTrack ?? null;
   const glbClipTrack = options.glbClipTrack ?? null;
   const explodeTrack = options.explodeTrack ?? null;
 
@@ -3136,6 +3309,8 @@ function createRuntimeMotionTrack(
     if (!glbClipTrack) return null;
   } else if (cloned.kind === "explode") {
     if (!explodeTrack) return null;
+  } else if (cloned.kind === "camera-transition") {
+    if (!cameraTrack) return null;
   } else if (cloned.kind === "scan-light") {
     scanLightTrack = options.scanLights?.beginTrack(nodeId, motionIndex, base.object, cloned) ?? null;
     if (!scanLightTrack) return null;
@@ -3235,6 +3410,7 @@ function createRuntimeMotionTrack(
     flowMotionIndex,
     ownsFlowTrack,
     particleTrack,
+    cameraTrack,
     firstFrame: null,
     lastFrame: null,
     active: true
@@ -3253,7 +3429,7 @@ function applyNodeMotionFrame(
 ): boolean {
   const start = track.firstFrame ?? time;
   const elapsedMs = Math.max(0, time - start);
-  if (track.motion.kind === "glb-clip" || track.motion.kind === "explode") {
+  if (track.motion.kind === "glb-clip" || track.motion.kind === "explode" || track.motion.kind === "camera-transition") {
     return false;
   }
   if (track.motion.kind === "scan-light") {

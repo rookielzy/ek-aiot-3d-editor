@@ -3,7 +3,9 @@ import {
   cloneNodeMotion,
   cloneNodeMotions,
   getNodeMotions,
+  isCameraTransitionMotion,
   isExplodeMotion,
+  isNodeMotionCameraViewResolved,
   isNodeMotionExplodePartResolved,
   isNodeMotionFollowTargetResolved,
   isTargetConstraintMotion,
@@ -51,6 +53,13 @@ export function applySetNodeMotions(snapshot: SceneSnapshot, command: SetNodeMot
         : []
     )
   );
+  const previousCameraViewIds = new Set<string>(
+    previousMotions.flatMap((motion) =>
+      isCameraTransitionMotion(motion) && motion.cameraViewId
+        ? [motion.cameraViewId]
+        : []
+    )
+  );
   for (const motion of command.motions) {
     if (!supportsNodeMotionKind(node, motion.kind)) {
       throw new Error(`Node ${command.nodeId} does not support ${motion.kind} motions.`);
@@ -58,6 +67,7 @@ export function applySetNodeMotions(snapshot: SceneSnapshot, command: SetNodeMot
     validateMotionTriggerTarget(snapshot, motion, previousTriggerTargetIds);
     validateMotionFollowTarget(snapshot, command.nodeId, motion, previousMotionTargetIds);
     validateMotionExplodeParts(snapshot, motion, previousExplodePartIds);
+    validateMotionCameraView(snapshot, motion, previousCameraViewIds);
   }
   if (areNodeMotionListsEqual(previousMotions, command.motions)) {
     return snapshot;
@@ -116,5 +126,18 @@ function validateMotionExplodeParts(
     if (!previousPartIds.has(part.nodeId) && !isNodeMotionExplodePartResolved(snapshot, part.nodeId)) {
       throw new Error(`Node ${part.nodeId} cannot be used as an explode motion part.`);
     }
+  }
+}
+
+function validateMotionCameraView(
+  snapshot: SceneSnapshot,
+  motion: NodeMotion,
+  previousCameraViewIds: ReadonlySet<string>
+): void {
+  if (!isCameraTransitionMotion(motion)) return;
+  const nextCameraViewId = motion.cameraViewId;
+  if (nextCameraViewId === undefined) return;
+  if (!previousCameraViewIds.has(nextCameraViewId) && !isNodeMotionCameraViewResolved(snapshot, nextCameraViewId)) {
+    throw new Error(`Camera view ${nextCameraViewId} does not exist for camera-transition motion.`);
   }
 }

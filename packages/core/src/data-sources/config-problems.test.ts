@@ -756,6 +756,76 @@ describe("data config problems", () => {
     };
     expect(buildDataConfigProblems(valid)).toEqual([]);
   });
+
+  it("reports config-motion-camera-missing when a camera transition references a missing or unset camera view and clears on restore", () => {
+    const base = withObject(createEmptySnapshot("scene-a"));
+    const withView = {
+      ...base,
+      cameras: {
+        "view-pump": {
+          id: "view-pump",
+          name: "Pump close-up",
+          projection: { kind: "perspective" as const, fov: 45 },
+          position: [4, 2, 6] as [number, number, number],
+          target: [0, 1, 0] as [number, number, number],
+          near: 0.1,
+          far: 200
+        }
+      }
+    };
+    const withMissingView = {
+      ...base,
+      nodes: {
+        ...base.nodes,
+        "object-a": {
+          ...base.nodes["object-a"]!,
+          motions: [
+            {
+              kind: "camera-transition" as const,
+              cameraViewId: "view-pump",
+              durationSeconds: 1.5,
+              easing: "ease-in-out" as const
+            },
+            {
+              kind: "camera-transition" as const,
+              durationSeconds: 1,
+              easing: "linear" as const
+            }
+          ]
+        }
+      }
+    };
+
+    expect(buildDataConfigProblems(withMissingView)).toMatchObject([
+      {
+        code: "config-motion-camera-missing",
+        target: { kind: "object", objectId: "object-a" },
+        metadata: { nodeId: "object-a", cameraViewId: "view-pump", motionIndex: 0 }
+      },
+      {
+        code: "config-motion-camera-missing",
+        target: { kind: "object", objectId: "object-a" },
+        metadata: { nodeId: "object-a", cameraViewId: "(none)", motionIndex: 1 }
+      }
+    ]);
+
+    const resolved = {
+      ...withView,
+      nodes: {
+        ...withView.nodes,
+        "object-a": {
+          ...withView.nodes["object-a"]!,
+          motion: {
+            kind: "camera-transition" as const,
+            cameraViewId: "view-pump",
+            durationSeconds: 1.5,
+            easing: "ease-in-out" as const
+          }
+        }
+      }
+    };
+    expect(buildDataConfigProblems(resolved)).toEqual([]);
+  });
 });
 
 describe("data restore outcome classification", () => {

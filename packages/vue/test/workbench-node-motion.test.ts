@@ -2,6 +2,7 @@ import { DOMWrapper, mount } from "@vue/test-utils";
 import { markRaw } from "vue";
 import { it } from "vitest";
 import {
+  verifyWorkbenchCameraTransition,
   verifyWorkbenchDeviceDataMotion,
   verifyWorkbenchExplodeAndReassemble,
   verifyWorkbenchFollowAndLookAt,
@@ -118,6 +119,15 @@ it("authors scan light and flow indicator with live speed/color data rules in th
 
 it("authors particle emission parameters, previews steam, and toggles start/stop in the Vue Workbench", async () => {
   await verifyWorkbenchParticleMotion(
+    "zh-CN",
+    (props, host) =>
+      mount(EditorWorkbench, { attachTo: host, props: { ...props, editor: markRaw(props.editor), resolver: markRaw(props.resolver) } }),
+    (trigger, value) => selectInspectorOption(new DOMWrapper(trigger), value)
+  );
+}, 20_000);
+
+it("authors camera transitions between saved views, previews and restores browsing state, and diagnoses missing views in the Vue Workbench", async () => {
+  await verifyWorkbenchCameraTransition(
     "zh-CN",
     (props, host) =>
       mount(EditorWorkbench, { attachTo: host, props: { ...props, editor: markRaw(props.editor), resolver: markRaw(props.resolver) } }),

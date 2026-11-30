@@ -2,7 +2,7 @@ import { act, fireEvent, waitFor, within } from "@testing-library/react";
 import { AnimationClip, BoxGeometry, Group, Mesh, MeshBasicMaterial, MeshStandardMaterial, Points, QuaternionKeyframeTrack, Vector3, VectorKeyframeTrack } from "three";
 import { expect } from "vitest";
 import {
-  AssetResolverBridge, attachGlbImportManifestMetadata, buildSaveDataConnectionCommand, buildSaveDataObjectBindingCommand, buildSaveDataQueryCommand, createDefaultDataQueryUpdatePolicy, createEditor, createGlbImportManifest, getNodeMotions,
+  AssetResolverBridge, attachGlbImportManifestMetadata, buildDataConfigProblems, buildSaveDataConnectionCommand, buildSaveDataObjectBindingCommand, buildSaveDataQueryCommand, createDefaultDataQueryUpdatePolicy, createEditor, createGlbImportManifest, getNodeMotions,
   type DataRequestExecutor, type DataResponseDescriptor, type Editor, type GltfLoaderAdapter, type NodeMotion, type RendererLike, type SupportedLocale
 } from "@ek-aiot/3d-editor-core";
 
@@ -3046,6 +3046,237 @@ export async function verifyWorkbenchParticleMotion(
     fireEvent.click(ui.getByRole("button", { name: labels.exitPresentation, exact: true }));
     await waitFor(() => expect(runtime.isPresentationMode?.()).toBe(false));
     expect(findParticles()).toHaveLength(0);
+  } finally {
+    view.unmount();
+    editor.dispose();
+    host.remove();
+  }
+}
+
+export async function verifyWorkbenchCameraTransition(
+  locale: SupportedLocale,
+  mountWorkbench: (props: {
+    editor: Editor;
+    resolver: AssetResolverBridge;
+    loader: GltfLoaderAdapter;
+    rendererFactory(container: HTMLElement): RendererLike;
+    defaultLocale: SupportedLocale;
+  }, host: HTMLElement) => { unmount(): void },
+  selectOption: (trigger: HTMLElement, value: string) => void | Promise<void>
+) {
+  window.localStorage?.removeItem?.("ek-aiot.workbench.locale");
+  const editor = createEditor();
+  editor.dispatch({
+    type: "import-glb",
+    objectId: "pump",
+    name: "Pump",
+    asset: { id: "pump-asset" }
+  });
+  editor.dispatch({
+    type: "import-glb",
+    objectId: "valve",
+    name: "Valve",
+    asset: { id: "valve-asset" }
+  });
+  editor.dispatch({
+    type: "create-camera-view",
+    view: {
+      id: "view-pump",
+      name: "Pump View",
+      projection: { kind: "perspective", fov: 45 },
+      position: [4, 2, 6],
+      target: [0, 0, 0],
+      near: 0.1,
+      far: 120
+    }
+  });
+  editor.dispatch({
+    type: "create-camera-view",
+    view: {
+      id: "view-valve",
+      name: "Valve View",
+      projection: { kind: "perspective", fov: 32 },
+      position: [12, 5, -4],
+      target: [3, 1, 0],
+      near: 0.2,
+      far: 200
+    }
+  });
+
+  const host = document.createElement("div");
+  document.body.append(host);
+  const view = mountWorkbench({
+    editor,
+    resolver: new AssetResolverBridge(() => ({ uri: "/unit.glb" })),
+    loader: {
+      load: async () => new Mesh(new BoxGeometry(1, 1, 1), new MeshStandardMaterial({ color: "#94a3b8" }))
+    },
+    rendererFactory: (container) => ({
+      domElement: container.ownerDocument.createElement("canvas"),
+      setSize() {},
+      render() {},
+      dispose() {}
+    }),
+    defaultLocale: locale
+  }, host);
+
+  const labels = locale === "en"
+    ? {
+      inspector: "Scene inspector",
+      tab: "Motion",
+      addCameraTransition: "Add camera transition",
+      cameraView: "Target camera view",
+      duration: "Duration (s)",
+      easing: "Easing",
+      delay: "Start delay (s)",
+      invalidDuration: "Enter a finite duration greater than zero.",
+      invalidDelay: "Enter a finite delay of zero or greater.",
+      cameraMissing: "The referenced camera view is missing. Restore it or choose another saved camera view.",
+      preview: "Preview",
+      stop: "Stop",
+      enterPresentation: "Presentation mode",
+      exitPresentation: "Exit presentation"
+    }
+    : {
+      inspector: "场景检查器",
+      tab: "动效",
+      addCameraTransition: "添加相机切换",
+      cameraView: "目标相机视角",
+      duration: "时长 (秒)",
+      easing: "缓动",
+      delay: "启动延迟 (秒)",
+      invalidDuration: "请输入有限且大于零的时长。",
+      invalidDelay: "请输入有限且大于等于零的延迟时间。",
+      cameraMissing: "引用的相机视角暂时缺失，请恢复该视角或重新选择已保存的相机视角。",
+      preview: "预览",
+      stop: "停止",
+      enterPresentation: "展示模式",
+      exitPresentation: "退出展示"
+    };
+
+  try {
+    const ui = within(host);
+    const inspector = within(ui.getByRole("complementary", { name: labels.inspector, exact: true }));
+    const tree = within(ui.getByRole("tree"));
+    await waitFor(() => expect(editor.getRuntime()?.getNodeMotionPreviewState?.("pump")).toBe("ready"));
+
+    fireEvent.click(tree.getByRole("treeitem", { name: "Pump" }));
+    fireEvent.click(await inspector.findByRole("tab", { name: labels.tab, exact: true }));
+    const motionPanel = await inspector.findByRole("tabpanel", { name: labels.tab, exact: true });
+    const motion = within(motionPanel);
+
+    // 1. Add camera transition -> defaults to first saved view, then switch to view-valve and edit duration/easing/delay
+    fireEvent.click(motion.getByRole("button", { name: labels.addCameraTransition, exact: true }));
+    await waitFor(() => expect(getNodeMotions(editor.getSnapshot().nodes.pump)).toHaveLength(1));
+    expect(getNodeMotions(editor.getSnapshot().nodes.pump)[0]).toMatchObject({
+      kind: "camera-transition",
+      cameraViewId: "view-pump",
+      durationSeconds: 1,
+      easing: "ease-in-out"
+    });
+
+    const card = within(motionPanel.querySelector<HTMLElement>("[data-motion-index='0']")!);
+    await selectOption(card.getByRole("combobox", { name: labels.cameraView, exact: true }), "view-valve");
+    await selectOption(card.getByRole("combobox", { name: labels.easing, exact: true }), "ease-out");
+
+    // Validate duration (reject 0, accept 0.06)
+    const durationInput = card.getByRole<HTMLInputElement>("spinbutton", { name: labels.duration, exact: true });
+    fireEvent.input(durationInput, { target: { value: "0" } });
+    fireEvent.keyDown(durationInput, { key: "Enter" });
+    await waitFor(() => expect(card.getByRole("alert").textContent).toBe(labels.invalidDuration));
+    fireEvent.input(durationInput, { target: { value: "0.06" } });
+    fireEvent.keyDown(durationInput, { key: "Enter" });
+
+    // Validate delay (reject -0.2, accept 0)
+    const delayInput = card.getByRole<HTMLInputElement>("spinbutton", { name: labels.delay, exact: true });
+    fireEvent.input(delayInput, { target: { value: "-0.2" } });
+    fireEvent.keyDown(delayInput, { key: "Enter" });
+    await waitFor(() => expect(card.getByRole("alert").textContent).toBe(labels.invalidDelay));
+    fireEvent.input(delayInput, { target: { value: "0" } });
+    fireEvent.keyDown(delayInput, { key: "Enter" });
+
+    await waitFor(() => expect(getNodeMotions(editor.getSnapshot().nodes.pump)[0]).toMatchObject({
+      kind: "camera-transition",
+      cameraViewId: "view-valve",
+      durationSeconds: 0.06,
+      easing: "ease-out"
+    }));
+
+    // 2. Edit preview smoothly moves camera to Valve View and Stop restores prior browsing state
+    const runtime = editor.getRuntime()!;
+    runtime.applyCameraView({
+      id: "browse",
+      name: "Browse",
+      projection: { kind: "perspective", fov: 50 },
+      position: [0, 3, 9],
+      target: [0, 0, 0],
+      near: 0.1,
+      far: 100
+    });
+    fireEvent.click(card.getByRole("button", { name: labels.preview, exact: true }));
+    await waitFor(() => {
+      const captured = runtime.captureCameraView();
+      expect(captured.ok).toBe(true);
+      if (!captured.ok) return;
+      expect(captured.view.position?.[0]).toBeCloseTo(12, 1);
+      expect(captured.view.position?.[1]).toBeCloseTo(5, 1);
+      expect(captured.view.position?.[2]).toBeCloseTo(-4, 1);
+      expect(captured.view.projection?.fov).toBeCloseTo(32, 1);
+    }, { timeout: 3000 });
+
+    fireEvent.click(card.getByRole("button", { name: labels.stop, exact: true }));
+    await waitFor(() => expect(runtime.getNodeMotionPreviewState?.("pump", 0)).toBe("ready"));
+    const afterStop = runtime.captureCameraView();
+    expect(afterStop.ok).toBe(true);
+    if (afterStop.ok) {
+      expect(afterStop.view.position?.[0]).toBeCloseTo(0, 2);
+      expect(afterStop.view.position?.[1]).toBeCloseTo(3, 2);
+      expect(afterStop.view.position?.[2]).toBeCloseTo(9, 2);
+      expect(afterStop.view.projection?.fov).toBeCloseTo(50, 2);
+    }
+
+    // 3. Deleting the target camera view keeps config, disables preview, reports locatable problem, and recovers on restore
+    act(() => {
+      editor.dispatch({ type: "delete-camera-view", viewId: "view-valve" });
+    });
+    await waitFor(() => expect(motionPanel.textContent).toContain(labels.cameraMissing));
+    expect((card.getByRole("button", { name: labels.preview, exact: true }) as HTMLButtonElement).disabled).toBe(true);
+    expect(buildDataConfigProblems(editor.getSnapshot())).toMatchObject([{
+      code: "config-motion-camera-missing",
+      target: { kind: "object", objectId: "pump" }
+    }]);
+
+    act(() => {
+      editor.undo();
+    });
+    await waitFor(() => expect(motionPanel.textContent).not.toContain(labels.cameraMissing));
+    await waitFor(() => expect((card.getByRole("button", { name: labels.preview, exact: true }) as HTMLButtonElement).disabled).toBe(false));
+    expect(buildDataConfigProblems(editor.getSnapshot())).toEqual([]);
+
+    // 4. Presentation mode: trigger smoothly moves camera to Valve View, exit restores cleanly
+    fireEvent.click(ui.getByRole("button", { name: labels.enterPresentation, exact: true }));
+    await waitFor(() => expect(runtime.isPresentationMode?.()).toBe(true));
+
+    act(() => {
+      expect(runtime.triggerPresentationNode?.("pump", 0)).toBe(true);
+    });
+    await waitFor(() => {
+      const captured = runtime.captureCameraView();
+      expect(captured.ok).toBe(true);
+      if (!captured.ok) return;
+      expect(captured.view.position?.[0]).toBeCloseTo(12, 1);
+      expect(captured.view.projection?.fov).toBeCloseTo(32, 1);
+    }, { timeout: 3000 });
+
+    fireEvent.click(ui.getByRole("button", { name: labels.exitPresentation, exact: true }));
+    await waitFor(() => expect(runtime.isPresentationMode?.()).toBe(false));
+    const afterExit = runtime.captureCameraView();
+    expect(afterExit.ok).toBe(true);
+    if (afterExit.ok) {
+      expect(afterExit.view.position?.[0]).toBeCloseTo(0, 2);
+      expect(afterExit.view.position?.[1]).toBeCloseTo(3, 2);
+      expect(afterExit.view.position?.[2]).toBeCloseTo(9, 2);
+    }
   } finally {
     view.unmount();
     editor.dispose();

@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { BoxGeometry, Color, Mesh, MeshBasicMaterial, MeshStandardMaterial, Points, Vector3 } from "three";
 import { GLTFLoader } from "three/examples/jsm/loaders/GLTFLoader.js";
-import { AssetResolverBridge, attachGlbImportManifestMetadata, buildDataConfigProblems, buildNodeMotionFields, buildSaveDataConnectionCommand, buildSaveDataObjectBindingCommand, buildSaveDataQueryCommand, buildWorkbenchModel, computeExplodePartOffset, computePathMotionLength, createDefaultDataQueryUpdatePolicy, createDefaultParticleMotion, createEditor, createGlbImportManifest, createNodeClipboardPayload, createNodeMotionForNode, DEFAULT_DATA_MAPPING_MOTION, DEFAULT_EXPLODE_MOTION, DEFAULT_FLOW_INDICATOR_MOTION, DEFAULT_FOLLOW_MOTION, DEFAULT_GLB_CLIP_MOTION, DEFAULT_LOOK_AT_MOTION, DEFAULT_PARTICLE_MOTION, DEFAULT_PATH_MOTION, DEFAULT_SCALE_MOTION, DEFAULT_SCAN_LIGHT_MOTION, evaluateExplodeFrame, evaluateFlowIndicatorPhaseDelta, evaluateGlbClipFrame, evaluateNodeMotionDataCondition, evaluateNodeMotionDataMapping, evaluateNodeMotionFlowColorMapping, evaluatePathMotionSample, evaluateScanLightBandCenter, getGlbAnimationClipsFromSnapshot, getNodeMotionPropertyChannel, getNodeMotionPropertyChannels, getNodeMotions, isNodeMotionClipMissing, isNodeMotionClipResolvedInSnapshot, isNodeMotionExplodePartResolved, isNodeMotionFlowMissing, isNodeMotionFollowTargetResolved, isNodeMotionTargetMissing, isNodeMotionTriggerTargetMissing, NODE_MOTION_DATA_MAPPING_PROPERTIES, NODE_MOTION_DATA_OPERATORS, NODE_MOTION_EASINGS, NODE_MOTION_EXPLODE_ACTIONS, NODE_MOTION_FLOW_DIRECTIONS, NODE_MOTION_FLOW_SHAPES, NODE_MOTION_FOLLOW_AXES, NODE_MOTION_KINDS, NODE_MOTION_LOOK_AT_AXES, NODE_MOTION_PARTICLE_ACTIONS, NODE_MOTION_PARTICLE_MAX_COUNT, NODE_MOTION_PARTICLE_PRESETS, NODE_MOTION_PATH_FORWARD_AXES, NODE_MOTION_PATH_TIMING_MODES, NODE_MOTION_SCALE_ORIGINS, NODE_MOTION_SCAN_DIRECTIONS, NODE_MOTION_TRIGGER_KINDS, resolveGlbAnimationClip, resolveNodeMotionFlowTarget, resolveNodeMotionParticleAction, resolveNodeMotionPathTarget, resolveNodeMotionTrigger, resolvePathMotionDurationSeconds, supportsNodeExplodeMotion, supportsNodeFlowIndicatorMotion, supportsNodeGlbClipMotion, supportsNodeParticleMotion, supportsNodeScaleMotion, supportsNodeScanLightMotion, updateNodeMotionField, validateSceneSnapshot, type DataMappingMotion, type DataRequestExecutor, type DataResponseDescriptor, type Editor, type ExplodeMotion, type FlowColorDataMappingMotion, type FlowIndicatorMotion, type FollowMotion, type GlbClipMotion, type LookAtMotion, type NodeMotion, type NodeMotionDataConditionTrigger, type ParticleMotion, type PathMotion, type ScaleMotion, type ScanLightMotion } from "../index";
+import { AssetResolverBridge, attachGlbImportManifestMetadata, buildDataConfigProblems, buildNodeMotionFields, buildSaveDataConnectionCommand, buildSaveDataObjectBindingCommand, buildSaveDataQueryCommand, buildWorkbenchModel, computeExplodePartOffset, computePathMotionLength, createDefaultDataQueryUpdatePolicy, createDefaultParticleMotion, createEditor, createGlbImportManifest, createNodeClipboardPayload, createNodeMotionForNode, DEFAULT_CAMERA_TRANSITION_MOTION, DEFAULT_DATA_MAPPING_MOTION, DEFAULT_EXPLODE_MOTION, DEFAULT_FLOW_INDICATOR_MOTION, DEFAULT_FOLLOW_MOTION, DEFAULT_GLB_CLIP_MOTION, DEFAULT_LOOK_AT_MOTION, DEFAULT_PARTICLE_MOTION, DEFAULT_PATH_MOTION, DEFAULT_SCALE_MOTION, DEFAULT_SCAN_LIGHT_MOTION, evaluateExplodeFrame, evaluateFlowIndicatorPhaseDelta, evaluateGlbClipFrame, evaluateNodeMotionDataCondition, evaluateNodeMotionDataMapping, evaluateNodeMotionFlowColorMapping, evaluatePathMotionSample, evaluateScanLightBandCenter, getGlbAnimationClipsFromSnapshot, getNodeMotionPropertyChannel, getNodeMotionPropertyChannels, getNodeMotions, isCameraTransitionMotion, isNodeMotionCameraViewResolved, isNodeMotionClipMissing, isNodeMotionClipResolvedInSnapshot, isNodeMotionExplodePartResolved, isNodeMotionFlowMissing, isNodeMotionFollowTargetResolved, isNodeMotionTargetMissing, isNodeMotionTriggerTargetMissing, NODE_MOTION_DATA_MAPPING_PROPERTIES, NODE_MOTION_DATA_OPERATORS, NODE_MOTION_EASINGS, NODE_MOTION_EXPLODE_ACTIONS, NODE_MOTION_FLOW_DIRECTIONS, NODE_MOTION_FLOW_SHAPES, NODE_MOTION_FOLLOW_AXES, NODE_MOTION_KINDS, NODE_MOTION_LOOK_AT_AXES, NODE_MOTION_PARTICLE_ACTIONS, NODE_MOTION_PARTICLE_MAX_COUNT, NODE_MOTION_PARTICLE_PRESETS, NODE_MOTION_PATH_FORWARD_AXES, NODE_MOTION_PATH_TIMING_MODES, NODE_MOTION_SCALE_ORIGINS, NODE_MOTION_SCAN_DIRECTIONS, NODE_MOTION_TRIGGER_KINDS, resolveGlbAnimationClip, resolveNodeMotionCameraView, resolveNodeMotionFlowTarget, resolveNodeMotionParticleAction, resolveNodeMotionPathTarget, resolveNodeMotionTrigger, resolvePathMotionDurationSeconds, supportsNodeExplodeMotion, supportsNodeFlowIndicatorMotion, supportsNodeGlbClipMotion, supportsNodeParticleMotion, supportsNodeScaleMotion, supportsNodeScanLightMotion, updateNodeMotionField, validateSceneSnapshot, type CameraTransitionMotion, type DataMappingMotion, type DataRequestExecutor, type DataResponseDescriptor, type Editor, type ExplodeMotion, type FlowColorDataMappingMotion, type FlowIndicatorMotion, type FollowMotion, type GlbClipMotion, type LookAtMotion, type NodeMotion, type NodeMotionDataConditionTrigger, type ParticleMotion, type PathMotion, type ScaleMotion, type ScanLightMotion } from "../index";
 
 describe("node motion authoring", () => {
   it("commits, validates, copies, removes, and restores motion through Editor", () => {
@@ -7038,6 +7038,441 @@ describe("particle motions", () => {
   });
 });
 
+describe("camera transition motions", () => {
+  it("validates, commits, undoes/redoes, and round-trips camera transition motions across project export/import", async () => {
+    expect(NODE_MOTION_KINDS).toContain("camera-transition");
+    expect(DEFAULT_CAMERA_TRANSITION_MOTION).toEqual({
+      kind: "camera-transition",
+      durationSeconds: 1,
+      easing: "ease-in-out"
+    });
+    expect(getNodeMotionPropertyChannel(DEFAULT_CAMERA_TRANSITION_MOTION)).toBe("camera");
+    expect(getNodeMotionPropertyChannels(DEFAULT_CAMERA_TRANSITION_MOTION)).toEqual(["camera"]);
+
+    const unitGlb = createMeshBoxGlb("Pump", [1, 1, 1]);
+    const editor = createEditor();
+    try {
+      editor.dispatch({ type: "import-glb", objectId: "pump", name: "Pump", asset: { id: "pump-asset", source: unitGlb } });
+      editor.dispatch({
+        type: "create-camera-view",
+        view: {
+          id: "view-pump",
+          name: "Pump Close-up",
+          projection: { kind: "perspective", fov: 35 },
+          position: [4, 3, 6],
+          target: [0, 1, 0],
+          near: 0.2,
+          far: 150
+        }
+      });
+
+      const transition: CameraTransitionMotion = {
+        id: "cam-to-pump",
+        kind: "camera-transition",
+        cameraViewId: "view-pump",
+        durationSeconds: 1.5,
+        easing: "ease-in-out",
+        delaySeconds: 0.25,
+        trigger: { kind: "click" }
+      };
+
+      expect(isCameraTransitionMotion(transition)).toBe(true);
+      expect(isNodeMotionCameraViewResolved(editor.getSnapshot(), "view-pump")).toBe(true);
+      expect(resolveNodeMotionCameraView(editor.getSnapshot(), "view-pump")?.name).toBe("Pump Close-up");
+
+      // Brand-new reference to a non-existent camera view is rejected by command validation.
+      expect(editor.dispatch({
+        type: "set-node-motions",
+        nodeId: "pump",
+        motions: [{ ...transition, cameraViewId: "view-nonexistent" }]
+      }).ok).toBe(false);
+
+      // Valid camera transition commits, validates, and supports undo/redo.
+      expect(editor.dispatch({
+        type: "set-node-motions",
+        nodeId: "pump",
+        motions: [transition]
+      }).ok).toBe(true);
+      expect(validateSceneSnapshot(editor.getSnapshot()).ok).toBe(true);
+      expect(getNodeMotions(editor.getSnapshot().nodes.pump)).toEqual([transition]);
+
+      // Invalid parameter variants fail snapshot validation.
+      for (const bad of [
+        { ...transition, durationSeconds: 0 },
+        { ...transition, durationSeconds: -1 },
+        { ...transition, easing: "bounce" },
+        { ...transition, delaySeconds: -0.5 },
+        { ...transition, cameraViewId: "   " },
+        { ...transition, extra: true }
+      ]) {
+        const snapshot = editor.getSnapshot();
+        const result = validateSceneSnapshot({
+          ...snapshot,
+          nodes: {
+            ...snapshot.nodes,
+            pump: { ...snapshot.nodes.pump, motion: bad as unknown as NodeMotion }
+          }
+        });
+        expect(result.ok).toBe(false);
+      }
+
+      // Undo & redo
+      expect(editor.undo().ok).toBe(true);
+      expect(getNodeMotions(editor.getSnapshot().nodes.pump)).toEqual([]);
+      expect(editor.redo().ok).toBe(true);
+      expect(getNodeMotions(editor.getSnapshot().nodes.pump)).toEqual([transition]);
+
+      // Export & import .ek3d round-trip preserves camera view and transition config.
+      const exported = editor.exportProject();
+      expect(exported.ok).toBe(true);
+      const restored = createEditor();
+      try {
+        const imported = restored.importProject(exported.packageBytes!);
+        expect(imported.ok).toBe(true);
+        expect(restored.getSnapshot().cameras["view-pump"]).toMatchObject({
+          id: "view-pump",
+          name: "Pump Close-up",
+          position: [4, 3, 6],
+          target: [0, 1, 0],
+          projection: { kind: "perspective", fov: 35 }
+        });
+        expect(getNodeMotions(restored.getSnapshot().nodes.pump)).toEqual([transition]);
+        expect(buildDataConfigProblems(restored.getSnapshot())).toEqual([]);
+      } finally {
+        restored.dispose();
+      }
+    } finally {
+      editor.dispose();
+    }
+  });
+
+  it("smoothly previews a camera transition and restores the prior browsing state when preview stops", async () => {
+    const unitGlb = createMeshBoxGlb("Pump", [1, 1, 1]);
+    const editor = createEditor();
+    try {
+      editor.dispatch({ type: "import-glb", objectId: "pump", name: "Pump", asset: { id: "pump-asset", source: unitGlb } });
+      editor.dispatch({
+        type: "create-camera-view",
+        view: {
+          id: "view-pump",
+          name: "Pump Close-up",
+          projection: { kind: "perspective", fov: 35 },
+          position: [10, 4, 0],
+          target: [2, 1, 0],
+          near: 0.5,
+          far: 250
+        }
+      });
+      editor.dispatch({
+        type: "set-node-motions",
+        nodeId: "pump",
+        motions: [{
+          kind: "camera-transition",
+          cameraViewId: "view-pump",
+          durationSeconds: 1,
+          easing: "linear",
+          delaySeconds: 0.2
+        }]
+      });
+      editor.dispatch({ type: "select-node", nodeId: "pump" });
+
+      const harness = createMotionRuntimeHarness(unitGlb, "/unit.glb");
+      const runtime = harness.mount(editor, { interactions: { camera: true } });
+      await runtime.project();
+
+      // Establish a custom edit browsing camera state before previewing.
+      runtime.applyCameraView({
+        id: "browse-start",
+        name: "Browse",
+        projection: { kind: "perspective", fov: 55 },
+        position: [0, 2, 10],
+        target: [0, 0, 0],
+        near: 0.1,
+        far: 100
+      });
+      if (harness.frames.size > 0) harness.frame(0);
+
+      expect(runtime.getNodeMotionPreviewState?.("pump", 0)).toBe("ready");
+      expect(runtime.startNodeMotionPreview?.("pump", 0)).toBe(true);
+      expect(runtime.getNodeMotionPreviewState?.("pump", 0)).toBe("playing");
+
+      // At t=0 and during delay (t=100ms), camera stays at browsing start.
+      harness.frame(0);
+      expect(runtime.camera.position.x).toBeCloseTo(0, 4);
+      expect(runtime.camera.position.z).toBeCloseTo(10, 4);
+      expect(runtime.camera.fov).toBeCloseTo(55, 4);
+
+      harness.frame(100);
+      expect(runtime.camera.position.x).toBeCloseTo(0, 4);
+      expect(runtime.camera.fov).toBeCloseTo(55, 4);
+
+      // Midpoint of 1s linear transition after 200ms delay is t=700ms (progress=0.5).
+      harness.frame(700);
+      expect(runtime.camera.position.x).toBeCloseTo(5, 3);
+      expect(runtime.camera.position.y).toBeCloseTo(3, 3);
+      expect(runtime.camera.position.z).toBeCloseTo(5, 3);
+      expect(runtime.camera.fov).toBeCloseTo(45, 3);
+      expect(runtime.camera.near).toBeCloseTo(0.3, 3);
+      expect(runtime.camera.far).toBeCloseTo(175, 2);
+
+      // Stopping mid-transition restores the prior browsing state cleanly.
+      runtime.stopNodeMotionPreview?.();
+      expect(runtime.camera.position.x).toBeCloseTo(0, 4);
+      expect(runtime.camera.position.y).toBeCloseTo(2, 4);
+      expect(runtime.camera.position.z).toBeCloseTo(10, 4);
+      expect(runtime.camera.fov).toBeCloseTo(55, 4);
+      expect(runtime.camera.near).toBeCloseTo(0.1, 4);
+      expect(runtime.camera.far).toBeCloseTo(100, 3);
+
+      // Preview to completion and then stop: reaches target view, then restores browsing state.
+      expect(runtime.startNodeMotionPreview?.("pump", 0)).toBe(true);
+      harness.frame(1000);
+      harness.frame(2200);
+      expect(runtime.camera.position.x).toBeCloseTo(10, 4);
+      expect(runtime.camera.position.y).toBeCloseTo(4, 4);
+      expect(runtime.camera.position.z).toBeCloseTo(0, 4);
+      expect(runtime.camera.fov).toBeCloseTo(35, 4);
+      const capturedAtEnd = runtime.captureCameraView();
+      expect(capturedAtEnd.ok).toBe(true);
+      if (capturedAtEnd.ok) {
+        expect(capturedAtEnd.view.target?.[0]).toBeCloseTo(2, 3);
+        expect(capturedAtEnd.view.target?.[1]).toBeCloseTo(1, 3);
+        expect(capturedAtEnd.view.target?.[2]).toBeCloseTo(0, 3);
+      }
+
+      runtime.stopNodeMotionPreview?.();
+      expect(runtime.camera.position.x).toBeCloseTo(0, 4);
+      expect(runtime.camera.position.y).toBeCloseTo(2, 4);
+      expect(runtime.camera.position.z).toBeCloseTo(10, 4);
+      expect(runtime.camera.fov).toBeCloseTo(55, 4);
+      const capturedAfterStop = runtime.captureCameraView();
+      expect(capturedAfterStop.ok).toBe(true);
+      if (capturedAfterStop.ok) {
+        expect(capturedAfterStop.view.target?.[0]).toBeCloseTo(0, 3);
+        expect(capturedAfterStop.view.target?.[1]).toBeCloseTo(0, 3);
+        expect(capturedAfterStop.view.target?.[2]).toBeCloseTo(0, 3);
+      }
+    } finally {
+      editor.dispose();
+    }
+  });
+
+  it("smoothly transitions between saved camera views on presentation triggers, hands off mid-flight, runs in parallel with node motion, and restores on exit", async () => {
+    const unitGlb = createMeshBoxGlb("Device", [1, 1, 1]);
+    const editor = createEditor();
+    try {
+      editor.dispatch({ type: "import-glb", objectId: "device-a", name: "Device A", asset: { id: "dev-asset" } });
+      editor.dispatch({ type: "import-glb", objectId: "device-b", name: "Device B", asset: { id: "dev-asset" } });
+      editor.dispatch({
+        type: "create-camera-view",
+        view: {
+          id: "view-a",
+          name: "View A",
+          projection: { kind: "perspective", fov: 40 },
+          position: [10, 0, 0],
+          target: [0, 0, 0],
+          near: 0.1,
+          far: 100
+        }
+      });
+      editor.dispatch({
+        type: "create-camera-view",
+        view: {
+          id: "view-b",
+          name: "View B",
+          projection: { kind: "perspective", fov: 60 },
+          position: [0, 10, 0],
+          target: [0, 2, 0],
+          near: 0.1,
+          far: 100
+        }
+      });
+      editor.dispatch({
+        type: "set-node-motions",
+        nodeId: "device-a",
+        motions: [
+          { kind: "camera-transition", cameraViewId: "view-a", durationSeconds: 1, easing: "linear", trigger: { kind: "click" } },
+          { kind: "fixed-rotation", axis: "y", degrees: 90, durationSeconds: 1, easing: "linear", trigger: { kind: "click" } }
+        ]
+      });
+      editor.dispatch({
+        type: "set-node-motions",
+        nodeId: "device-b",
+        motions: [
+          { kind: "camera-transition", cameraViewId: "view-b", durationSeconds: 1, easing: "linear", trigger: { kind: "click" } }
+        ]
+      });
+
+      const harness = createMotionRuntimeHarness(unitGlb, "/unit.glb");
+      const runtime = harness.mount(editor, { interactions: { camera: true } });
+      await runtime.project();
+
+      runtime.applyCameraView({
+        id: "initial",
+        name: "Initial",
+        projection: { kind: "perspective", fov: 50 },
+        position: [0, 0, 10],
+        target: [0, 0, 0],
+        near: 0.1,
+        far: 100
+      });
+      if (harness.frames.size > 0) harness.frame(0);
+
+      runtime.setPresentationMode?.(true);
+      if (harness.frames.size > 0) harness.frame(0);
+
+      // Trigger device-a: camera moves toward View A while device-a rotates in parallel.
+      expect(runtime.triggerPresentationNode?.("device-a")).toBe(true);
+      harness.frame(0);
+      harness.frame(500);
+      expect(runtime.camera.position.x).toBeCloseTo(5, 3);
+      expect(runtime.camera.position.z).toBeCloseTo(5, 3);
+      expect(runtime.camera.fov).toBeCloseTo(45, 3);
+      expect(runtime.getNodeTarget("device-a")!.rotation.y).toBeCloseTo(Math.PI / 4, 3);
+
+      // Mid-flight handoff: trigger device-b while halfway to View A -> smoothly interpolates from [5, 0, 5] to [0, 10, 0].
+      expect(runtime.triggerPresentationNode?.("device-b", 0)).toBe(true);
+      harness.frame(500);
+      harness.frame(1000);
+      expect(runtime.camera.position.x).toBeCloseTo(2.5, 3);
+      expect(runtime.camera.position.y).toBeCloseTo(5, 3);
+      expect(runtime.camera.position.z).toBeCloseTo(2.5, 3);
+      // Device-a rotation finishes in parallel without interference.
+      expect(runtime.getNodeTarget("device-a")!.rotation.y).toBeCloseTo(Math.PI / 2, 3);
+
+      harness.frame(1500);
+      expect(runtime.camera.position.x).toBeCloseTo(0, 4);
+      expect(runtime.camera.position.y).toBeCloseTo(10, 4);
+      expect(runtime.camera.position.z).toBeCloseTo(0, 4);
+      expect(runtime.camera.fov).toBeCloseTo(60, 4);
+
+      // If user moves camera away and re-triggers device-b, it smoothly transitions back to View B.
+      runtime.applyCameraView({
+        id: "manual",
+        name: "Manual",
+        projection: { kind: "perspective", fov: 50 },
+        position: [0, 0, 10],
+        target: [0, 0, 0],
+        near: 0.1,
+        far: 100
+      });
+      if (harness.frames.size > 0) harness.frame(1600);
+      expect(runtime.triggerPresentationNode?.("device-b", 0)).toBe(true);
+      harness.frame(2000);
+      harness.frame(2500);
+      expect(runtime.camera.position.y).toBeCloseTo(5, 3);
+      expect(runtime.camera.position.z).toBeCloseTo(5, 3);
+
+      // Explicit applyCameraView cancels in-flight transition cleanly.
+      runtime.applyCameraView({
+        id: "override",
+        name: "Override",
+        projection: { kind: "perspective", fov: 48 },
+        position: [3, 3, 3],
+        target: [0, 0, 0],
+        near: 0.1,
+        far: 100
+      });
+      if (harness.frames.size > 0) harness.frame(2800);
+      expect(runtime.camera.position.x).toBeCloseTo(3, 4);
+      expect(runtime.camera.position.y).toBeCloseTo(3, 4);
+      expect(runtime.camera.position.z).toBeCloseTo(3, 4);
+
+      // Exiting presentation mode restores initial camera browsing state and device transform.
+      runtime.setPresentationMode?.(false);
+      expect(runtime.camera.position.x).toBeCloseTo(0, 4);
+      expect(runtime.camera.position.y).toBeCloseTo(0, 4);
+      expect(runtime.camera.position.z).toBeCloseTo(10, 4);
+      expect(runtime.camera.fov).toBeCloseTo(50, 4);
+      expect(runtime.getNodeTarget("device-a")!.rotation.y).toBeCloseTo(0, 4);
+    } finally {
+      editor.dispose();
+    }
+  });
+
+  it("retains camera transition config when the target view is deleted, surfaces a locatable problem, and recovers on restore", async () => {
+    const unitGlb = createMeshBoxGlb("Pump", [1, 1, 1]);
+    const editor = createEditor();
+    try {
+      editor.dispatch({ type: "import-glb", objectId: "pump", name: "Pump", asset: { id: "pump-asset", source: unitGlb } });
+      editor.dispatch({
+        type: "create-camera-view",
+        view: {
+          id: "view-pump",
+          name: "Pump View",
+          projection: { kind: "perspective", fov: 45 },
+          position: [4, 2, 4],
+          target: [0, 0, 0],
+          near: 0.1,
+          far: 100
+        }
+      });
+      const transition: CameraTransitionMotion = {
+        kind: "camera-transition",
+        cameraViewId: "view-pump",
+        durationSeconds: 1.2,
+        easing: "ease-out"
+      };
+      expect(editor.dispatch({ type: "set-node-motions", nodeId: "pump", motions: [transition] }).ok).toBe(true);
+      editor.dispatch({ type: "select-node", nodeId: "pump" });
+
+      // Deleting the saved camera view keeps the saved transition config intact.
+      expect(editor.dispatch({ type: "delete-camera-view", viewId: "view-pump" }).ok).toBe(true);
+      expect(getNodeMotions(editor.getSnapshot().nodes.pump)).toEqual([transition]);
+      expect(validateSceneSnapshot(editor.getSnapshot()).ok).toBe(true);
+
+      // Config problem is reported and linked to the pump node row in the workbench model.
+      const problems = buildDataConfigProblems(editor.getSnapshot());
+      expect(problems).toMatchObject([{
+        code: "config-motion-camera-missing",
+        target: { kind: "object", objectId: "pump" },
+        metadata: { nodeId: "pump", cameraViewId: "view-pump", motionIndex: 0 }
+      }]);
+      const workbench = buildWorkbenchModel(editor.getSnapshot(), { runtimeReady: true });
+      const pumpRow = workbench.hierarchy.rows.find((row) => row.id === "pump");
+      expect(pumpRow?.problemIds).toContain(problems[0]!.id);
+
+      // Editing non-target parameters while view is temporarily missing still works.
+      expect(editor.dispatch({
+        type: "set-node-motions",
+        nodeId: "pump",
+        motions: [{ ...transition, durationSeconds: 2 }]
+      }).ok).toBe(true);
+
+      // Runtime reports camera-missing state and refuses preview/trigger until restored.
+      const harness = createMotionRuntimeHarness(unitGlb, "/unit.glb");
+      const runtime = harness.mount(editor);
+      await runtime.project();
+      expect(runtime.getNodeMotionPreviewState?.("pump", 0)).toBe("camera-missing");
+      expect(runtime.startNodeMotionPreview?.("pump", 0)).toBe(false);
+      runtime.setPresentationMode?.(true);
+      expect(runtime.triggerPresentationNode?.("pump", 0)).toBe(false);
+      runtime.setPresentationMode?.(false);
+
+      // Recreating the missing camera view clears the problem and restores playback readiness.
+      expect(editor.dispatch({
+        type: "create-camera-view",
+        view: {
+          id: "view-pump",
+          name: "Pump View",
+          projection: { kind: "perspective", fov: 45 },
+          position: [4, 2, 4],
+          target: [0, 0, 0],
+          near: 0.1,
+          far: 100
+        }
+      }).ok).toBe(true);
+      await runtime.project();
+      expect(buildDataConfigProblems(editor.getSnapshot())).toEqual([]);
+      expect(runtime.getNodeMotionPreviewState?.("pump", 0)).toBe("ready");
+      expect(runtime.startNodeMotionPreview?.("pump", 0)).toBe(true);
+      runtime.stopNodeMotionPreview?.();
+    } finally {
+      editor.dispose();
+    }
+  });
+});
+
 function createMotorAssemblyGlb(): Uint8Array<ArrayBuffer> {
   return encodeBinaryGlb(
     {
@@ -7267,7 +7702,7 @@ function createMotionRuntimeHarness(glb: Uint8Array<ArrayBuffer>, uri: string) {
   let handle = 0;
   return {
     frames,
-    mount: (host: Editor) => host.mountRuntime({
+    mount: (host: Editor, extraOptions: { interactions?: boolean | { camera?: boolean } } = {}) => host.mountRuntime({
       container: document.createElement("div"),
       resolver: new AssetResolverBridge(() => ({ uri })),
       loader: { load: async () => (await new GLTFLoader().parseAsync(glb.buffer, "")).scene },
@@ -7275,6 +7710,7 @@ function createMotionRuntimeHarness(glb: Uint8Array<ArrayBuffer>, uri: string) {
         domElement: container.ownerDocument.createElement("canvas"),
         setSize() {}, render() {}, dispose() {}
       }),
+      ...extraOptions,
       scheduleFrame: (callback) => {
         frames.set(++handle, callback);
         return handle;

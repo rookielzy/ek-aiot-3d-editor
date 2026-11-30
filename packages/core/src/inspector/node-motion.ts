@@ -17,6 +17,7 @@ import {
   isExplodeDirection,
   isFlowDataMappingProperty,
   isNodeMotionAxis,
+  isNodeMotionCameraViewResolved,
   isNodeMotionClipRepetitions,
   isNodeMotionClipResolvedInSnapshot,
   isNodeMotionClipSpeed,
@@ -101,6 +102,7 @@ import {
   supportsNodeMotionPlayback,
   supportsNodeMotionTriggerTarget,
   type BoundedNodeMotion,
+  type CameraTransitionMotion,
   type DataMappingMotion,
   type ExplodeDirection,
   type ExplodeMotion,
@@ -194,6 +196,7 @@ export type NodeMotionFieldId =
   | "motion.directionX"
   | "motion.directionY"
   | "motion.directionZ"
+  | "motion.cameraView"
   | "motion.playbackMode"
   | "motion.delay"
   | "motion.endBehavior"
@@ -233,6 +236,7 @@ export const NODE_MOTION_KIND_ACTIONS = [
   { kind: "scan-light", titleKey: "inspector.motion.scanLight", addKey: "inspector.motion.addScanLight" },
   { kind: "flow-indicator", titleKey: "inspector.motion.flowIndicator", addKey: "inspector.motion.addFlowIndicator" },
   { kind: "particle", titleKey: "inspector.motion.particle", addKey: "inspector.motion.addParticle" },
+  { kind: "camera-transition", titleKey: "inspector.motion.cameraTransition", addKey: "inspector.motion.addCameraTransition" },
   { kind: "data-mapping", titleKey: "inspector.motion.dataMapping", addKey: "inspector.motion.addDataMapping" }
 ] as const;
 
@@ -398,6 +402,15 @@ export function createNodeMotionForNode(
       return { ...base, targetNodeId: defaultTarget.id };
     }
     return base;
+  }
+  if (kind === "camera-transition" && snapshot) {
+    const defaultId = snapshot.presentation.defaultCameraId;
+    const pickedId = defaultId && snapshot.cameras[defaultId]
+      ? defaultId
+      : Object.keys(snapshot.cameras)[0];
+    return pickedId
+      ? { ...(base as CameraTransitionMotion), cameraViewId: pickedId }
+      : base;
   }
   if (kind === "flow-indicator" && snapshot && nodeId) {
     const node = snapshot.nodes[nodeId];
@@ -715,6 +728,32 @@ export function buildNodeMotionFields(
         id: "motion.directionZ" as const
       },
       { ...colorField("motion.color", "Particle color", motion.color, locked), id: "motion.color" as const },
+      ...triggerFields
+    ];
+  }
+  if (motion.kind === "camera-transition") {
+    return [
+      kindField,
+      {
+        ...selectField(
+          "motion.cameraView",
+          "Target camera view",
+          motion.cameraViewId ?? "",
+          buildCameraViewOptions(options?.snapshot, motion.cameraViewId ?? ""),
+          locked
+        ),
+        id: "motion.cameraView" as const
+      },
+      buildBoundedDurationField(motion.durationSeconds, locked),
+      { ...selectField("motion.easing", "Easing", motion.easing, NODE_MOTION_EASINGS.map(motionEasingOption), locked), id: "motion.easing" as const },
+      {
+        ...numberField("motion.delay", "Start delay (s)", motion.delaySeconds ?? 0, {
+          disabled: locked,
+          min: 0,
+          step: 0.1
+        }),
+        id: "motion.delay" as const
+      },
       ...triggerFields
     ];
   }
@@ -1146,6 +1185,37 @@ export function updateNodeMotionField(
         axisIndex === 2 ? value : motion.direction[2]
       ];
       return isParticleDirection(nextDirection) ? { ...motion, direction: nextDirection } : null;
+    }
+    return null;
+  }
+  if (motion.kind === "camera-transition") {
+    if (field === "motion.cameraView") {
+      const trimmed = input.trim();
+      if (trimmed === "") {
+        if (motion.cameraViewId === undefined) return motion;
+        const next: CameraTransitionMotion = { ...motion };
+        delete next.cameraViewId;
+        return next;
+      }
+      return motion.cameraViewId === trimmed ? motion : { ...motion, cameraViewId: trimmed };
+    }
+    if (field === "motion.easing") {
+      return isNodeMotionEasing(input) ? { ...motion, easing: input } : null;
+    }
+    if (input.trim() === "") return null;
+    const value = Number(input);
+    if (field === "motion.duration") {
+      return isNodeMotionDuration(value) ? { ...motion, durationSeconds: value } : null;
+    }
+    if (field === "motion.delay") {
+      if (!isNodeMotionDelay(value)) return null;
+      if (value === 0) {
+        if (motion.delaySeconds === undefined) return motion;
+        const next: CameraTransitionMotion = { ...motion };
+        delete next.delaySeconds;
+        return next;
+      }
+      return motion.delaySeconds === value ? motion : { ...motion, delaySeconds: value };
     }
     return null;
   }
@@ -1712,6 +1782,16 @@ export function isNodeMotionTargetMissing(
   return !isNodeMotionFollowTargetResolved(snapshot, nodeId, motion.targetNodeId);
 }
 
+export function isNodeMotionCameraViewMissing(
+  snapshot: SceneSnapshot,
+  motion: NodeMotion | undefined
+): boolean {
+  if (!motion || motion.kind !== "camera-transition") {
+    return false;
+  }
+  return !isNodeMotionCameraViewResolved(snapshot, motion.cameraViewId);
+}
+
 export function isNodeMotionClipMissing(
   snapshot: SceneSnapshot,
   nodeId: string,
@@ -1788,7 +1868,14 @@ export function getNodeMotionDataProblemKey(
 export function getNodeMotionPreviewStatusKey(
   playing: boolean,
   itemState: NodeMotionPreviewState,
-  inlineWarnings: { pathMissing: boolean; targetMissing: boolean; clipMissing: boolean; partsMissing?: boolean; flowMissing?: boolean }
+  inlineWarnings: {
+    pathMissing: boolean;
+    targetMissing: boolean;
+    clipMissing: boolean;
+    partsMissing?: boolean;
+    flowMissing?: boolean;
+    cameraMissing?: boolean;
+  }
 ): `inspector.motion.${Exclude<NodeMotionPreviewState, "ready" | "playing">}` | null {
   if (playing || itemState === "ready" || itemState === "playing") return null;
   if (itemState === "path-missing" && inlineWarnings.pathMissing) return null;
@@ -1796,6 +1883,7 @@ export function getNodeMotionPreviewStatusKey(
   if (itemState === "target-missing" && inlineWarnings.targetMissing) return null;
   if (itemState === "clip-missing" && inlineWarnings.clipMissing) return null;
   if (itemState === "part-missing" && inlineWarnings.partsMissing) return null;
+  if (itemState === "camera-missing" && inlineWarnings.cameraMissing) return null;
   return `inspector.motion.${itemState}`;
 }
 
@@ -2456,6 +2544,37 @@ function buildTriggerTargetOptions(
   return options;
 }
 
+function buildCameraViewOptions(
+  snapshot: SceneSnapshot | undefined,
+  currentCameraViewId: string
+) {
+  const options: {
+    value: string;
+    label: string;
+    labelDescriptor?: ReturnType<typeof createDisplayMessageDescriptor>;
+  }[] = [
+    {
+      value: "",
+      label: "Select camera view",
+      labelDescriptor: createDisplayMessageDescriptor({
+        namespace: "inspector",
+        path: "option.motion.cameraView.none",
+        field: "label",
+        fallback: "Select camera view"
+      })
+    }
+  ];
+  if (snapshot) {
+    for (const view of Object.values(snapshot.cameras)) {
+      options.push({ value: view.id, label: view.name });
+    }
+  }
+  if (currentCameraViewId && !options.some((option) => option.value === currentCameraViewId)) {
+    options.push({ value: currentCameraViewId, label: currentCameraViewId });
+  }
+  return options;
+}
+
 function buildFollowTargetOptions(
   snapshot: SceneSnapshot | undefined,
   selfNodeId: string | undefined,
@@ -2688,6 +2807,7 @@ function motionKindOption(kind: NodeMotionKind) {
     "scan-light": "Surface scan light",
     "flow-indicator": "Flow indicator",
     particle: "Particle emitter",
+    "camera-transition": "Camera transition",
     "data-mapping": "Real-time mapping"
   };
   return motionDescriptorOption("kind", kind, labels[kind], "kind");
@@ -2818,6 +2938,7 @@ export const NODE_MOTION_INSPECTOR_MESSAGES = {
     "inspector.motion.addScanLight": "Add scan light",
     "inspector.motion.addFlowIndicator": "Add flow indicator",
     "inspector.motion.addParticle": "Add particle emitter",
+    "inspector.motion.addCameraTransition": "Add camera transition",
     "inspector.motion.addDataMapping": "Add real-time mapping",
     "inspector.motion.spin": "Continuous spin",
     "inspector.motion.pingPong": "Ping-pong translation",
@@ -2833,6 +2954,7 @@ export const NODE_MOTION_INSPECTOR_MESSAGES = {
     "inspector.motion.scanLight": "Surface scan light",
     "inspector.motion.flowIndicator": "Flow indicator",
     "inspector.motion.particle": "Particle emitter",
+    "inspector.motion.cameraTransition": "Camera transition",
     "inspector.motion.dataMapping": "Real-time mapping",
     "inspector.motion.waypoints": "Waypoints",
     "inspector.motion.addWaypoint": "Add waypoint",
@@ -2871,6 +2993,7 @@ export const NODE_MOTION_INSPECTOR_MESSAGES = {
     "inspector.motion.target-missing": "The referenced target object is currently unavailable. Restore it or choose another target.",
     "inspector.motion.clip-missing": "The referenced GLB animation clip is unavailable in the current model. Restore the asset or choose another clip.",
     "inspector.motion.part-missing": "One or more explode parts are currently unavailable or cannot be transformed independently. Restore or replace them.",
+    "inspector.motion.camera-missing": "The referenced camera view is missing. Restore it or choose another saved camera view.",
     "inspector.motion.trigger-target-missing": "The configured trigger object is missing. Choose another object or restore it.",
     "inspector.motion.data-binding-missing": "The referenced device data binding is missing. Bind the object or choose another data source.",
     "inspector.motion.data-query-missing": "The data query for this device binding is missing.",
@@ -2963,6 +3086,7 @@ export const NODE_MOTION_INSPECTOR_MESSAGES = {
     "inspector.field.motion.directionX.label": "Direction X",
     "inspector.field.motion.directionY.label": "Direction Y",
     "inspector.field.motion.directionZ.label": "Direction Z",
+    "inspector.field.motion.cameraView.label": "Target camera view",
     "inspector.field.motion.playbackMode.label": "Playback",
     "inspector.field.motion.delay.label": "Start delay (s)",
     "inspector.field.motion.endBehavior.label": "End behavior",
@@ -2993,6 +3117,7 @@ export const NODE_MOTION_INSPECTOR_MESSAGES = {
     "inspector.option.motion.kind.scan-light.label": "Surface scan light",
     "inspector.option.motion.kind.flow-indicator.label": "Flow indicator",
     "inspector.option.motion.kind.particle.label": "Particle emitter",
+    "inspector.option.motion.kind.camera-transition.label": "Camera transition",
     "inspector.option.motion.kind.data-mapping.label": "Real-time mapping",
     "inspector.option.motion.particlePreset.steam.label": "Steam",
     "inspector.option.motion.particlePreset.droplets.label": "Water droplets",
@@ -3013,6 +3138,7 @@ export const NODE_MOTION_INSPECTOR_MESSAGES = {
     "inspector.option.motion.explodeAction.reassemble.label": "Reassemble only",
     "inspector.option.motion.clip.none.label": "Select animation clip",
     "inspector.option.motion.targetNode.none.label": "Select target object",
+    "inspector.option.motion.cameraView.none.label": "Select camera view",
     "inspector.option.motion.followAxes.xyz.label": "All axes (X, Y, Z)",
     "inspector.option.motion.followAxes.xz.label": "Horizontal plane (X, Z)",
     "inspector.option.motion.followAxes.xy.label": "X-Y plane",
@@ -3075,6 +3201,7 @@ export const NODE_MOTION_INSPECTOR_MESSAGES = {
     "problem.dataConfigProblem.configMotionClipMissing.detail": "Motion on node {nodeId} references GLB animation clip {clipRef}, which is not available in the current asset.",
     "problem.dataConfigProblem.configMotionPartMissing.detail": "Explode motion on node {nodeId} references part {partNodeId}, which is currently unavailable.",
     "problem.dataConfigProblem.configMotionFlowMissing.detail": "Flow mapping on node {nodeId} requires a configured flow indicator ({flowMotionId}).",
+    "problem.dataConfigProblem.configMotionCameraMissing.detail": "Camera transition on node {nodeId} references camera view {cameraViewId}, which is not part of the saved camera views.",
     "problem.motionGlbClip.missing.title": "GLB animation clip is unavailable",
     "problem.motionGlbClip.missing.detail": "Motion on node {nodeId} references GLB animation clip {clipRef}, which is not available in the loaded asset.",
     "problem.motionExplodePart.unresolved.title": "Explode part could not be resolved",
@@ -3098,6 +3225,7 @@ export const NODE_MOTION_INSPECTOR_MESSAGES = {
     "inspector.motion.addScanLight": "添加表面扫光",
     "inspector.motion.addFlowIndicator": "添加流向指示",
     "inspector.motion.addParticle": "添加粒子发射",
+    "inspector.motion.addCameraTransition": "添加相机切换",
     "inspector.motion.addDataMapping": "添加实时映射",
     "inspector.motion.spin": "持续自转",
     "inspector.motion.pingPong": "往返移动",
@@ -3113,6 +3241,7 @@ export const NODE_MOTION_INSPECTOR_MESSAGES = {
     "inspector.motion.scanLight": "表面扫光",
     "inspector.motion.flowIndicator": "流向指示",
     "inspector.motion.particle": "粒子发射",
+    "inspector.motion.cameraTransition": "相机切换",
     "inspector.motion.dataMapping": "实时映射",
     "inspector.motion.waypoints": "路径点",
     "inspector.motion.addWaypoint": "添加路径点",
@@ -3151,6 +3280,7 @@ export const NODE_MOTION_INSPECTOR_MESSAGES = {
     "inspector.motion.target-missing": "引用的目标对象暂时不可用，请恢复该对象或重新选择目标。",
     "inspector.motion.clip-missing": "引用的 GLB 动画片段在当前模型中不可用，请恢复资源或重新选择片段。",
     "inspector.motion.part-missing": "有一个或多个展开部件暂时无法解析或无法独立变换，请恢复或重新选择部件。",
+    "inspector.motion.camera-missing": "引用的相机视角暂时缺失，请恢复该视角或重新选择已保存的相机视角。",
     "inspector.motion.trigger-target-missing": "已配置的触发对象暂时缺失，请恢复该对象或重新选择触发对象。",
     "inspector.motion.data-binding-missing": "引用的设备数据绑定缺失，请先为对象绑定数据或选择其他数据来源。",
     "inspector.motion.data-query-missing": "该设备绑定指向的数据查询已缺失。",
@@ -3243,6 +3373,7 @@ export const NODE_MOTION_INSPECTOR_MESSAGES = {
     "inspector.field.motion.directionX.label": "方向 X",
     "inspector.field.motion.directionY.label": "方向 Y",
     "inspector.field.motion.directionZ.label": "方向 Z",
+    "inspector.field.motion.cameraView.label": "目标相机视角",
     "inspector.field.motion.playbackMode.label": "播放方式",
     "inspector.field.motion.delay.label": "启动延迟 (秒)",
     "inspector.field.motion.endBehavior.label": "末帧行为",
@@ -3273,6 +3404,7 @@ export const NODE_MOTION_INSPECTOR_MESSAGES = {
     "inspector.option.motion.kind.scan-light.label": "表面扫光",
     "inspector.option.motion.kind.flow-indicator.label": "流向指示",
     "inspector.option.motion.kind.particle.label": "粒子发射",
+    "inspector.option.motion.kind.camera-transition.label": "相机切换",
     "inspector.option.motion.kind.data-mapping.label": "实时映射",
     "inspector.option.motion.particlePreset.steam.label": "蒸汽",
     "inspector.option.motion.particlePreset.droplets.label": "水滴",
@@ -3293,6 +3425,7 @@ export const NODE_MOTION_INSPECTOR_MESSAGES = {
     "inspector.option.motion.explodeAction.reassemble.label": "仅复原",
     "inspector.option.motion.clip.none.label": "选择动画片段",
     "inspector.option.motion.targetNode.none.label": "选择目标对象",
+    "inspector.option.motion.cameraView.none.label": "选择相机视角",
     "inspector.option.motion.followAxes.xyz.label": "全部轴 (X, Y, Z)",
     "inspector.option.motion.followAxes.xz.label": "水平面 (X, Z)",
     "inspector.option.motion.followAxes.xy.label": "X-Y 平面",
@@ -3355,6 +3488,7 @@ export const NODE_MOTION_INSPECTOR_MESSAGES = {
     "problem.dataConfigProblem.configMotionClipMissing.detail": "节点 {nodeId} 的动效引用了 GLB 动画片段 {clipRef}，但当前资源中不存在该片段。",
     "problem.dataConfigProblem.configMotionPartMissing.detail": "节点 {nodeId} 的部件展开动效引用了暂时不可用的部件 {partNodeId}。",
     "problem.dataConfigProblem.configMotionFlowMissing.detail": "节点 {nodeId} 的流向映射缺少可用的流向指示 ({flowMotionId})。",
+    "problem.dataConfigProblem.configMotionCameraMissing.detail": "节点 {nodeId} 的相机切换引用了未保存或已删除的相机视角 {cameraViewId}。",
     "problem.motionGlbClip.missing.title": "GLB 动画片段不可用",
     "problem.motionGlbClip.missing.detail": "节点 {nodeId} 的动效引用了 GLB 动画片段 {clipRef}，但当前加载的资源中不存在该片段。",
     "problem.motionExplodePart.unresolved.title": "展开部件无法解析",

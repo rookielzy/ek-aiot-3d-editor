@@ -1,6 +1,7 @@
 import { render } from "@testing-library/react";
 import { it } from "vitest";
 import {
+  verifyWorkbenchCameraTransition,
   verifyWorkbenchDeviceDataMotion,
   verifyWorkbenchExplodeAndReassemble,
   verifyWorkbenchFollowAndLookAt,
@@ -106,6 +107,14 @@ it("authors scan light and flow indicator with live speed/color data rules in th
 
 it("authors particle emission parameters, previews steam, and toggles start/stop in the React Workbench", async () => {
   await verifyWorkbenchParticleMotion(
+    "en",
+    (props, host) => render(<EditorWorkbench {...props} />, { container: host }),
+    (trigger, value) => selectInspectorOption(trigger, value)
+  );
+}, 20_000);
+
+it("authors camera transitions between saved views, previews and restores browsing state, and diagnoses missing views in the React Workbench", async () => {
+  await verifyWorkbenchCameraTransition(
     "en",
     (props, host) => render(<EditorWorkbench {...props} />, { container: host }),
     (trigger, value) => selectInspectorOption(trigger, value)

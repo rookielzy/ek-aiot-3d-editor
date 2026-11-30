@@ -228,6 +228,9 @@
         <p v-if="item.partsMissing" class="ek-inspector-warning" role="status">
           {{ i18n.t("inspector.motion.part-missing") }}
         </p>
+        <p v-if="item.cameraMissing" class="ek-inspector-warning" role="status">
+          {{ i18n.t("inspector.motion.camera-missing") }}
+        </p>
         <p v-if="item.dataProblemKey" class="ek-inspector-warning" role="status">
           {{ i18n.t(item.dataProblemKey) }}
         </p>
@@ -251,7 +254,7 @@
 <script setup lang="ts">
 import { computed, ref, useId, watch } from "vue";
 import {
-  addExplodeMotionPart, addFlowColorMappingRule, addPathMotionWaypoint, buildExplodePartOptions, buildNodeMotionFields, createNodeMotionForNode, getAvailableGlbAnimationClips, getAvailableNodeMotionKindActions, getExplodePartCandidates, getExplodePartStatusForInspector, getFlowColorRuleOperators, getFlowColorRuleValueKind, getNodeMotionDataProblemKey, getNodeMotionFieldProblemKey, getNodeMotionPreviewStatusKey, getNodeMotions, getNodeMotionTitleKey, isExplodePartStatusBroken, isNodeMotionClipMissing, isNodeMotionExplodePartsMissing, isNodeMotionFlowMissing, isNodeMotionPathMissing, isNodeMotionTargetMissing, isNodeMotionTriggerTargetMissing, removeExplodeMotionPart, removeFlowColorMappingRule, removePathMotionWaypoint, resolveNodeMotionPreviewStates, updateExplodeMotionPartDirection, updateExplodeMotionPartDistance, updateExplodeMotionPartNode, updateFlowColorMappingRuleField, updateNodeMotionField, updatePathMotionWaypoint,
+  addExplodeMotionPart, addFlowColorMappingRule, addPathMotionWaypoint, buildExplodePartOptions, buildNodeMotionFields, createNodeMotionForNode, getAvailableGlbAnimationClips, getAvailableNodeMotionKindActions, getExplodePartCandidates, getExplodePartStatusForInspector, getFlowColorRuleOperators, getFlowColorRuleValueKind, getNodeMotionDataProblemKey, getNodeMotionFieldProblemKey, getNodeMotionPreviewStatusKey, getNodeMotions, getNodeMotionTitleKey, isExplodePartStatusBroken, isNodeMotionCameraViewMissing, isNodeMotionClipMissing, isNodeMotionExplodePartsMissing, isNodeMotionFlowMissing, isNodeMotionPathMissing, isNodeMotionTargetMissing, isNodeMotionTriggerTargetMissing, removeExplodeMotionPart, removeFlowColorMappingRule, removePathMotionWaypoint, resolveNodeMotionPreviewStates, updateExplodeMotionPartDirection, updateExplodeMotionPartDistance, updateExplodeMotionPartNode, updateFlowColorMappingRuleField, updateNodeMotionField, updatePathMotionWaypoint,
   type Editor, type EditorRuntime, type FlowColorDataMappingMotion, type NodeMotion, type NodeMotionFieldId, type NodeMotionKind, type NodeMotionPreviewState, type SceneSnapshot
 } from "@ek-aiot/3d-editor-core";
 import InspectorColorInput from "./InspectorColorInput.vue";
@@ -304,6 +307,7 @@ const items = computed(() => {
     const targetMissing = isNodeMotionTargetMissing(props.snapshot, props.nodeId, motion);
     const clipMissing = isNodeMotionClipMissing(props.snapshot, props.nodeId, motion, props.runtime);
     const partsMissing = isNodeMotionExplodePartsMissing(props.snapshot, motion, props.runtime);
+    const cameraMissing = isNodeMotionCameraViewMissing(props.snapshot, motion);
     const explodeParts = motion.kind === "explode"
       ? motion.parts.map((part, partIndex) => {
         const status = getExplodePartStatusForInspector(props.snapshot, part.nodeId, props.runtime);
@@ -349,10 +353,11 @@ const items = computed(() => {
       targetMissing,
       clipMissing,
       partsMissing,
+      cameraMissing,
       explodeParts,
       flowColorRules,
       canAddExplodePart,
-      previewStatusKey: getNodeMotionPreviewStatusKey(currentPlaying, itemState, { pathMissing, flowMissing, targetMissing, clipMissing, partsMissing }),
+      previewStatusKey: getNodeMotionPreviewStatusKey(currentPlaying, itemState, { pathMissing, flowMissing, targetMissing, clipMissing, partsMissing, cameraMissing }),
       dataProblemKey: getNodeMotionDataProblemKey(props.snapshot, props.nodeId, motion),
       fields: buildNodeMotionFields(motion, currentPlaying ? "playing" : itemState, {
         snapshot: props.snapshot,

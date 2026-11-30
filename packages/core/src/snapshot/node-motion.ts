@@ -1,4 +1,5 @@
 import { getGlbImportManifestFromMetadata } from "../assets/import-pipeline";
+import type { AuthoredCameraView, CameraViewId } from "../cameras/types";
 import { matchesDataComparison, normalizeDataColorHex } from "../data-sources/color-rules";
 import type { DataParameterValue } from "../data-sources/types";
 import { isPlainRecord } from "./json";
@@ -169,6 +170,7 @@ export const NODE_MOTION_KINDS = [
   "scan-light",
   "flow-indicator",
   "particle",
+  "camera-transition",
   "data-mapping"
 ] as const;
 
@@ -187,7 +189,8 @@ export type NodeMotionPropertyChannel =
   | "flow-indicator"
   | "flow-speed"
   | "flow-color"
-  | "particle";
+  | "particle"
+  | "camera";
 
 export interface ContinuousSpinMotion {
   id?: string;
@@ -373,6 +376,16 @@ export interface ParticleMotion {
   trigger?: NodeMotionTrigger;
 }
 
+export interface CameraTransitionMotion {
+  id?: string;
+  kind: "camera-transition";
+  cameraViewId?: CameraViewId;
+  durationSeconds: number;
+  easing: NodeMotionEasing;
+  delaySeconds?: number;
+  trigger?: NodeMotionTrigger;
+}
+
 export interface NumericDataMappingMotion {
   id?: string;
   kind: "data-mapping";
@@ -418,6 +431,7 @@ export type TriggerableNodeMotion =
   | ScanLightMotion
   | FlowIndicatorMotion
   | ParticleMotion
+  | CameraTransitionMotion
   | BoundedNodeMotion;
 
 export type NodeMotion =
@@ -600,6 +614,12 @@ export function createDefaultParticleMotion(
   };
 }
 
+export const DEFAULT_CAMERA_TRANSITION_MOTION: Readonly<CameraTransitionMotion> = Object.freeze<CameraTransitionMotion>({
+  kind: "camera-transition",
+  durationSeconds: 1,
+  easing: "ease-in-out"
+});
+
 export const DEFAULT_DATA_MAPPING_MOTION: Readonly<NumericDataMappingMotion> = Object.freeze({
   kind: "data-mapping",
   propertyKey: "",
@@ -686,6 +706,9 @@ export function createDefaultNodeMotion(kind: NodeMotionKind): NodeMotion {
   if (kind === "particle") {
     return createDefaultParticleMotion("steam");
   }
+  if (kind === "camera-transition") {
+    return { ...DEFAULT_CAMERA_TRANSITION_MOTION };
+  }
   if (kind === "data-mapping") return { ...DEFAULT_DATA_MAPPING_MOTION };
   return { ...DEFAULT_CONTINUOUS_SPIN_MOTION };
 }
@@ -737,6 +760,25 @@ export function isFlowIndicatorMotion(motion: NodeMotion): motion is FlowIndicat
 
 export function isParticleMotion(motion: NodeMotion): motion is ParticleMotion {
   return motion.kind === "particle";
+}
+
+export function isCameraTransitionMotion(motion: NodeMotion): motion is CameraTransitionMotion {
+  return motion.kind === "camera-transition";
+}
+
+export function resolveNodeMotionCameraView(
+  snapshot: Partial<Pick<SceneSnapshot, "cameras">> | undefined,
+  cameraViewId: string | undefined
+): AuthoredCameraView | null {
+  if (!snapshot?.cameras || !cameraViewId || cameraViewId.trim().length === 0) return null;
+  return snapshot.cameras[cameraViewId] ?? null;
+}
+
+export function isNodeMotionCameraViewResolved(
+  snapshot: Partial<Pick<SceneSnapshot, "cameras">> | undefined,
+  cameraViewId: string | undefined
+): boolean {
+  return resolveNodeMotionCameraView(snapshot, cameraViewId) !== null;
 }
 
 export function resolveNodeMotionParticleAction(
@@ -986,6 +1028,8 @@ export function getNodeMotionPropertyChannel(motion: NodeMotion): NodeMotionProp
       return "flow-indicator";
     case "particle":
       return "particle";
+    case "camera-transition":
+      return "camera";
     case "data-mapping":
       if (motion.property === "path-progress") return "position";
       return motion.property;
@@ -2144,6 +2188,17 @@ export function isNodeMotion(value: unknown): value is NodeMotion {
         "trigger"
       ]);
   }
+  if (value.kind === "camera-transition") {
+    if ("cameraViewId" in value && (typeof value.cameraViewId !== "string" || value.cameraViewId.trim().length === 0)) {
+      return false;
+    }
+    if ("delaySeconds" in value && !isNodeMotionDelay(value.delaySeconds)) {
+      return false;
+    }
+    return isNodeMotionDuration(value.durationSeconds) &&
+      isNodeMotionEasing(value.easing) &&
+      hasOnlyKeys(value, ["id", "kind", "cameraViewId", "durationSeconds", "easing", "delaySeconds", "trigger"]);
+  }
   if (value.kind === "follow") {
     if ("targetNodeId" in value && (typeof value.targetNodeId !== "string" || value.targetNodeId.trim().length === 0)) {
       return false;
@@ -2406,6 +2461,13 @@ export function areNodeMotionsEqual(left: NodeMotion | undefined, right: NodeMot
       left.direction[2] === right.direction[2] &&
       left.color === right.color;
   }
+  if (left.kind === "camera-transition") {
+    return right.kind === "camera-transition" &&
+      left.cameraViewId === right.cameraViewId &&
+      left.durationSeconds === right.durationSeconds &&
+      left.easing === right.easing &&
+      left.delaySeconds === right.delaySeconds;
+  }
   if (left.kind === "follow") {
     return right.kind === "follow" &&
       left.targetNodeId === right.targetNodeId &&
@@ -2479,6 +2541,7 @@ export function areNodeMotionsEqual(left: NodeMotion | undefined, right: NodeMot
     right.kind === "scan-light" ||
     right.kind === "flow-indicator" ||
     right.kind === "particle" ||
+    right.kind === "camera-transition" ||
     right.kind === "path" ||
     right.kind === "material-transition" ||
     right.kind === "scale" ||

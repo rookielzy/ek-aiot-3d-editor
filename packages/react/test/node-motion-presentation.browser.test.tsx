@@ -5,6 +5,7 @@ import { Mesh, MeshStandardMaterial, Points, Vector3, type Object3D } from "thre
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { page, userEvent } from "vitest/browser";
 import {
+  buildDataConfigProblems,
   buildSaveDataConnectionCommand,
   buildSaveDataObjectBindingCommand,
   buildSaveDataQueryCommand,
@@ -2319,6 +2320,200 @@ describe("node motion click-open-door browser acceptance", () => {
       expect(shaderErrors).toEqual([]);
     } finally {
       consoleErrorSpy.mockRestore();
+    }
+  }, 60000);
+
+  it("authors camera transitions between saved views, previews and restores edit browse state, transitions via viewport click after .ek3d reopen, and diagnoses missing views across React and Vue", async () => {
+    const deviceGlb = createNamedPanelGlb("PumpPanel", 2.4);
+    const authorEditor = createEditor();
+    const importPump = await authorEditor.importGlbAsset({
+      objectId: "pump",
+      name: "Pump",
+      loader: new ThreeGltfLoaderAdapter(),
+      asset: { id: "pump-glb", kind: "glb", label: "pump.glb", source: deviceGlb }
+    });
+    expect(importPump.ok, "import Pump GLB").toBe(true);
+    expect(authorEditor.dispatch({
+      type: "create-camera-view",
+      view: {
+        id: "view-pump",
+        name: "Pump View",
+        projection: { kind: "perspective", fov: 48 },
+        position: [0, 1.5, 6],
+        target: [0, 0, 0],
+        near: 0.1,
+        far: 150
+      }
+    }).ok).toBe(true);
+    expect(authorEditor.dispatch({
+      type: "create-camera-view",
+      view: {
+        id: "view-valve",
+        name: "Valve Close-up",
+        projection: { kind: "perspective", fov: 34 },
+        position: [6, 3, 2],
+        target: [1, 0.5, 0],
+        near: 0.2,
+        far: 200
+      }
+    }).ok).toBe(true);
+
+    // 1. Author camera transition on Pump in React Workbench, preview & restore browse state, export .ek3d
+    const authorHost = await mountFrameworkHost("react", authorEditor, "en");
+    cleanup = authorHost.cleanup;
+    const authorRuntime = authorEditor.getRuntime()!;
+    await waitForCondition(
+      () => authorRuntime.getNodeMotionPreviewState?.("pump") === "ready",
+      "Pump runtime target ready"
+    );
+
+    await clickTreeItem(authorHost.host, "Pump");
+    await clickByText(authorHost.host, "Motion");
+    await clickByText(authorHost.host, "Add camera transition");
+    await waitForCondition(
+      () => getNodeMotions(authorEditor.getSnapshot().nodes.pump).length === 1,
+      "camera transition added"
+    );
+    const card = () => authorHost.host.querySelector<HTMLElement>("[data-motion-index='0']")!;
+    await selectComboboxOption(card(), "Target camera view", "view-valve");
+    await selectComboboxOption(card(), "Easing", "ease-out");
+    const durationInput = findSpinbutton(card(), "Duration (s)");
+    await userEvent.clear(durationInput);
+    await userEvent.fill(durationInput, "0.2");
+    await userEvent.keyboard("{Enter}");
+    await waitForCondition(() => {
+      const m = getNodeMotions(authorEditor.getSnapshot().nodes.pump)[0];
+      return m?.kind === "camera-transition" && m.cameraViewId === "view-valve" && m.durationSeconds === 0.2 && m.easing === "ease-out";
+    }, "camera transition configured");
+
+    // Establish edit browsing view, preview transition to Valve Close-up, then stop and verify exact restore
+    authorRuntime.applyCameraView({
+      id: "edit-browse",
+      name: "Edit Browse",
+      projection: { kind: "perspective", fov: 52 },
+      position: [0, 0, 5],
+      target: [0, 0, 0],
+      near: 0.1,
+      far: 120
+    });
+    await clickByText(card(), "Preview");
+    await waitForCondition(() => {
+      const captured = authorRuntime.captureCameraView();
+      return captured.ok &&
+        Math.abs((captured.view.position?.[0] ?? 0) - 6) < 0.1 &&
+        Math.abs((captured.view.position?.[1] ?? 0) - 3) < 0.1 &&
+        Math.abs((captured.view.position?.[2] ?? 0) - 2) < 0.1 &&
+        Math.abs((captured.view.projection?.fov ?? 0) - 34) < 0.2;
+    }, "edit preview transitions camera to Valve Close-up");
+
+    await clickByText(card(), "Stop");
+    await waitForCondition(() => {
+      const captured = authorRuntime.captureCameraView();
+      return captured.ok &&
+        Math.abs((captured.view.position?.[0] ?? 99) - 0) < 0.05 &&
+        Math.abs((captured.view.position?.[1] ?? 99) - 0) < 0.05 &&
+        Math.abs((captured.view.position?.[2] ?? 99) - 5) < 0.05 &&
+        Math.abs((captured.view.projection?.fov ?? 0) - 52) < 0.1;
+    }, "edit preview stop restores prior browsing camera state");
+
+    const exported = authorEditor.exportProject();
+    expect(exported.ok, "export camera transition .ek3d").toBe(true);
+    const packageBytes = new Uint8Array(exported.packageBytes!);
+    authorHost.cleanup();
+    cleanup = null;
+    document.body.innerHTML = "";
+
+    // 2. Reopen in both React (en) and Vue (zh-CN) with real WebGL viewports
+    for (const [framework, locale] of [["react", "en"], ["vue", "zh-CN"]] as const) {
+      const reopened = createEditor();
+      const restored = reopened.importProject(new Uint8Array(packageBytes));
+      expect(restored.ok, `${framework} import camera transition .ek3d`).toBe(true);
+      expect(getNodeMotions(reopened.getSnapshot().nodes.pump)).toMatchObject([{
+        kind: "camera-transition",
+        cameraViewId: "view-valve",
+        durationSeconds: 0.2,
+        easing: "ease-out"
+      }]);
+
+      const mounted = await mountFrameworkHost(framework, reopened, locale);
+      cleanup = mounted.cleanup;
+      const runtime = reopened.getRuntime()!;
+      await waitForCondition(
+        () => runtime.getNodeMotionPreviewState?.("pump", 0) === "ready",
+        `${framework} pump camera transition ready`
+      );
+
+      runtime.applyCameraView({
+        id: "start-browse",
+        name: "Start Browse",
+        projection: { kind: "perspective", fov: 50 },
+        position: [0, 0, 5],
+        target: [0, 0, 0],
+        near: 0.1,
+        far: 120
+      });
+      await waitFrames(2);
+
+      const canvas = mounted.host.querySelector("canvas")!;
+      expect(canvas.getContext("webgl2") ?? canvas.getContext("webgl"), `${framework} WebGL context`).toBeTruthy();
+      const canvasCenter = () => {
+        const rect = canvas.getBoundingClientRect();
+        return { x: Math.round(rect.width / 2), y: Math.round(rect.height / 2) };
+      };
+
+      // Enter presentation mode and click Pump in WebGL viewport -> camera smoothly moves to Valve Close-up
+      await clickByText(mounted.host, locale === "en" ? "Presentation mode" : "展示模式");
+      await waitForCondition(() => Boolean(runtime.isPresentationMode?.()), `${framework} presentation active`);
+
+      await userEvent.click(canvas, { position: canvasCenter() });
+      await waitForCondition(() => {
+        const captured = runtime.captureCameraView();
+        return captured.ok &&
+          Math.abs((captured.view.position?.[0] ?? 0) - 6) < 0.1 &&
+          Math.abs((captured.view.position?.[1] ?? 0) - 3) < 0.1 &&
+          Math.abs((captured.view.position?.[2] ?? 0) - 2) < 0.1 &&
+          Math.abs((captured.view.target?.[0] ?? 0) - 1) < 0.1 &&
+          Math.abs((captured.view.projection?.fov ?? 0) - 34) < 0.2;
+      }, `${framework} click transitions camera smoothly to Valve Close-up`);
+
+      // Exit presentation mode restores pre-transition browsing camera state
+      await clickByText(mounted.host, locale === "en" ? "Exit presentation" : "退出展示");
+      await waitForCondition(() => !runtime.isPresentationMode?.(), `${framework} exit presentation`);
+      await waitForCondition(() => {
+        const captured = runtime.captureCameraView();
+        return captured.ok &&
+          Math.abs((captured.view.position?.[0] ?? 99) - 0) < 0.05 &&
+          Math.abs((captured.view.position?.[2] ?? 99) - 5) < 0.05 &&
+          Math.abs((captured.view.projection?.fov ?? 0) - 50) < 0.1;
+      }, `${framework} exit presentation restores camera browse state`);
+
+      // Delete target camera view -> missing-camera warning & locatable config problem; undo restores
+      await clickTreeItem(mounted.host, "Pump");
+      await clickByText(mounted.host, locale === "en" ? "Motion" : "动效");
+      expect(reopened.dispatch({ type: "delete-camera-view", viewId: "view-valve" }).ok).toBe(true);
+      const expectedWarning = locale === "en"
+        ? "The referenced camera view is missing. Restore it or choose another saved camera view."
+        : "引用的相机视角暂时缺失，请恢复该视角或重新选择已保存的相机视角。";
+      await waitForCondition(
+        () => Boolean(mounted.host.textContent?.includes(expectedWarning)),
+        `${framework} displays missing camera view warning`
+      );
+      expect(buildDataConfigProblems(reopened.getSnapshot())).toMatchObject([{
+        code: "config-motion-camera-missing",
+        target: { kind: "object", objectId: "pump" }
+      }]);
+
+      expect(reopened.undo().ok).toBe(true);
+      await waitForCondition(
+        () => !mounted.host.textContent?.includes(expectedWarning) &&
+          runtime.getNodeMotionPreviewState?.("pump", 0) === "ready",
+        `${framework} recovers after camera view restore`
+      );
+      expect(buildDataConfigProblems(reopened.getSnapshot())).toEqual([]);
+
+      mounted.cleanup();
+      cleanup = null;
+      document.body.innerHTML = "";
     }
   }, 60000);
 });
