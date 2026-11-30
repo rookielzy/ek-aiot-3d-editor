@@ -1,10 +1,13 @@
 import { useId, useLayoutEffect, useState } from "react";
 import {
-  buildNodeMotionFields, createNodeMotionForNode, getAvailableNodeMotionKindActions, getNodeMotionDataProblemKey, getNodeMotionFieldProblemKey, getNodeMotions, getNodeMotionTitleKey, isNodeMotionTriggerTargetMissing, resolveNodeMotionPreviewStates, updateNodeMotionField,
+  addPathMotionWaypoint, buildNodeMotionFields, createNodeMotionForNode, getAvailableNodeMotionKindActions, getNodeMotionDataProblemKey, getNodeMotionFieldProblemKey, getNodeMotions, getNodeMotionTitleKey, isNodeMotionPathMissing, isNodeMotionTriggerTargetMissing, removePathMotionWaypoint, resolveNodeMotionPreviewStates, updateNodeMotionField, updatePathMotionWaypoint,
   type Editor, type EditorRuntime, type NodeMotion, type NodeMotionFieldId, type NodeMotionKind, type NodeMotionPreviewState, type SceneSnapshot
 } from "@ek-aiot/3d-editor-core";
 import { InspectorFieldControl } from "./InspectorFieldControl";
+import { InspectorNumberInput } from "./InspectorNumberInput";
 import { renderFieldLabel, type InspectorI18n } from "./inspector-i18n";
+
+const WAYPOINT_AXES = ["X", "Y", "Z"] as const;
 
 interface NodeMotionInspectorProps {
   editor: Editor;
@@ -19,6 +22,7 @@ interface NodeMotionInspectorProps {
 export function NodeMotionInspector({ editor, snapshot, runtime, nodeId, motions, state, i18n }: NodeMotionInspectorProps) {
   const problemId = useId();
   const [invalidTarget, setInvalidTarget] = useState<{ index: number; field: NodeMotionFieldId } | null>(null);
+  const [invalidWaypoint, setInvalidWaypoint] = useState<{ index: number; waypointIndex: number; axisIndex: number } | null>(null);
   const [editFailed, setEditFailed] = useState(false);
   const { playing, allPlaying, items: previewItems } = resolveNodeMotionPreviewStates(runtime, nodeId, motions, state);
   const kindActions = getAvailableNodeMotionKindActions(snapshot, nodeId);
@@ -26,7 +30,10 @@ export function NodeMotionInspector({ editor, snapshot, runtime, nodeId, motions
 
   function save(next: readonly NodeMotion[]) {
     const result = editor.dispatch({ type: "set-node-motions", nodeId, motions: next });
-    if (result.ok) setInvalidTarget(null);
+    if (result.ok) {
+      setInvalidTarget(null);
+      setInvalidWaypoint(null);
+    }
     setEditFailed(!result.ok);
     return result.ok;
   }
@@ -53,6 +60,32 @@ export function NodeMotionInspector({ editor, snapshot, runtime, nodeId, motions
     return save(currentList.map((entry, entryIndex) => entryIndex === index ? next : entry));
   }
 
+  function updatePathMotion(index: number, updater: (motion: Extract<NodeMotion, { kind: "path" }>) => NodeMotion | null) {
+    const latest = editor.getSnapshot();
+    const currentList = getNodeMotions(latest.nodes[nodeId]);
+    const current = currentList[index];
+    if (!current || current.kind !== "path") return false;
+    const next = updater(current);
+    if (next === null) return false;
+    return save(currentList.map((entry, entryIndex) => entryIndex === index ? next : entry));
+  }
+
+  function commitWaypoint(index: number, waypointIndex: number, axisIndex: 0 | 1 | 2, input: string) {
+    return updatePathMotion(index, (current) => {
+      const next = updatePathMotionWaypoint(current, waypointIndex, axisIndex, input);
+      setInvalidWaypoint(next ? null : { index, waypointIndex, axisIndex });
+      return next;
+    });
+  }
+
+  function addWaypoint(index: number) {
+    return updatePathMotion(index, (current) => addPathMotionWaypoint(current));
+  }
+
+  function removeWaypoint(index: number, waypointIndex: number) {
+    return updatePathMotion(index, (current) => removePathMotionWaypoint(current, waypointIndex));
+  }
+
   return (
     <section className="ek-inspector-section">
       {motions.length > 0 ? (
@@ -61,7 +94,9 @@ export function NodeMotionInspector({ editor, snapshot, runtime, nodeId, motions
             const { itemState, itemPlaying } = previewItems[index]!;
             const fields = buildNodeMotionFields(motion, playing ? "playing" : itemState, { snapshot, nodeId });
             const fieldError = invalidTarget?.index === index ? invalidTarget.field : null;
+            const waypointError = invalidWaypoint?.index === index ? invalidWaypoint : null;
             const dataProblemKey = getNodeMotionDataProblemKey(snapshot, nodeId, motion);
+            const pathMissing = isNodeMotionPathMissing(snapshot, nodeId, motion);
             return (
               <article key={motion.id ?? `${index}:${motion.kind}`} className="ek-motion-item" data-motion-index={index}>
                 <header className="ek-inspector-section__header">
@@ -83,6 +118,50 @@ export function NodeMotionInspector({ editor, snapshot, runtime, nodeId, motions
                     </label>
                   ))}
                 </div>
+                {motion.kind === "path" ? (
+                  <div className="ek-motion-waypoints">
+                    <div className="ek-motion-waypoints__header">
+                      <span>{i18n.t("inspector.motion.waypoints")}</span>
+                      <button type="button" disabled={playing} onClick={() => addWaypoint(index)}>
+                        {i18n.t("inspector.motion.addWaypoint")}
+                      </button>
+                    </div>
+                    {motion.waypoints.map((point, wpIndex) => (
+                      <div key={wpIndex} className="ek-motion-waypoint-row">
+                        <span className="ek-motion-waypoint-index">#{wpIndex + 1}</span>
+                        {WAYPOINT_AXES.map((axis, axisIndex) => {
+                          const isInvalid = waypointError?.waypointIndex === wpIndex && waypointError.axisIndex === axisIndex;
+                          return (
+                            <InspectorNumberInput
+                              key={axis}
+                              aria-label={i18n.t("inspector.motion.waypointAxis", { index: wpIndex + 1, axis })}
+                              aria-invalid={isInvalid || undefined}
+                              aria-describedby={isInvalid ? `${problemId}-wp-${index}` : undefined}
+                              disabled={playing}
+                              value={String(point[axisIndex])}
+                              step={0.1}
+                              onReset={() => setInvalidWaypoint((prev) => prev?.index === index ? null : prev)}
+                              onCommit={(value) => commitWaypoint(index, wpIndex, axisIndex as 0 | 1 | 2, value)}
+                            />
+                          );
+                        })}
+                        <button
+                          type="button"
+                          aria-label={i18n.t("inspector.motion.removeWaypoint", { index: wpIndex + 1 })}
+                          disabled={playing || motion.waypoints.length <= 2}
+                          onClick={() => removeWaypoint(index, wpIndex)}
+                        >
+                          ×
+                        </button>
+                      </div>
+                    ))}
+                    {waypointError ? (
+                      <small className="ek-inspector-field-problem" id={`${problemId}-wp-${index}`} role="alert">
+                        {i18n.t("inspector.motion.invalidWaypoint")}
+                      </small>
+                    ) : null}
+                  </div>
+                ) : null}
                 <div className="ek-inspector-button-row">
                   <button type="button" data-ek-discard-draft disabled={!itemPlaying && (playing || itemState !== "ready")}
                     onClick={() => itemPlaying ? runtime?.stopNodeMotionPreview?.() : runtime?.startNodeMotionPreview?.(nodeId, index)}>
@@ -92,11 +171,14 @@ export function NodeMotionInspector({ editor, snapshot, runtime, nodeId, motions
                     {i18n.t("inspector.motion.remove")}
                   </button>
                 </div>
-                {!playing && itemState !== "ready" ? (
+                {!playing && itemState !== "ready" && !(itemState === "path-missing" && pathMissing) ? (
                   <p className="ek-inspector-warning" role="status">{i18n.t(`inspector.motion.${itemState}`)}</p>
                 ) : null}
                 {isNodeMotionTriggerTargetMissing(snapshot, motion) ? (
                   <p className="ek-inspector-warning" role="status">{i18n.t("inspector.motion.trigger-target-missing")}</p>
+                ) : null}
+                {pathMissing ? (
+                  <p className="ek-inspector-warning" role="status">{i18n.t("inspector.motion.path-missing")}</p>
                 ) : null}
                 {dataProblemKey ? (
                   <p className="ek-inspector-warning" role="status">{i18n.t(dataProblemKey)}</p>

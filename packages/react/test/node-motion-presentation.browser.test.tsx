@@ -1,7 +1,7 @@
 import React from "react";
 import { createRoot } from "react-dom/client";
 import { createApp, markRaw, type App as VueApp } from "vue";
-import { Mesh, MeshStandardMaterial, Vector3 } from "three";
+import { Mesh, MeshStandardMaterial, Vector3, type Object3D } from "three";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { page, userEvent } from "vitest/browser";
 import {
@@ -1003,6 +1003,229 @@ describe("node motion click-open-door browser acceptance", () => {
       expect(handleObj.position.y, `${framework} valve position restored`).toBeCloseTo(basePosY, 2);
       expect(beaconMesh.material, `${framework} alarm material restored`).toBe(beaconBaseMat);
       expect(reopened.getDataService!().getObjectDataState().preview.enabled).toBe(false);
+
+      mounted.cleanup();
+      cleanup = null;
+      document.body.innerHTML = "";
+    }
+  }, 60000);
+
+  it("authors turning AGV path cruise and 42% live path positioning, previews and restores, then replays after .ek3d restore in React and Vue", async () => {
+    const agvFleetGlb = buildMultiMeshGlb([
+      { name: "AgvCruise", translation: [-1, 0, -2], halfSize: 0.4, color: [0.2, 0.55, 0.9, 1] },
+      { name: "AgvLive", translation: [1, 0, -2], halfSize: 0.4, color: [0.15, 0.75, 0.45, 1] }
+    ]);
+    const authorEditor = createEditor();
+    const loader = new ThreeGltfLoaderAdapter();
+    const imported = await authorEditor.importGlbAsset({
+      objectId: "agv-fleet",
+      name: "AGV Fleet",
+      expandImportedTargets: true,
+      asset: { id: "agv-fleet-glb", kind: "glb", label: "agv-fleet.glb", source: agvFleetGlb },
+      loader
+    });
+    expect(imported.ok).toBe(true);
+
+    const agvCruiseId = Object.values(authorEditor.getSnapshot().nodes).find((n) => n.name === "AgvCruise")!.id;
+    const agvLiveId = Object.values(authorEditor.getSnapshot().nodes).find((n) => n.name === "AgvLive")!.id;
+
+    const connCmd = buildSaveDataConnectionCommand(authorEditor.getSnapshot(), {
+      id: "conn-fleet",
+      name: "Fleet API",
+      baseUrl: "https://fleet.plant.local",
+      auth: { kind: "none" },
+      headers: {},
+      timeoutMs: 5_000
+    });
+    expect(connCmd.ok && authorEditor.dispatch(connCmd.command).ok).toBe(true);
+    const queryCmd = buildSaveDataQueryCommand(authorEditor.getSnapshot(), {
+      id: "query-fleet",
+      connectionId: "conn-fleet",
+      name: "AGV Position",
+      path: "/api/agv/position",
+      parameters: [],
+      updatePolicy: createDefaultDataQueryUpdatePolicy(),
+      mapping: {
+        mode: "array",
+        root: [{ kind: "key", key: "items" }],
+        identity: { kind: "path", path: [{ kind: "key", key: "deviceId" }], valueType: "string" },
+        displayName: null,
+        observedAt: null,
+        sourceQuality: null,
+        properties: [{
+          key: "progress",
+          label: "Route Progress",
+          type: "number",
+          nullable: false,
+          unit: "%",
+          source: [{ kind: "key", key: "progress" }],
+          transform: { kind: "raw" },
+          range: null,
+          allowed: null
+        }]
+      }
+    });
+    expect(queryCmd.ok && authorEditor.dispatch(queryCmd.command).ok).toBe(true);
+    const bindingCmd = buildSaveDataObjectBindingCommand(authorEditor.getSnapshot(), {
+      objectNodeId: "agv-fleet",
+      queryId: "query-fleet",
+      deviceId: "agv-01",
+      enabled: true,
+      details: [{ key: "progress" }]
+    });
+    expect(bindingCmd.ok && authorEditor.dispatch(bindingCmd.command).ok).toBe(true);
+
+    const authorHost = await mountFrameworkHost("react", authorEditor, "en");
+    cleanup = authorHost.cleanup;
+    await waitForCondition(
+      () => authorEditor.getRuntime()?.getNodeMotionPreviewState?.(agvCruiseId) === "ready",
+      "AgvCruise ready"
+    );
+
+    const fillNumber = async (input: HTMLInputElement, value: string) => {
+      await userEvent.clear(input);
+      await userEvent.fill(input, value);
+      await userEvent.keyboard("{Enter}");
+    };
+    const findByAriaLabel = (container: HTMLElement, label: string) => {
+      const el = container.querySelector<HTMLInputElement>(`input[aria-label='${label}']`);
+      expect(el, `Expected input "${label}"`).toBeTruthy();
+      return el!;
+    };
+
+    // 1. Author AgvCruise: L-shaped route (0,0,0) -> (4,0,0) -> (4,0,4), speed=16 (0.5s), orientToPath=true, scene-load
+    await clickTreeItem(authorHost.host, "AgvCruise");
+    await clickByText(authorHost.host, "Motion");
+    await clickByText(authorHost.host, "Add path motion");
+    await waitForCondition(() => getNodeMotions(authorEditor.getSnapshot().nodes[agvCruiseId]).length === 1, "cruise path added");
+    await fillNumber(findByAriaLabel(authorHost.host, "Waypoint 1 X"), "0");
+    await fillNumber(findByAriaLabel(authorHost.host, "Waypoint 1 Z"), "0");
+    await fillNumber(findByAriaLabel(authorHost.host, "Waypoint 2 X"), "4");
+    await fillNumber(findByAriaLabel(authorHost.host, "Waypoint 2 Z"), "0");
+    await fillNumber(findByAriaLabel(authorHost.host, "Waypoint 3 X"), "4");
+    await fillNumber(findByAriaLabel(authorHost.host, "Waypoint 3 Z"), "4");
+    await selectComboboxOption(authorHost.host, "Timing mode", "speed");
+    await fillNumber(findSpinbutton(authorHost.host, "Speed (units/s)"), "16");
+    const cruiseOrient = authorHost.host.querySelector<HTMLElement>("[role='switch'][aria-label='Orient along path']")!;
+    await userEvent.click(cruiseOrient);
+    await selectComboboxOption(authorHost.host, "Trigger", "scene-load");
+    await waitForCondition(() => {
+      const m = getNodeMotions(authorEditor.getSnapshot().nodes[agvCruiseId])[0];
+      return m?.kind === "path" &&
+        m.timingMode === "speed" &&
+        m.speed === 16 &&
+        m.orientToPath &&
+        m.trigger?.kind === "scene-load" &&
+        m.waypoints[2]?.[0] === 4 &&
+        m.waypoints[2]?.[2] === 4;
+    }, "cruise path configured");
+
+    // Edit preview of AgvCruise reaches end of route, then Stop restores edit position [-1, 0, -2]
+    const authorCruiseObj = authorEditor.getRuntime()!.getNodeTarget(agvCruiseId)!;
+    const cruiseBasePos = authorCruiseObj.position.clone();
+    await clickByText(authorHost.host, "Preview");
+    await waitForCondition(
+      () => Math.abs(authorCruiseObj.position.x - 4) < 0.1 && Math.abs(authorCruiseObj.position.z - 4) < 0.1,
+      "cruise edit preview reaches (4,0,4)"
+    );
+    await clickByText(authorHost.host, "Stop");
+    await waitForCondition(
+      () => authorCruiseObj.position.distanceTo(cruiseBasePos) < 0.01,
+      "cruise edit preview restores edit position"
+    );
+
+    // 2. Author AgvLive: L-shaped route + real-time path-progress mapping
+    await clickTreeItem(authorHost.host, "AgvLive");
+    await clickByText(authorHost.host, "Add path motion");
+    await waitForCondition(() => getNodeMotions(authorEditor.getSnapshot().nodes[agvLiveId]).length === 1, "live path added");
+    await fillNumber(findByAriaLabel(authorHost.host, "Waypoint 1 X"), "0");
+    await fillNumber(findByAriaLabel(authorHost.host, "Waypoint 1 Z"), "0");
+    await fillNumber(findByAriaLabel(authorHost.host, "Waypoint 2 X"), "4");
+    await fillNumber(findByAriaLabel(authorHost.host, "Waypoint 2 Z"), "0");
+    await fillNumber(findByAriaLabel(authorHost.host, "Waypoint 3 X"), "4");
+    await fillNumber(findByAriaLabel(authorHost.host, "Waypoint 3 Z"), "4");
+    const liveOrient = authorHost.host.querySelector<HTMLElement>("[role='switch'][aria-label='Orient along path']")!;
+    await userEvent.click(liveOrient);
+
+    await clickByText(authorHost.host, "Add real-time mapping");
+    await waitForCondition(() => getNodeMotions(authorEditor.getSnapshot().nodes[agvLiveId]).length === 2, "live mapping added");
+    const liveMapCard = authorHost.host.querySelectorAll<HTMLElement>("[data-motion-index]")[1]!;
+    await selectComboboxOption(liveMapCard, "Target property", "path-progress");
+    await selectComboboxOption(liveMapCard, "Device field", "progress");
+    await waitForCondition(() => {
+      const m = getNodeMotions(authorEditor.getSnapshot().nodes[agvLiveId])[1];
+      return m?.kind === "data-mapping" && m.property === "path-progress" && m.propertyKey === "progress";
+    }, "live path-progress mapping configured");
+
+    // Export .ek3d from React host
+    const exported = authorEditor.exportProject();
+    expect(exported.ok, "export AGV .ek3d").toBe(true);
+    const packageBytes = new Uint8Array(exported.packageBytes!);
+    authorHost.cleanup();
+    cleanup = null;
+    document.body.innerHTML = "";
+
+    // Reopen exact .ek3d in both React (en) and Vue (zh-CN) hosts
+    for (const [framework, locale] of [["react", "en"], ["vue", "zh-CN"]] as const) {
+      let fixtureProgress = 42;
+      const fleetExecutor: DataRequestExecutor = async (): Promise<DataResponseDescriptor> => ({
+        status: 200,
+        body: JSON.stringify({ items: [{ deviceId: "agv-01", progress: fixtureProgress }] })
+      });
+
+      const reopened = createEditor({ executor: fleetExecutor });
+      const restored = reopened.importProject(new Uint8Array(packageBytes));
+      expect(restored.ok, `${framework} import AGV .ek3d`).toBe(true);
+
+      const mounted = await mountFrameworkHost(framework, reopened, locale);
+      cleanup = mounted.cleanup;
+      const runtime = reopened.getRuntime()!;
+      await waitForCondition(
+        () => runtime.getNodeMotionPreviewState?.(agvCruiseId) === "ready",
+        `${framework} AgvCruise ready`
+      );
+      const canvas = mounted.host.querySelector("canvas")!;
+      expect(canvas.getContext("webgl2") ?? canvas.getContext("webgl"), `${framework} WebGL context`).toBeTruthy();
+
+      const cruiseObj = runtime.getNodeTarget(agvCruiseId)!;
+      const liveObj = runtime.getNodeTarget(agvLiveId)!;
+      const cruiseEditPos = cruiseObj.position.clone();
+      const liveEditPos = liveObj.position.clone();
+      const forwardOf = (obj: Object3D) => new Vector3(0, 0, 1).applyQuaternion(obj.quaternion);
+
+      // Enter presentation mode:
+      // - AgvCruise auto-plays around corner to (4, 0, 4) facing +Z
+      // - AgvLive positions at 42% -> (3.36, 0, 0) facing +X
+      await clickByText(mounted.host, locale === "en" ? "Presentation mode" : "展示模式");
+      await waitForCondition(() => Boolean(runtime.isPresentationMode?.()), `${framework} presentation active`);
+      await waitForCondition(
+        () => Math.abs(cruiseObj.position.x - 4) < 0.05 && Math.abs(cruiseObj.position.z - 4) < 0.05,
+        `${framework} AgvCruise completes turning route`
+      );
+      expect(forwardOf(cruiseObj).x, `${framework} AgvCruise turned away from +X`).toBeCloseTo(0, 2);
+      expect(forwardOf(cruiseObj).z, `${framework} AgvCruise faces +Z after turn`).toBeCloseTo(1, 2);
+
+      await waitForCondition(
+        () => Math.abs(liveObj.position.x - 3.36) < 0.05 && Math.abs(liveObj.position.z) < 0.05,
+        `${framework} AgvLive at 42% (3.36, 0, 0)`
+      );
+      expect(forwardOf(liveObj).x, `${framework} AgvLive faces +X on leg 1`).toBeCloseTo(1, 2);
+
+      // Update live progress past turn to 75% -> (4, 0, 2) facing +Z!
+      fixtureProgress = 75;
+      await reopened.getDataService!().refreshPreview();
+      await waitForCondition(
+        () => Math.abs(liveObj.position.x - 4) < 0.05 && Math.abs(liveObj.position.z - 2) < 0.05,
+        `${framework} AgvLive at 75% (4, 0, 2)`
+      );
+      expect(forwardOf(liveObj).x, `${framework} AgvLive turned after corner`).toBeCloseTo(0, 2);
+      expect(forwardOf(liveObj).z, `${framework} AgvLive faces +Z on leg 2`).toBeCloseTo(1, 2);
+
+      // Exit presentation mode restores both AGVs to edit state
+      await clickByText(mounted.host, locale === "en" ? "Exit presentation" : "退出展示");
+      await waitForCondition(() => !runtime.isPresentationMode?.(), `${framework} exit presentation`);
+      expect(cruiseObj.position.distanceTo(cruiseEditPos), `${framework} AgvCruise restored`).toBeLessThan(0.01);
+      expect(liveObj.position.distanceTo(liveEditPos), `${framework} AgvLive restored`).toBeLessThan(0.01);
 
       mounted.cleanup();
       cleanup = null;

@@ -6,6 +6,7 @@ import {
   verifyWorkbenchMultiMotionAndMaterial,
   verifyWorkbenchNodeMotion,
   verifyWorkbenchOneWayMotionAndTriggers,
+  verifyWorkbenchPathMotion,
   verifyWorkbenchPresentationRoundtrip,
   verifyWorkbenchScaleMotion
 } from "../../test/workbench-node-motion";
@@ -58,6 +59,15 @@ it("authors scale motion with origin, elastic easing, and parallel color playbac
 
 it("authors device data-condition triggers and real-time mapping with channel control in the Vue Workbench", async () => {
   await verifyWorkbenchDeviceDataMotion(
+    "zh-CN",
+    (props, host) =>
+      mount(EditorWorkbench, { attachTo: host, props: { ...props, editor: markRaw(props.editor), resolver: markRaw(props.resolver) } }),
+    (trigger, value) => selectInspectorOption(new DOMWrapper(trigger), value)
+  );
+});
+
+it("authors path motion with waypoints, speed, orient-to-path, and real-time path positioning in the Vue Workbench", async () => {
+  await verifyWorkbenchPathMotion(
     "zh-CN",
     (props, host) =>
       mount(EditorWorkbench, { attachTo: host, props: { ...props, editor: markRaw(props.editor), resolver: markRaw(props.resolver) } }),

@@ -17,7 +17,7 @@ export async function verifyWorkbenchNodeMotion(
   }, host: HTMLElement) => { unmount(): void },
   selectOption: (trigger: HTMLElement, value: string) => void | Promise<void>
 ) {
-  window.localStorage.removeItem("ek-aiot.workbench.locale");
+  window.localStorage?.removeItem?.("ek-aiot.workbench.locale");
   const editor = createEditor();
   editor.dispatch({
     type: "import-glb", objectId: "fan", name: "Fan", expandImportedTargets: true,
@@ -429,7 +429,7 @@ export async function verifyWorkbenchPresentationRoundtrip(
     defaultLocale: SupportedLocale;
   }, host: HTMLElement) => { unmount(): void }
 ) {
-  window.localStorage.removeItem("ek-aiot.workbench.locale");
+  window.localStorage?.removeItem?.("ek-aiot.workbench.locale");
   const { packageBytes, doorLeafId, spinNodeId, pingPongNodeId, legacyPackageBytes } = createDoorProjectPackage();
   const editor = createEditor();
   expect(editor.importProject(packageBytes).ok).toBe(true);
@@ -648,7 +648,7 @@ export async function verifyWorkbenchOneWayMotionAndTriggers(
   }, host: HTMLElement) => { unmount(): void },
   selectOption: (trigger: HTMLElement, value: string) => void | Promise<void>
 ) {
-  window.localStorage.removeItem("ek-aiot.workbench.locale");
+  window.localStorage?.removeItem?.("ek-aiot.workbench.locale");
   const editor = createEditor();
   editor.dispatch({
     type: "import-glb", objectId: "station", name: "Station", expandImportedTargets: true,
@@ -805,7 +805,7 @@ export async function verifyWorkbenchMultiMotionAndMaterial(
   }, host: HTMLElement) => { unmount(): void },
   selectOption: (trigger: HTMLElement, value: string) => void | Promise<void>
 ) {
-  window.localStorage.removeItem("ek-aiot.workbench.locale");
+  window.localStorage?.removeItem?.("ek-aiot.workbench.locale");
   const editor = createEditor();
   const glbBytes = new Uint8Array([103, 108, 84, 70]);
   editor.dispatch({
@@ -1027,7 +1027,7 @@ export async function verifyWorkbenchScaleMotion(
   }, host: HTMLElement) => { unmount(): void },
   selectOption: (trigger: HTMLElement, value: string) => void | Promise<void>
 ) {
-  window.localStorage.removeItem("ek-aiot.workbench.locale");
+  window.localStorage?.removeItem?.("ek-aiot.workbench.locale");
   const editor = createEditor();
   const glbBytes = new Uint8Array([103, 108, 84, 70]);
   editor.dispatch({
@@ -1240,7 +1240,7 @@ export async function verifyWorkbenchDeviceDataMotion(
   }, host: HTMLElement) => { unmount(): void },
   selectOption: (trigger: HTMLElement, value: string) => void | Promise<void>
 ) {
-  window.localStorage.removeItem("ek-aiot.workbench.locale");
+  window.localStorage?.removeItem?.("ek-aiot.workbench.locale");
   let payload = { items: [{ id: "valve-01", temp: 45, opening: 42 }] };
   const executor: DataRequestExecutor = async (): Promise<DataResponseDescriptor> => ({
     status: 200,
@@ -1496,6 +1496,279 @@ export async function verifyWorkbenchDeviceDataMotion(
     view.unmount();
     editor.dispose();
     valveMat.dispose();
+    host.remove();
+  }
+}
+
+export async function verifyWorkbenchPathMotion(
+  locale: SupportedLocale,
+  mountWorkbench: (props: {
+    editor: Editor;
+    resolver: AssetResolverBridge;
+    loader: GltfLoaderAdapter;
+    rendererFactory(container: HTMLElement): RendererLike;
+    defaultLocale: SupportedLocale;
+  }, host: HTMLElement) => { unmount(): void },
+  selectOption: (trigger: HTMLElement, value: string) => void | Promise<void>
+) {
+  window.localStorage?.removeItem?.("ek-aiot.workbench.locale");
+  let payload: unknown = { items: [{ id: "agv-01", progress: 42 }] };
+  const executor: DataRequestExecutor = async (): Promise<DataResponseDescriptor> => ({
+    status: 200,
+    body: JSON.stringify(payload)
+  });
+
+  const editor = createEditor({ executor });
+  editor.dispatch({
+    type: "import-glb",
+    objectId: "agv",
+    name: "AGV",
+    asset: { id: "agv-asset" }
+  });
+  editor.dispatch({
+    type: "set-node-transform",
+    nodeId: "agv",
+    transform: { position: [0, 0, -2], rotation: [0, 0, 0], scale: [1, 1, 1] }
+  });
+
+  const connCmd = buildSaveDataConnectionCommand(editor.getSnapshot(), {
+    id: "conn-agv",
+    name: "Fleet API",
+    baseUrl: "https://fleet.example.test",
+    auth: { kind: "none" },
+    headers: {},
+    timeoutMs: 5_000
+  });
+  expect(connCmd.ok && editor.dispatch(connCmd.command).ok).toBe(true);
+  const queryCmd = buildSaveDataQueryCommand(editor.getSnapshot(), {
+    id: "query-agv",
+    connectionId: "conn-agv",
+    name: "AGV Telemetry",
+    path: "/api/agv",
+    parameters: [],
+    updatePolicy: createDefaultDataQueryUpdatePolicy(),
+    mapping: {
+      mode: "array",
+      root: [{ kind: "key", key: "items" }],
+      identity: { kind: "path", path: [{ kind: "key", key: "id" }], valueType: "string" },
+      displayName: null,
+      observedAt: null,
+      sourceQuality: null,
+      properties: [
+        {
+          key: "progress",
+          label: "Progress",
+          type: "number",
+          nullable: false,
+          unit: "%",
+          source: [{ kind: "key", key: "progress" }],
+          transform: { kind: "raw" },
+          range: null,
+          allowed: null
+        }
+      ]
+    }
+  });
+  expect(queryCmd.ok && editor.dispatch(queryCmd.command).ok).toBe(true);
+  const bindingCmd = buildSaveDataObjectBindingCommand(editor.getSnapshot(), {
+    objectNodeId: "agv",
+    queryId: "query-agv",
+    deviceId: "agv-01",
+    enabled: true,
+    details: [{ key: "progress" }]
+  });
+  expect(bindingCmd.ok && editor.dispatch(bindingCmd.command).ok).toBe(true);
+
+  const host = document.createElement("div");
+  document.body.append(host);
+  const view = mountWorkbench({
+    editor,
+    resolver: new AssetResolverBridge((asset) => ({ uri: `/${asset.id}.glb` })),
+    loader: {
+      load: async () => {
+        const model = new Group();
+        const body = new Mesh(new BoxGeometry(1, 1, 1), new MeshBasicMaterial());
+        body.name = "AgvBody";
+        model.add(body);
+        return model;
+      }
+    },
+    rendererFactory: (container) => {
+      container.getBoundingClientRect = () => new DOMRect(0, 0, 240, 240);
+      const canvas = container.ownerDocument.createElement("canvas");
+      canvas.setPointerCapture = () => {};
+      canvas.releasePointerCapture = () => {};
+      return {
+        domElement: canvas,
+        setSize() {}, render() {}, dispose() {}
+      };
+    },
+    defaultLocale: locale
+  }, host);
+
+  const labels = locale === "en"
+    ? {
+      inspector: "Scene inspector",
+      tab: "Motion",
+      addPath: "Add path motion",
+      addDataMapping: "Add real-time mapping",
+      addWaypoint: "Add waypoint",
+      waypointLabel: (index: number, axis: "X" | "Y" | "Z") => `Waypoint ${index} ${axis}`,
+      removeWaypoint: (index: number) => `Remove waypoint ${index}`,
+      timingMode: "Timing mode",
+      pathSpeed: "Speed (units/s)",
+      startProgress: "Start progress (%)",
+      endProgress: "End progress (%)",
+      orientToPath: "Orient along path",
+      forwardAxis: "Forward axis",
+      dataMappingProperty: "Target property",
+      dataProperty: "Device field",
+      preview: "Preview",
+      stop: "Stop",
+      remove: "Remove",
+      pathMissing: "The referenced path motion is missing. Add a path motion on this object or choose another path.",
+      invalidWaypoint: "Enter finite X, Y, Z coordinates for the waypoint.",
+      enterPresentation: "Presentation mode",
+      exitPresentation: "Exit presentation"
+    }
+    : {
+      inspector: "场景检查器",
+      tab: "动效",
+      addPath: "添加沿路径移动",
+      addDataMapping: "添加实时映射",
+      addWaypoint: "添加路径点",
+      waypointLabel: (index: number, axis: "X" | "Y" | "Z") => `路径点 ${index} ${axis}`,
+      removeWaypoint: (index: number) => `移除路径点 ${index}`,
+      timingMode: "计时方式",
+      pathSpeed: "速度 (单位/秒)",
+      startProgress: "起始进度 (%)",
+      endProgress: "结束进度 (%)",
+      orientToPath: "随路线转向",
+      forwardAxis: "车头朝向轴",
+      dataMappingProperty: "目标属性",
+      dataProperty: "设备字段",
+      preview: "预览",
+      stop: "停止",
+      remove: "移除",
+      pathMissing: "引用的路径动效缺失，请先为该对象添加沿路径移动或重新选择路径。",
+      invalidWaypoint: "请输入有限的路径点 X、Y、Z 坐标。",
+      enterPresentation: "展示模式",
+      exitPresentation: "退出展示"
+    };
+
+  try {
+    const ui = within(host);
+    const inspector = within(ui.getByRole("complementary", { name: labels.inspector, exact: true }));
+    const tree = within(ui.getByRole("tree"));
+    await waitFor(() => expect(editor.getRuntime()?.getNodeMotionPreviewState?.("agv")).toBe("ready"));
+    fireEvent.click(tree.getByRole("treeitem", { name: "AGV" }));
+    fireEvent.click(await inspector.findByRole("tab", { name: labels.tab, exact: true }));
+    const motionPanel = await inspector.findByRole("tabpanel", { name: labels.tab, exact: true });
+    const motion = within(motionPanel);
+
+    // 1. Add path motion and configure turning waypoints (0,0,0) -> (6,0,0) -> (6,0,6)
+    fireEvent.click(motion.getByRole("button", { name: labels.addPath, exact: true }));
+    await waitFor(() => expect(getNodeMotions(editor.getSnapshot().nodes.agv)).toHaveLength(1));
+    const cards = () => [...motionPanel.querySelectorAll<HTMLElement>("[data-motion-index]")];
+    const pathCard = within(cards()[0]!);
+
+    const setWaypoint = (index: number, axis: "X" | "Y" | "Z", value: string) => {
+      const input = pathCard.getByRole<HTMLInputElement>("spinbutton", { name: labels.waypointLabel(index, axis), exact: true });
+      fireEvent.input(input, { target: { value } });
+      fireEvent.keyDown(input, { key: "Enter" });
+    };
+    setWaypoint(1, "Z", "0");
+    setWaypoint(2, "X", "6");
+    setWaypoint(2, "Z", "0");
+    setWaypoint(3, "X", "6");
+    setWaypoint(3, "Z", "6");
+    await waitFor(() => expect(getNodeMotions(editor.getSnapshot().nodes.agv)[0]).toMatchObject({
+      kind: "path",
+      waypoints: [[0, 0, 0], [6, 0, 0], [6, 0, 6]]
+    }));
+
+    // Add a 4th waypoint and remove it cleanly
+    fireEvent.click(pathCard.getByRole("button", { name: labels.addWaypoint, exact: true }));
+    await waitFor(() => expect((getNodeMotions(editor.getSnapshot().nodes.agv)[0] as Extract<NodeMotion, { kind: "path" }>).waypoints).toHaveLength(4));
+    fireEvent.click(pathCard.getByRole("button", { name: labels.removeWaypoint(4), exact: true }));
+    await waitFor(() => expect((getNodeMotions(editor.getSnapshot().nodes.agv)[0] as Extract<NodeMotion, { kind: "path" }>).waypoints).toHaveLength(3));
+
+    // Reject invalid waypoint input
+    setWaypoint(1, "X", "");
+    expect((await pathCard.findByRole("alert")).textContent).toBe(labels.invalidWaypoint);
+
+    // Configure speed mode, start/end progress, and orientToPath
+    await selectOption(pathCard.getByRole("combobox", { name: labels.timingMode, exact: true }), "speed");
+    const speedInput = pathCard.getByRole<HTMLInputElement>("spinbutton", { name: labels.pathSpeed, exact: true });
+    fireEvent.input(speedInput, { target: { value: "3" } });
+    fireEvent.keyDown(speedInput, { key: "Enter" });
+    fireEvent.click(pathCard.getByRole("switch", { name: labels.orientToPath, exact: true }));
+    await waitFor(() => expect(getNodeMotions(editor.getSnapshot().nodes.agv)[0]).toMatchObject({
+      kind: "path",
+      timingMode: "speed",
+      speed: 3,
+      orientToPath: true
+    }));
+    expect(pathCard.getByRole("combobox", { name: labels.forwardAxis, exact: true })).toBeTruthy();
+
+    // Preview and stop restore edit state
+    const runtime = editor.getRuntime()!;
+    const agvObj = runtime.getNodeTarget("agv")!;
+    fireEvent.click(pathCard.getByRole("button", { name: labels.preview, exact: true }));
+    await waitFor(() => expect(runtime.getNodeMotionPreviewState?.("agv", 0)).toBe("playing"));
+    fireEvent.click(pathCard.getByRole("button", { name: labels.stop, exact: true }));
+    await waitFor(() => expect(runtime.getNodeMotionPreviewState?.("agv", 0)).toBe("ready"));
+    expect(agvObj.position.z).toBeCloseTo(-2, 3);
+
+    // 2. Add real-time mapping targeting path-progress
+    fireEvent.click(motion.getByRole("button", { name: labels.addDataMapping, exact: true }));
+    await waitFor(() => expect(getNodeMotions(editor.getSnapshot().nodes.agv)).toHaveLength(2));
+    const mapCard = within(cards()[1]!);
+    await selectOption(mapCard.getByRole("combobox", { name: labels.dataMappingProperty, exact: true }), "path-progress");
+    await selectOption(mapCard.getByRole("combobox", { name: labels.dataProperty, exact: true }), "progress");
+    await waitFor(() => expect(getNodeMotions(editor.getSnapshot().nodes.agv)[1]).toMatchObject({
+      kind: "data-mapping",
+      property: "path-progress",
+      propertyKey: "progress",
+      inputMin: 0,
+      inputMax: 100,
+      outputMin: 0,
+      outputMax: 100
+    }));
+
+    // Removing the path motion surfaces missing-path warning; undo restores it
+    fireEvent.click(pathCard.getByRole("button", { name: labels.remove, exact: true }));
+    await waitFor(() => expect(motionPanel.textContent).toContain(labels.pathMissing));
+    act(() => {
+      editor.undo();
+    });
+    await waitFor(() => expect(motionPanel.textContent).not.toContain(labels.pathMissing));
+
+    // 3. Presentation mode positions AGV at 42% (5.04, 0, 0) facing +X, then 75% (6, 0, 3) facing +Z
+    const forwardDir = () => new Vector3(0, 0, 1).applyQuaternion(agvObj.quaternion);
+    fireEvent.click(ui.getByRole("button", { name: labels.enterPresentation, exact: true }));
+    await waitFor(() => expect(runtime.isPresentationMode?.()).toBe(true));
+    await waitFor(() => expect(agvObj.position.x).toBeCloseTo(5.04, 2), { timeout: 3000 });
+    expect(agvObj.position.z).toBeCloseTo(0, 2);
+    expect(forwardDir().x).toBeCloseTo(1, 2);
+
+    payload = { items: [{ id: "agv-01", progress: 75 }] };
+    await act(async () => {
+      await editor.getDataService!().refreshPreview();
+    });
+    await waitFor(() => expect(agvObj.position.z).toBeCloseTo(3, 2), { timeout: 3000 });
+    expect(agvObj.position.x).toBeCloseTo(6, 2);
+    expect(forwardDir().z).toBeCloseTo(1, 2);
+
+    // Exit presentation mode restores edit position and heading
+    fireEvent.click(ui.getByRole("button", { name: labels.exitPresentation, exact: true }));
+    await waitFor(() => expect(runtime.isPresentationMode?.()).toBe(false));
+    expect(agvObj.position.x).toBeCloseTo(0, 2);
+    expect(agvObj.position.z).toBeCloseTo(-2, 2);
+    expect(forwardDir().z).toBeCloseTo(1, 2);
+  } finally {
+    view.unmount();
+    editor.dispose();
     host.remove();
   }
 }

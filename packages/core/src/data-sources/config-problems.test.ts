@@ -214,6 +214,94 @@ describe("data config problems", () => {
       target: { kind: "object", objectId: "object-b" }
     }]);
   });
+
+  it("reports config-motion-path-missing when a path-progress data mapping has no resolvable path motion", () => {
+    const base = withBindings(
+      withQueries(withConnections(withObject(createEmptySnapshot("scene-a")), { "connection-a": connection() }), {
+        "query-a": {
+          ...query(),
+          mapping: {
+            ...query().mapping,
+            properties: [
+              {
+                key: "progress",
+                label: "Progress",
+                type: "number",
+                nullable: false,
+                unit: "%",
+                source: [{ kind: "key", key: "progress" }],
+                transform: { kind: "raw" },
+                range: null,
+                allowed: null
+              }
+            ]
+          }
+        }
+      }),
+      { "object-a": binding("object-a", "query-a") }
+    );
+
+    const missingPath: SceneSnapshot = {
+      ...base,
+      nodes: {
+        ...base.nodes,
+        "object-a": {
+          ...base.nodes["object-a"] as Extract<SceneSnapshot["nodes"][string], { kind: "object" }>,
+          motions: [
+            {
+              kind: "data-mapping",
+              propertyKey: "progress",
+              property: "path-progress",
+              pathMotionId: "route-1",
+              inputMin: 0,
+              inputMax: 100,
+              outputMin: 0,
+              outputMax: 100
+            }
+          ]
+        }
+      }
+    };
+    expect(buildDataConfigProblems(missingPath)).toMatchObject([{
+      code: "config-motion-path-missing",
+      target: { kind: "object", objectId: "object-a" }
+    }]);
+
+    const resolvedPath: SceneSnapshot = {
+      ...base,
+      nodes: {
+        ...base.nodes,
+        "object-a": {
+          ...base.nodes["object-a"] as Extract<SceneSnapshot["nodes"][string], { kind: "object" }>,
+          motions: [
+            {
+              id: "route-1",
+              kind: "path",
+              waypoints: [[0, 0, 0], [4, 0, 0], [4, 0, 4]],
+              startProgress: 0,
+              endProgress: 1,
+              timingMode: "duration",
+              durationSeconds: 4,
+              speed: 2,
+              orientToPath: true,
+              easing: "linear"
+            },
+            {
+              kind: "data-mapping",
+              propertyKey: "progress",
+              property: "path-progress",
+              pathMotionId: "route-1",
+              inputMin: 0,
+              inputMax: 100,
+              outputMin: 0,
+              outputMax: 100
+            }
+          ]
+        }
+      }
+    };
+    expect(buildDataConfigProblems(resolvedPath)).toEqual([]);
+  });
 });
 
 describe("data restore outcome classification", () => {

@@ -5,6 +5,7 @@ import {
   verifyWorkbenchMultiMotionAndMaterial,
   verifyWorkbenchNodeMotion,
   verifyWorkbenchOneWayMotionAndTriggers,
+  verifyWorkbenchPathMotion,
   verifyWorkbenchPresentationRoundtrip,
   verifyWorkbenchScaleMotion
 } from "../../test/workbench-node-motion";
@@ -52,6 +53,14 @@ it("authors scale motion with origin, elastic easing, and parallel color playbac
 
 it("authors device data-condition triggers and real-time mapping with channel control in the React Workbench", async () => {
   await verifyWorkbenchDeviceDataMotion(
+    "en",
+    (props, host) => render(<EditorWorkbench {...props} />, { container: host }),
+    (trigger, value) => selectInspectorOption(trigger, value)
+  );
+});
+
+it("authors path motion with waypoints, speed, orient-to-path, and real-time path positioning in the React Workbench", async () => {
+  await verifyWorkbenchPathMotion(
     "en",
     (props, host) => render(<EditorWorkbench {...props} />, { container: host }),
     (trigger, value) => selectInspectorOption(trigger, value)

@@ -623,3 +623,31 @@
   padding-bottom: 0.75rem;
   border-bottom: 1px solid var(--ek-panel-border);
 }
+
+.ek-motion-waypoints {
+  display: grid;
+  gap: 0.4rem;
+}
+
+.ek-motion-waypoints__header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem;
+  color: var(--ek-panel-muted);
+  font-size: 0.7rem;
+  font-weight: 700;
+}
+
+.ek-motion-waypoint-row {
+  display: grid;
+  grid-template-columns: 1.5rem repeat(3, minmax(0, 1fr)) auto;
+  align-items: center;
+  gap: 0.3rem;
+}
+
+.ek-motion-waypoint-index {
+  color: var(--ek-panel-muted);
+  font-size: 0.7rem;
+  font-variant-numeric: tabular-nums;
+}

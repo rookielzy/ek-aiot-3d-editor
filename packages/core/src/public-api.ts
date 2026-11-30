@@ -818,6 +818,8 @@ export type {
   NodeMotionEndBehavior,
   NodeMotionKind,
   NodeMotionMaterialProperty,
+  NodeMotionPathForwardAxis,
+  NodeMotionPathTimingMode,
   NodeMotionPlayback,
   NodeMotionPlaybackMode,
   NodeMotionPropertyChannel,
@@ -826,11 +828,15 @@ export type {
   NodeMotionTrigger,
   NodeMotionTriggerKind,
   OneWayTranslationMotion,
+  PathMotion,
+  PathMotionSample,
+  PathWaypoint,
   PingPongTranslationMotion,
   ScaleMotion,
   TriggerableNodeMotion
 } from "./snapshot/node-motion";
 export {
+  computePathMotionLength,
   createDefaultMaterialTransitionMotion,
   createDefaultNodeMotion,
   DEFAULT_DATA_MAPPING_MOTION,
@@ -840,11 +846,14 @@ export {
   DEFAULT_NODE_MOTION_DATA_TRIGGER,
   DEFAULT_NODE_MOTION_PLAYBACK,
   DEFAULT_ONE_WAY_TRANSLATION_MOTION,
+  DEFAULT_PATH_MOTION,
   DEFAULT_SCALE_MOTION,
   evaluateNodeMotionDataCondition,
   evaluateNodeMotionDataMapping,
+  evaluatePathMotionSample,
   getNodeMotionDataBindingRef,
   getNodeMotionPropertyChannel,
+  getNodeMotionPropertyChannels,
   getNodeMotions,
   hasNodeMotions,
   NODE_MOTION_DATA_MAPPING_PROPERTIES,
@@ -853,17 +862,22 @@ export {
   NODE_MOTION_END_BEHAVIORS,
   NODE_MOTION_KINDS,
   NODE_MOTION_MATERIAL_PROPERTIES,
+  NODE_MOTION_PATH_FORWARD_AXES,
+  NODE_MOTION_PATH_TIMING_MODES,
   NODE_MOTION_PLAYBACK_MODES,
   NODE_MOTION_SCALE_ORIGINS,
   NODE_MOTION_TRIGGER_KINDS,
   resolveNodeMotionDataSourceNodeId,
+  resolveNodeMotionPathTarget,
   resolveNodeMotionPlayback,
   resolveNodeMotionTrigger,
+  resolvePathMotionDurationSeconds,
   supportsNodeMaterialMotion,
   supportsNodeScaleMotion
 } from "./snapshot/node-motion";
 export type { BuildNodeMotionFieldsOptions, NodeMotionFieldId, ResolvedNodeMotionPreviewState } from "./inspector/node-motion";
 export {
+  addPathMotionWaypoint,
   buildNodeMotionFields,
   createNodeMotionForNode,
   getAvailableNodeMotionKindActions,
@@ -871,11 +885,14 @@ export {
   getNodeMotionFieldProblemKey,
   getNodeMotionTitleKey,
   getSelectedNodeForMotion,
+  isNodeMotionPathMissing,
   isNodeMotionTriggerTargetMissing,
   NODE_MOTION_INSPECTOR_MESSAGES,
   NODE_MOTION_KIND_ACTIONS,
+  removePathMotionWaypoint,
   resolveNodeMotionPreviewStates,
-  updateNodeMotionField
+  updateNodeMotionField,
+  updatePathMotionWaypoint
 } from "./inspector/node-motion";
 export { getSelectedNodeIds, getSelectedObjectIds, getTopLevelSelectedObjectIds, normalizeNodeSelection, normalizeSelection } from "./selection/selection";
 export { collectNodeSubtreeIds, getTopLevelNodeIds, isNodeAncestorOf } from "./snapshot/hierarchy";

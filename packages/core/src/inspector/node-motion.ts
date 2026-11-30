@@ -6,6 +6,7 @@ import {
   createDefaultMaterialTransitionMotion,
   createDefaultNodeMotion,
   DEFAULT_NODE_MOTION_DATA_TRIGGER,
+  getNodeMotions,
   isNodeMotionAxis,
   isNodeMotionDataMappingProperty,
   isNodeMotionDataOperator,
@@ -20,6 +21,10 @@ import {
   isNodeMotionMaterialProperty,
   isNodeMotionOneWayDistance,
   isNodeMotionOpacity,
+  isNodeMotionPathForwardAxis,
+  isNodeMotionPathProgress,
+  isNodeMotionPathSpeed,
+  isNodeMotionPathTimingMode,
   isNodeMotionPlaybackMode,
   isNodeMotionScaleFactor,
   isNodeMotionScaleOrigin,
@@ -35,10 +40,13 @@ import {
   NODE_MOTION_END_BEHAVIORS,
   NODE_MOTION_KINDS,
   NODE_MOTION_MATERIAL_PROPERTIES,
+  NODE_MOTION_PATH_FORWARD_AXES,
+  NODE_MOTION_PATH_TIMING_MODES,
   NODE_MOTION_PLAYBACK_MODES,
   NODE_MOTION_SCALE_ORIGINS,
   NODE_MOTION_TRIGGER_KINDS,
   resolveNodeMotionDataSourceNodeId,
+  resolveNodeMotionPathTarget,
   resolveNodeMotionPlayback,
   resolveNodeMotionTrigger,
   supportsNodeMotion,
@@ -55,10 +63,14 @@ import {
   type NodeMotionEndBehavior,
   type NodeMotionKind,
   type NodeMotionMaterialProperty,
+  type NodeMotionPathForwardAxis,
+  type NodeMotionPathTimingMode,
   type NodeMotionPlayback,
   type NodeMotionPlaybackMode,
   type NodeMotionScaleOrigin,
-  type NodeMotionTriggerKind
+  type NodeMotionTriggerKind,
+  type PathMotion,
+  type PathWaypoint
 } from "../snapshot/node-motion";
 import { isColorString, isFiniteNumber } from "../snapshot/primitives";
 import type { SceneSnapshot } from "../snapshot/types";
@@ -80,6 +92,13 @@ export type NodeMotionFieldId =
   | "motion.fromScale"
   | "motion.toScale"
   | "motion.scaleOrigin"
+  | "motion.pathTimingMode"
+  | "motion.pathSpeed"
+  | "motion.startProgress"
+  | "motion.endProgress"
+  | "motion.orientToPath"
+  | "motion.forwardAxis"
+  | "motion.pathMotion"
   | "motion.playbackMode"
   | "motion.delay"
   | "motion.endBehavior"
@@ -109,6 +128,7 @@ export const NODE_MOTION_KIND_ACTIONS = [
   { kind: "one-way-translation", titleKey: "inspector.motion.oneWayTranslation", addKey: "inspector.motion.addOneWayTranslation" },
   { kind: "material-transition", titleKey: "inspector.motion.materialTransition", addKey: "inspector.motion.addMaterialTransition" },
   { kind: "scale", titleKey: "inspector.motion.scale", addKey: "inspector.motion.addScale" },
+  { kind: "path", titleKey: "inspector.motion.path", addKey: "inspector.motion.addPath" },
   { kind: "data-mapping", titleKey: "inspector.motion.dataMapping", addKey: "inspector.motion.addDataMapping" }
 ] as const;
 
@@ -118,6 +138,23 @@ export function createNodeMotionForNode(
   nodeId?: string
 ): NodeMotion {
   const base = createDefaultNodeMotion(kind);
+  if (kind === "path" && snapshot && nodeId) {
+    const node = snapshot.nodes[nodeId];
+    const id = createUniquePathMotionId(getNodeMotions(node));
+    const origin = node && "transform" in node && node.transform ? node.transform.position : null;
+    if (origin) {
+      return {
+        ...(base as PathMotion),
+        id,
+        waypoints: [
+          [origin[0], origin[1], origin[2]],
+          [origin[0] + 4, origin[1], origin[2]],
+          [origin[0] + 4, origin[1], origin[2] + 4]
+        ]
+      };
+    }
+    return { ...(base as PathMotion), id };
+  }
   if (kind !== "data-mapping" || !snapshot || !nodeId) {
     return base;
   }
@@ -188,6 +225,22 @@ export function buildNodeMotionFields(
     id: "motion.kind" as const
   };
   if (motion.kind === "data-mapping") {
+    const targetAxisOrPathFields = motion.property === "path-progress"
+      ? [{
+        ...selectField(
+          "motion.pathMotion",
+          "Target path",
+          motion.pathMotionId ?? "",
+          buildPathMotionOptions(options?.snapshot, options?.nodeId, motion.pathMotionId),
+          locked
+        ),
+        id: "motion.pathMotion" as const
+      }]
+      : [
+        motion.property === "position"
+          ? { ...selectField("motion.parentAxis", "Parent axis", motion.axis ?? "x", axisOptions, locked), id: "motion.parentAxis" as const }
+          : { ...selectField("motion.axis", "Local axis", motion.axis ?? "y", axisOptions, locked), id: "motion.axis" as const }
+      ];
     return [
       kindField,
       ...buildDataSourceAndPropertyFields(motion.sourceNodeId, motion.propertyKey, locked, options, true),
@@ -201,9 +254,7 @@ export function buildNodeMotionFields(
         ),
         id: "motion.dataMappingProperty" as const
       },
-      motion.property === "position"
-        ? { ...selectField("motion.parentAxis", "Parent axis", motion.axis, axisOptions, locked), id: "motion.parentAxis" as const }
-        : { ...selectField("motion.axis", "Local axis", motion.axis, axisOptions, locked), id: "motion.axis" as const },
+      ...targetAxisOrPathFields,
       { ...numberField("motion.inputMin", "Input min", motion.inputMin, { disabled: locked, step: 1 }), id: "motion.inputMin" as const },
       { ...numberField("motion.inputMax", "Input max", motion.inputMax, { disabled: locked, step: 1 }), id: "motion.inputMax" as const },
       { ...numberField("motion.outputMin", "Output min", motion.outputMin, { disabled: locked, step: 1 }), id: "motion.outputMin" as const },
@@ -275,6 +326,42 @@ export function buildNodeMotionFields(
       propertyField,
       ...propertyFields,
       buildBoundedDurationField(motion.durationSeconds, locked),
+      { ...selectField("motion.easing", "Easing", motion.easing, NODE_MOTION_EASINGS.map(motionEasingOption), locked), id: "motion.easing" as const },
+      ...buildPlaybackFields(motion, locked),
+      ...triggerFields
+    ];
+  }
+  if (motion.kind === "path") {
+    return [
+      kindField,
+      {
+        ...selectField(
+          "motion.pathTimingMode",
+          "Timing mode",
+          motion.timingMode,
+          NODE_MOTION_PATH_TIMING_MODES.map(motionPathTimingModeOption),
+          locked
+        ),
+        id: "motion.pathTimingMode" as const
+      },
+      motion.timingMode === "speed"
+        ? { ...numberField("motion.pathSpeed", "Speed (units/s)", motion.speed, { disabled: locked, min: 0.1, step: 0.1 }), id: "motion.pathSpeed" as const }
+        : buildBoundedDurationField(motion.durationSeconds, locked),
+      { ...numberField("motion.startProgress", "Start progress (%)", roundPercent(motion.startProgress * 100), { disabled: locked, min: 0, max: 100, step: 1 }), id: "motion.startProgress" as const },
+      { ...numberField("motion.endProgress", "End progress (%)", roundPercent(motion.endProgress * 100), { disabled: locked, min: 0, max: 100, step: 1 }), id: "motion.endProgress" as const },
+      { ...checkboxField("motion.orientToPath", "Orient along path", motion.orientToPath, locked), id: "motion.orientToPath" as const },
+      ...(motion.orientToPath
+        ? [{
+          ...selectField(
+            "motion.forwardAxis",
+            "Forward axis",
+            motion.forwardAxis ?? "+z",
+            NODE_MOTION_PATH_FORWARD_AXES.map(motionPathForwardAxisOption),
+            locked
+          ),
+          id: "motion.forwardAxis" as const
+        }]
+        : []),
       { ...selectField("motion.easing", "Easing", motion.easing, NODE_MOTION_EASINGS.map(motionEasingOption), locked), id: "motion.easing" as const },
       ...buildPlaybackFields(motion, locked),
       ...triggerFields
@@ -408,6 +495,34 @@ export function updateNodeMotionField(
     }
     return null;
   }
+  if (motion.kind === "path") {
+    if (field === "motion.pathTimingMode") {
+      return isNodeMotionPathTimingMode(input) ? { ...motion, timingMode: input } : null;
+    }
+    if (field === "motion.orientToPath") {
+      return { ...motion, orientToPath: input === "true" };
+    }
+    if (field === "motion.forwardAxis") {
+      return isNodeMotionPathForwardAxis(input) ? { ...motion, forwardAxis: input } : null;
+    }
+    if (input.trim() === "") return null;
+    const value = Number(input);
+    if (field === "motion.duration") {
+      return isNodeMotionDuration(value) ? { ...motion, durationSeconds: value } : null;
+    }
+    if (field === "motion.pathSpeed") {
+      return isNodeMotionPathSpeed(value) ? { ...motion, speed: value } : null;
+    }
+    if (field === "motion.startProgress") {
+      const normalized = value / 100;
+      return isNodeMotionPathProgress(normalized) ? { ...motion, startProgress: normalized } : null;
+    }
+    if (field === "motion.endProgress") {
+      const normalized = value / 100;
+      return isNodeMotionPathProgress(normalized) ? { ...motion, endProgress: normalized } : null;
+    }
+    return null;
+  }
   if (motion.kind === "scale") {
     if (field === "motion.scaleOrigin") {
       return isNodeMotionScaleOrigin(input) ? { ...motion, origin: input } : null;
@@ -452,6 +567,72 @@ export function updateNodeMotionField(
   return null;
 }
 
+export function updatePathMotionWaypoint(
+  motion: PathMotion,
+  waypointIndex: number,
+  axisIndex: 0 | 1 | 2,
+  input: string
+): PathMotion | null {
+  if (waypointIndex < 0 || waypointIndex >= motion.waypoints.length || input.trim() === "") {
+    return null;
+  }
+  const value = Number(input);
+  if (!isFiniteNumber(value)) return null;
+  const waypoints: PathWaypoint[] = motion.waypoints.map(([x, y, z], index) => {
+    if (index !== waypointIndex) return [x, y, z];
+    const updated: PathWaypoint = [x, y, z];
+    updated[axisIndex] = value;
+    return updated;
+  });
+  return { ...motion, waypoints };
+}
+
+export function addPathMotionWaypoint(motion: PathMotion, point?: PathWaypoint): PathMotion {
+  const waypoints: PathWaypoint[] = motion.waypoints.map(([x, y, z]) => [x, y, z]);
+  if (point) {
+    waypoints.push([point[0], point[1], point[2]]);
+    return { ...motion, waypoints };
+  }
+  const last = waypoints[waypoints.length - 1] ?? [0, 0, 0];
+  const prev = waypoints[waypoints.length - 2];
+  const dx = prev ? last[0] - prev[0] : 2;
+  const dy = prev ? last[1] - prev[1] : 0;
+  const dz = prev ? last[2] - prev[2] : 0;
+  const len = Math.hypot(dx, dy, dz);
+  const step: PathWaypoint = len > 1e-6
+    ? [last[0] + (dx / len) * 2, last[1] + (dy / len) * 2, last[2] + (dz / len) * 2]
+    : [last[0] + 2, last[1], last[2]];
+  waypoints.push([
+    Math.round(step[0] * 1000) / 1000,
+    Math.round(step[1] * 1000) / 1000,
+    Math.round(step[2] * 1000) / 1000
+  ]);
+  return { ...motion, waypoints };
+}
+
+export function removePathMotionWaypoint(motion: PathMotion, waypointIndex: number): PathMotion | null {
+  if (motion.waypoints.length <= 2 || waypointIndex < 0 || waypointIndex >= motion.waypoints.length) {
+    return null;
+  }
+  return {
+    ...motion,
+    waypoints: motion.waypoints
+      .filter((_, index) => index !== waypointIndex)
+      .map(([x, y, z]) => [x, y, z] as PathWaypoint)
+  };
+}
+
+export function isNodeMotionPathMissing(
+  snapshot: SceneSnapshot,
+  nodeId: string,
+  motion: NodeMotion | undefined
+): boolean {
+  if (!motion || motion.kind !== "data-mapping" || motion.property !== "path-progress") {
+    return false;
+  }
+  return !resolveNodeMotionPathTarget(snapshot.nodes[nodeId], motion.pathMotionId);
+}
+
 export function getNodeMotionFieldProblemKey(field: NodeMotionFieldId, motion?: NodeMotion) {
   if (field === "motion.distance") {
     return motion?.kind === "one-way-translation"
@@ -465,6 +646,8 @@ export function getNodeMotionFieldProblemKey(field: NodeMotionFieldId, motion?: 
   if (field === "motion.emissiveIntensity") return "inspector.motion.invalidEmissiveIntensity" as const;
   if (field === "motion.opacity") return "inspector.motion.invalidOpacity" as const;
   if (field === "motion.fromScale" || field === "motion.toScale") return "inspector.motion.invalidScale" as const;
+  if (field === "motion.pathSpeed") return "inspector.motion.invalidPathSpeed" as const;
+  if (field === "motion.startProgress" || field === "motion.endProgress") return "inspector.motion.invalidProgress" as const;
   if (field === "motion.inputMin" || field === "motion.inputMax") return "inspector.motion.invalidDataRange" as const;
   if (field === "motion.outputMin" || field === "motion.outputMax") return "inspector.motion.invalidDataOutput" as const;
   if (field === "motion.dataValue") return "inspector.motion.invalidDataValue" as const;
@@ -800,10 +983,38 @@ function updateDataMappingField(
     return isValidNodeMotionDataPropertyKey(trimmed) ? { ...motion, propertyKey: trimmed } : null;
   }
   if (field === "motion.dataMappingProperty") {
-    return isNodeMotionDataMappingProperty(input) ? { ...motion, property: input } : null;
+    if (!isNodeMotionDataMappingProperty(input)) return null;
+    if (input === motion.property) return motion;
+    if (input === "path-progress") {
+      const next: DataMappingMotion = {
+        ...motion,
+        property: "path-progress",
+        ...(motion.outputMin === 0 && motion.outputMax === 90 ? { outputMax: 100 } : {})
+      };
+      delete next.axis;
+      return next;
+    }
+    const next: DataMappingMotion = {
+      ...motion,
+      property: input,
+      axis: motion.axis ?? (input === "position" ? "x" : "y")
+    };
+    delete next.pathMotionId;
+    return next;
+  }
+  if (field === "motion.pathMotion") {
+    if (motion.property !== "path-progress") return null;
+    const trimmed = input.trim();
+    if (trimmed === "") {
+      if (motion.pathMotionId === undefined) return motion;
+      const next: DataMappingMotion = { ...motion };
+      delete next.pathMotionId;
+      return next;
+    }
+    return { ...motion, pathMotionId: trimmed };
   }
   if (field === "motion.axis" || field === "motion.parentAxis") {
-    return isNodeMotionAxis(input) ? { ...motion, axis: input } : null;
+    return motion.property !== "path-progress" && isNodeMotionAxis(input) ? { ...motion, axis: input } : null;
   }
   if (field === "motion.clamp") {
     return { ...motion, clamp: input === "true" };
@@ -999,6 +1210,71 @@ function motionDescriptorOption<T extends string>(group: string, value: T, label
   };
 }
 
+function createUniquePathMotionId(motions: readonly NodeMotion[]): string {
+  const used = new Set(motions.map((motion) => motion.id).filter((id): id is string => Boolean(id)));
+  let index = 1;
+  while (used.has(`path-${index}`)) {
+    index += 1;
+  }
+  return `path-${index}`;
+}
+
+function roundPercent(value: number): number {
+  return Math.round(value * 100) / 100;
+}
+
+function buildPathMotionOptions(
+  snapshot: SceneSnapshot | undefined,
+  nodeId: string | undefined,
+  currentPathMotionId: string | undefined
+) {
+  const options: {
+    value: string;
+    label: string;
+    labelDescriptor?: ReturnType<typeof createDisplayMessageDescriptor>;
+  }[] = [
+    {
+      value: "",
+      label: "First path on this object",
+      labelDescriptor: createDisplayMessageDescriptor({
+        namespace: "inspector",
+        path: "option.motion.pathMotion.auto",
+        field: "label",
+        fallback: "First path on this object"
+      })
+    }
+  ];
+  const node = snapshot && nodeId ? snapshot.nodes[nodeId] : undefined;
+  const pathMotions = getNodeMotions(node).filter((entry): entry is PathMotion => entry.kind === "path");
+  for (const pathMotion of pathMotions) {
+    if (pathMotion.id) {
+      options.push({ value: pathMotion.id, label: pathMotion.id });
+    }
+  }
+  if (currentPathMotionId && !options.some((option) => option.value === currentPathMotionId)) {
+    options.push({ value: currentPathMotionId, label: currentPathMotionId });
+  }
+  return options;
+}
+
+function motionPathTimingModeOption(mode: NodeMotionPathTimingMode) {
+  const labels: Record<NodeMotionPathTimingMode, string> = {
+    duration: "By duration",
+    speed: "By speed"
+  };
+  return motionDescriptorOption("pathTimingMode", mode, labels[mode], "mode");
+}
+
+function motionPathForwardAxisOption(axis: NodeMotionPathForwardAxis) {
+  const labels: Record<NodeMotionPathForwardAxis, string> = {
+    "+z": "+Z",
+    "-z": "-Z",
+    "+x": "+X",
+    "-x": "-X"
+  };
+  return motionDescriptorOption("forwardAxis", axis, labels[axis], "axis");
+}
+
 function motionKindOption(kind: NodeMotionKind) {
   const labels: Record<NodeMotionKind, string> = {
     "continuous-spin": "Continuous spin",
@@ -1007,6 +1283,7 @@ function motionKindOption(kind: NodeMotionKind) {
     "one-way-translation": "One-way translation",
     "material-transition": "Material transition",
     scale: "Scale",
+    path: "Path motion",
     "data-mapping": "Real-time mapping"
   };
   return motionDescriptorOption("kind", kind, labels[kind], "kind");
@@ -1015,7 +1292,8 @@ function motionKindOption(kind: NodeMotionKind) {
 function motionDataMappingPropertyOption(property: NodeMotionDataMappingProperty) {
   const labels: Record<NodeMotionDataMappingProperty, string> = {
     rotation: "Rotation angle (°)",
-    position: "Position offset (units)"
+    position: "Position offset (units)",
+    "path-progress": "Path progress (%)"
   };
   return motionDescriptorOption("dataMappingProperty", property, labels[property], "property");
 }
@@ -1099,6 +1377,7 @@ export const NODE_MOTION_INSPECTOR_MESSAGES = {
     "inspector.motion.addOneWayTranslation": "Add one-way translation",
     "inspector.motion.addMaterialTransition": "Add material transition",
     "inspector.motion.addScale": "Add scale",
+    "inspector.motion.addPath": "Add path motion",
     "inspector.motion.addDataMapping": "Add real-time mapping",
     "inspector.motion.spin": "Continuous spin",
     "inspector.motion.pingPong": "Ping-pong translation",
@@ -1106,7 +1385,12 @@ export const NODE_MOTION_INSPECTOR_MESSAGES = {
     "inspector.motion.oneWayTranslation": "One-way translation",
     "inspector.motion.materialTransition": "Material transition",
     "inspector.motion.scale": "Scale",
+    "inspector.motion.path": "Path motion",
     "inspector.motion.dataMapping": "Real-time mapping",
+    "inspector.motion.waypoints": "Waypoints",
+    "inspector.motion.addWaypoint": "Add waypoint",
+    "inspector.motion.removeWaypoint": "Remove waypoint {index}",
+    "inspector.motion.waypointAxis": "Waypoint {index} {axis}",
     "inspector.motion.remove": "Remove",
     "inspector.motion.preview": "Preview",
     "inspector.motion.previewAll": "Preview all",
@@ -1118,6 +1402,7 @@ export const NODE_MOTION_INSPECTOR_MESSAGES = {
     "inspector.motion.target-unresolved": "The GLB target could not be resolved for preview.",
     "inspector.motion.target-not-transformable": "The GLB target cannot be transformed independently.",
     "inspector.motion.material-unsupported": "This object has no compatible mesh material for the selected material transition.",
+    "inspector.motion.path-missing": "The referenced path motion is missing. Add a path motion on this object or choose another path.",
     "inspector.motion.trigger-target-missing": "The configured trigger object is missing. Choose another object or restore it.",
     "inspector.motion.data-binding-missing": "The referenced device data binding is missing. Bind the object or choose another data source.",
     "inspector.motion.data-query-missing": "The data query for this device binding is missing.",
@@ -1133,6 +1418,9 @@ export const NODE_MOTION_INSPECTOR_MESSAGES = {
     "inspector.motion.invalidEmissiveIntensity": "Enter a finite highlight intensity of zero or greater.",
     "inspector.motion.invalidOpacity": "Enter a finite opacity between 0 and 1.",
     "inspector.motion.invalidScale": "Enter a finite scale factor of zero or greater.",
+    "inspector.motion.invalidPathSpeed": "Enter a finite path speed greater than zero.",
+    "inspector.motion.invalidProgress": "Enter a progress percentage between 0 and 100.",
+    "inspector.motion.invalidWaypoint": "Enter finite X, Y, Z coordinates for the waypoint.",
     "inspector.motion.invalidDataRange": "Enter a finite input range where min and max differ.",
     "inspector.motion.invalidDataOutput": "Enter a finite output bound.",
     "inspector.motion.invalidDataValue": "Enter a valid comparison value for the selected field.",
@@ -1155,6 +1443,13 @@ export const NODE_MOTION_INSPECTOR_MESSAGES = {
     "inspector.field.motion.fromScale.label": "Start scale",
     "inspector.field.motion.toScale.label": "Target scale",
     "inspector.field.motion.scaleOrigin.label": "Scale origin",
+    "inspector.field.motion.pathTimingMode.label": "Timing mode",
+    "inspector.field.motion.pathSpeed.label": "Speed (units/s)",
+    "inspector.field.motion.startProgress.label": "Start progress (%)",
+    "inspector.field.motion.endProgress.label": "End progress (%)",
+    "inspector.field.motion.orientToPath.label": "Orient along path",
+    "inspector.field.motion.forwardAxis.label": "Forward axis",
+    "inspector.field.motion.pathMotion.label": "Target path",
     "inspector.field.motion.playbackMode.label": "Playback",
     "inspector.field.motion.delay.label": "Start delay (s)",
     "inspector.field.motion.endBehavior.label": "End behavior",
@@ -1177,9 +1472,18 @@ export const NODE_MOTION_INSPECTOR_MESSAGES = {
     "inspector.option.motion.kind.one-way-translation.label": "One-way translation",
     "inspector.option.motion.kind.material-transition.label": "Material transition",
     "inspector.option.motion.kind.scale.label": "Scale",
+    "inspector.option.motion.kind.path.label": "Path motion",
     "inspector.option.motion.kind.data-mapping.label": "Real-time mapping",
     "inspector.option.motion.dataMappingProperty.rotation.label": "Rotation angle (°)",
     "inspector.option.motion.dataMappingProperty.position.label": "Position offset (units)",
+    "inspector.option.motion.dataMappingProperty.path-progress.label": "Path progress (%)",
+    "inspector.option.motion.pathTimingMode.duration.label": "By duration",
+    "inspector.option.motion.pathTimingMode.speed.label": "By speed",
+    "inspector.option.motion.forwardAxis.+z.label": "+Z",
+    "inspector.option.motion.forwardAxis.-z.label": "-Z",
+    "inspector.option.motion.forwardAxis.+x.label": "+X",
+    "inspector.option.motion.forwardAxis.-x.label": "-X",
+    "inspector.option.motion.pathMotion.auto.label": "First path on this object",
     "inspector.option.motion.dataOperator.gt.label": "Greater than (>)",
     "inspector.option.motion.dataOperator.gte.label": "At least (≥)",
     "inspector.option.motion.dataOperator.lt.label": "Less than (<)",
@@ -1213,7 +1517,8 @@ export const NODE_MOTION_INSPECTOR_MESSAGES = {
     "inspector.option.motion.triggerTarget.self.label": "Current object",
     "problem.dataConfigProblem.configMotionBindingMissing.detail": "Motion on node {nodeId} requires a device data binding on object {sourceNodeId}.",
     "problem.dataConfigProblem.configMotionFieldMissing.detail": "Motion on node {nodeId} references field {propertyKey}, which is not mapped by query {queryId}.",
-    "problem.dataConfigProblem.configMotionFieldTypeMismatch.detail": "Motion on node {nodeId} cannot use field {propertyKey} ({actualType}) as {expectedType}."
+    "problem.dataConfigProblem.configMotionFieldTypeMismatch.detail": "Motion on node {nodeId} cannot use field {propertyKey} ({actualType}) as {expectedType}.",
+    "problem.dataConfigProblem.configMotionPathMissing.detail": "Path progress mapping on node {nodeId} requires a configured path motion ({pathMotionId})."
   },
   "zh-CN": {
     "inspector.motion.tab": "动效",
@@ -1223,6 +1528,7 @@ export const NODE_MOTION_INSPECTOR_MESSAGES = {
     "inspector.motion.addOneWayTranslation": "添加单程移动",
     "inspector.motion.addMaterialTransition": "添加材质过渡",
     "inspector.motion.addScale": "添加缩放",
+    "inspector.motion.addPath": "添加沿路径移动",
     "inspector.motion.addDataMapping": "添加实时映射",
     "inspector.motion.spin": "持续自转",
     "inspector.motion.pingPong": "往返移动",
@@ -1230,7 +1536,12 @@ export const NODE_MOTION_INSPECTOR_MESSAGES = {
     "inspector.motion.oneWayTranslation": "单程移动",
     "inspector.motion.materialTransition": "材质过渡",
     "inspector.motion.scale": "缩放",
+    "inspector.motion.path": "沿路径移动",
     "inspector.motion.dataMapping": "实时映射",
+    "inspector.motion.waypoints": "路径点",
+    "inspector.motion.addWaypoint": "添加路径点",
+    "inspector.motion.removeWaypoint": "移除路径点 {index}",
+    "inspector.motion.waypointAxis": "路径点 {index} {axis}",
     "inspector.motion.remove": "移除",
     "inspector.motion.preview": "预览",
     "inspector.motion.previewAll": "预览全部",
@@ -1242,6 +1553,7 @@ export const NODE_MOTION_INSPECTOR_MESSAGES = {
     "inspector.motion.target-unresolved": "无法解析 GLB 子节点，暂时无法预览。",
     "inspector.motion.target-not-transformable": "此 GLB 子节点无法独立变换。",
     "inspector.motion.material-unsupported": "该对象没有支持当前材质过渡的网格材质。",
+    "inspector.motion.path-missing": "引用的路径动效缺失，请先为该对象添加沿路径移动或重新选择路径。",
     "inspector.motion.trigger-target-missing": "已配置的触发对象暂时缺失，请恢复该对象或重新选择触发对象。",
     "inspector.motion.data-binding-missing": "引用的设备数据绑定缺失，请先为对象绑定数据或选择其他数据来源。",
     "inspector.motion.data-query-missing": "该设备绑定指向的数据查询已缺失。",
@@ -1257,6 +1569,9 @@ export const NODE_MOTION_INSPECTOR_MESSAGES = {
     "inspector.motion.invalidEmissiveIntensity": "请输入有限且大于等于零的高亮强度。",
     "inspector.motion.invalidOpacity": "请输入 0 到 1 之间的有限不透明度。",
     "inspector.motion.invalidScale": "请输入有限且大于等于零的缩放倍率。",
+    "inspector.motion.invalidPathSpeed": "请输入有限且大于零的路径速度。",
+    "inspector.motion.invalidProgress": "请输入 0 到 100 之间的进度百分比。",
+    "inspector.motion.invalidWaypoint": "请输入有限的路径点 X、Y、Z 坐标。",
     "inspector.motion.invalidDataRange": "请输入有限的输入范围，且最小值与最大值不能相等。",
     "inspector.motion.invalidDataOutput": "请输入有限的输出范围值。",
     "inspector.motion.invalidDataValue": "请输入与所选字段类型匹配的比较值。",
@@ -1279,6 +1594,13 @@ export const NODE_MOTION_INSPECTOR_MESSAGES = {
     "inspector.field.motion.fromScale.label": "起始缩放",
     "inspector.field.motion.toScale.label": "目标缩放",
     "inspector.field.motion.scaleOrigin.label": "缩放原点",
+    "inspector.field.motion.pathTimingMode.label": "计时方式",
+    "inspector.field.motion.pathSpeed.label": "速度 (单位/秒)",
+    "inspector.field.motion.startProgress.label": "起始进度 (%)",
+    "inspector.field.motion.endProgress.label": "结束进度 (%)",
+    "inspector.field.motion.orientToPath.label": "随路线转向",
+    "inspector.field.motion.forwardAxis.label": "车头朝向轴",
+    "inspector.field.motion.pathMotion.label": "目标路径",
     "inspector.field.motion.playbackMode.label": "播放方式",
     "inspector.field.motion.delay.label": "启动延迟 (秒)",
     "inspector.field.motion.endBehavior.label": "末帧行为",
@@ -1301,9 +1623,18 @@ export const NODE_MOTION_INSPECTOR_MESSAGES = {
     "inspector.option.motion.kind.one-way-translation.label": "单程移动",
     "inspector.option.motion.kind.material-transition.label": "材质过渡",
     "inspector.option.motion.kind.scale.label": "缩放",
+    "inspector.option.motion.kind.path.label": "沿路径移动",
     "inspector.option.motion.kind.data-mapping.label": "实时映射",
     "inspector.option.motion.dataMappingProperty.rotation.label": "旋转角度 (°)",
     "inspector.option.motion.dataMappingProperty.position.label": "位置偏移 (场景单位)",
+    "inspector.option.motion.dataMappingProperty.path-progress.label": "路径进度 (%)",
+    "inspector.option.motion.pathTimingMode.duration.label": "按时长",
+    "inspector.option.motion.pathTimingMode.speed.label": "按速度",
+    "inspector.option.motion.forwardAxis.+z.label": "+Z",
+    "inspector.option.motion.forwardAxis.-z.label": "-Z",
+    "inspector.option.motion.forwardAxis.+x.label": "+X",
+    "inspector.option.motion.forwardAxis.-x.label": "-X",
+    "inspector.option.motion.pathMotion.auto.label": "当前对象首条路径",
     "inspector.option.motion.dataOperator.gt.label": "大于 (>)",
     "inspector.option.motion.dataOperator.gte.label": "大于等于 (≥)",
     "inspector.option.motion.dataOperator.lt.label": "小于 (<)",
@@ -1337,6 +1668,7 @@ export const NODE_MOTION_INSPECTOR_MESSAGES = {
     "inspector.option.motion.triggerTarget.self.label": "当前对象",
     "problem.dataConfigProblem.configMotionBindingMissing.detail": "节点 {nodeId} 的动效需要对象 {sourceNodeId} 配置设备数据绑定。",
     "problem.dataConfigProblem.configMotionFieldMissing.detail": "节点 {nodeId} 的动效引用了字段 {propertyKey}，但查询 {queryId} 未映射该字段。",
-    "problem.dataConfigProblem.configMotionFieldTypeMismatch.detail": "节点 {nodeId} 的动效无法将字段 {propertyKey} ({actualType}) 用作 {expectedType}。"
+    "problem.dataConfigProblem.configMotionFieldTypeMismatch.detail": "节点 {nodeId} 的动效无法将字段 {propertyKey} ({actualType}) 用作 {expectedType}。",
+    "problem.dataConfigProblem.configMotionPathMissing.detail": "节点 {nodeId} 的路径进度映射缺少可用的路径动效 ({pathMotionId})。"
   }
 } as const;

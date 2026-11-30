@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { BoxGeometry, Color, Mesh, MeshBasicMaterial, MeshStandardMaterial, Vector3 } from "three";
 import { GLTFLoader } from "three/examples/jsm/loaders/GLTFLoader.js";
-import { AssetResolverBridge, attachGlbImportManifestMetadata, buildDataConfigProblems, buildSaveDataConnectionCommand, buildSaveDataObjectBindingCommand, buildSaveDataQueryCommand, buildWorkbenchModel, createDefaultDataQueryUpdatePolicy, createEditor, createGlbImportManifest, DEFAULT_DATA_MAPPING_MOTION, DEFAULT_SCALE_MOTION, evaluateNodeMotionDataCondition, evaluateNodeMotionDataMapping, getNodeMotionPropertyChannel, getNodeMotions, isNodeMotionTriggerTargetMissing, NODE_MOTION_DATA_MAPPING_PROPERTIES, NODE_MOTION_DATA_OPERATORS, NODE_MOTION_EASINGS, NODE_MOTION_SCALE_ORIGINS, NODE_MOTION_TRIGGER_KINDS, supportsNodeScaleMotion, updateNodeMotionField, validateSceneSnapshot, type DataMappingMotion, type DataRequestExecutor, type DataResponseDescriptor, type Editor, type NodeMotion, type NodeMotionDataConditionTrigger, type ScaleMotion } from "../index";
+import { AssetResolverBridge, attachGlbImportManifestMetadata, buildDataConfigProblems, buildNodeMotionFields, buildSaveDataConnectionCommand, buildSaveDataObjectBindingCommand, buildSaveDataQueryCommand, buildWorkbenchModel, computePathMotionLength, createDefaultDataQueryUpdatePolicy, createEditor, createGlbImportManifest, createNodeMotionForNode, DEFAULT_DATA_MAPPING_MOTION, DEFAULT_PATH_MOTION, DEFAULT_SCALE_MOTION, evaluateNodeMotionDataCondition, evaluateNodeMotionDataMapping, evaluatePathMotionSample, getNodeMotionPropertyChannel, getNodeMotionPropertyChannels, getNodeMotions, isNodeMotionTriggerTargetMissing, NODE_MOTION_DATA_MAPPING_PROPERTIES, NODE_MOTION_DATA_OPERATORS, NODE_MOTION_EASINGS, NODE_MOTION_PATH_FORWARD_AXES, NODE_MOTION_PATH_TIMING_MODES, NODE_MOTION_SCALE_ORIGINS, NODE_MOTION_TRIGGER_KINDS, resolveNodeMotionPathTarget, resolvePathMotionDurationSeconds, supportsNodeScaleMotion, updateNodeMotionField, validateSceneSnapshot, type DataMappingMotion, type DataRequestExecutor, type DataResponseDescriptor, type Editor, type NodeMotion, type NodeMotionDataConditionTrigger, type PathMotion, type ScaleMotion } from "../index";
 
 describe("node motion authoring", () => {
   it("commits, validates, copies, removes, and restores motion through Editor", () => {
@@ -2325,7 +2325,7 @@ describe("device data motion authoring, evaluation, and diagnostics", () => {
 
     expect(NODE_MOTION_TRIGGER_KINDS).toContain("data-condition");
     expect(NODE_MOTION_DATA_OPERATORS).toEqual(["gt", "gte", "lt", "lte", "eq", "ne", "between"]);
-    expect(NODE_MOTION_DATA_MAPPING_PROPERTIES).toEqual(["rotation", "position"]);
+    expect(NODE_MOTION_DATA_MAPPING_PROPERTIES).toEqual(["rotation", "position", "path-progress"]);
     expect(DEFAULT_DATA_MAPPING_MOTION).toEqual({
       kind: "data-mapping",
       propertyKey: "",
@@ -2998,6 +2998,717 @@ describe("device data motion authoring, evaluation, and diagnostics", () => {
       const runtime3 = mount();
       expect(editor.getDataService!().getObjectDataState().preview.enabled).toBe(false);
       await runtime3.project();
+    } finally {
+      editor.dispose();
+    }
+  });
+
+  it("validates, persists, undoes, duplicates, and evaluates path motion and path-progress data mappings", () => {
+    expect(NODE_MOTION_PATH_TIMING_MODES).toEqual(["duration", "speed"]);
+    expect(NODE_MOTION_PATH_FORWARD_AXES).toEqual(["+z", "-z", "+x", "-x"]);
+    expect(NODE_MOTION_DATA_MAPPING_PROPERTIES).toEqual(["rotation", "position", "path-progress"]);
+
+    const route: PathMotion = {
+      id: "agv-route-1",
+      kind: "path",
+      waypoints: [
+        [0, 0, 0],
+        [4, 0, 0],
+        [4, 0, 4]
+      ],
+      startProgress: 0,
+      endProgress: 1,
+      timingMode: "speed",
+      durationSeconds: 4,
+      speed: 2,
+      orientToPath: true,
+      forwardAxis: "+z",
+      easing: "linear",
+      playback: { mode: "once", delaySeconds: 0, endBehavior: "hold" },
+      trigger: { kind: "click" }
+    };
+    const pathMapping: DataMappingMotion = {
+      id: "agv-progress-map",
+      kind: "data-mapping",
+      propertyKey: "progress",
+      property: "path-progress",
+      pathMotionId: "agv-route-1",
+      inputMin: 0,
+      inputMax: 100,
+      outputMin: 0,
+      outputMax: 100,
+      clamp: true
+    };
+
+    // Arc-length math on turning route (0,0,0) -> (4,0,0) -> (4,0,4), total length = 8
+    expect(computePathMotionLength(route.waypoints)).toBeCloseTo(8, 5);
+    expect(resolvePathMotionDurationSeconds(route)).toBeCloseTo(4, 5);
+    expect(resolvePathMotionDurationSeconds({ ...route, startProgress: 0.25, endProgress: 0.75 })).toBeCloseTo(2, 5);
+    expect(resolvePathMotionDurationSeconds({ ...route, timingMode: "duration", durationSeconds: 6 })).toBeCloseTo(6, 5);
+
+    const at42 = evaluatePathMotionSample(route.waypoints, 0.42);
+    expect(at42.position[0]).toBeCloseTo(3.36, 4);
+    expect(at42.position[1]).toBeCloseTo(0, 4);
+    expect(at42.position[2]).toBeCloseTo(0, 4);
+    expect(at42.tangent).toEqual([1, 0, 0]);
+
+    const atCorner = evaluatePathMotionSample(route.waypoints, 0.5);
+    expect(atCorner.position).toEqual([4, 0, 0]);
+    expect(atCorner.tangent).toEqual([0, 0, 1]);
+
+    const afterCorner = evaluatePathMotionSample(route.waypoints, 0.75);
+    expect(afterCorner.position[0]).toBeCloseTo(4, 4);
+    expect(afterCorner.position[1]).toBeCloseTo(0, 4);
+    expect(afterCorner.position[2]).toBeCloseTo(2, 4);
+    expect(afterCorner.tangent).toEqual([0, 0, 1]);
+
+    const reversed = evaluatePathMotionSample(route.waypoints, 0.75, { reverseDirection: true });
+    expect(reversed.position[2]).toBeCloseTo(2, 4);
+    expect(reversed.tangent).toEqual([0, 0, -1]);
+
+    const degenerate = evaluatePathMotionSample([[1, 2, 3], [1, 2, 3]], 0.5);
+    expect(degenerate.position).toEqual([1, 2, 3]);
+    expect(degenerate.tangent).toBeNull();
+    expect(degenerate.totalLength).toBe(0);
+
+    // Channels: orientToPath=true owns position+rotation, orientToPath=false owns position only
+    expect(getNodeMotionPropertyChannel(route)).toBe("position");
+    expect(getNodeMotionPropertyChannels(route)).toEqual(["position", "rotation"]);
+    expect(getNodeMotionPropertyChannels({ ...route, orientToPath: false })).toEqual(["position"]);
+
+    const editor = createEditor();
+    try {
+      expect(editor.dispatch({
+        type: "import-glb",
+        objectId: "agv",
+        name: "AGV",
+        asset: { id: "agv-asset" }
+      }).ok).toBe(true);
+
+      expect(editor.dispatch({
+        type: "set-node-motions",
+        nodeId: "agv",
+        motions: [route, pathMapping]
+      }).ok).toBe(true);
+
+      const snapshot = editor.getSnapshot();
+      expect(validateSceneSnapshot(snapshot).ok).toBe(true);
+      expect(getNodeMotions(snapshot.nodes.agv)).toEqual([route, pathMapping]);
+      expect(resolveNodeMotionPathTarget(snapshot.nodes.agv, "agv-route-1")).toEqual(route);
+      expect(resolveNodeMotionPathTarget(snapshot.nodes.agv)).toEqual(route);
+      expect(resolveNodeMotionPathTarget(snapshot.nodes.agv, "missing-route")).toBeNull();
+      expect(getNodeMotionPropertyChannels(pathMapping, snapshot.nodes.agv)).toEqual(["position", "rotation"]);
+
+      // Mutating caller waypoints does not mutate snapshot
+      route.waypoints[0]![0] = 999;
+      expect((getNodeMotions(editor.getSnapshot().nodes.agv)[0] as PathMotion).waypoints[0]).toEqual([0, 0, 0]);
+
+      // Reject invalid path motions and invalid path-progress data mappings in snapshot validation
+      const invalidCases: unknown[] = [
+        { ...DEFAULT_PATH_MOTION, waypoints: [[0, 0, 0]] },
+        { ...DEFAULT_PATH_MOTION, waypoints: [[0, 0, Number.NaN], [1, 0, 0]] },
+        { ...DEFAULT_PATH_MOTION, startProgress: -0.1 },
+        { ...DEFAULT_PATH_MOTION, endProgress: 1.5 },
+        { ...DEFAULT_PATH_MOTION, speed: 0 },
+        { ...DEFAULT_PATH_MOTION, durationSeconds: -1 },
+        { ...DEFAULT_PATH_MOTION, timingMode: "invalid" },
+        { ...DEFAULT_PATH_MOTION, forwardAxis: "+y" },
+        { ...pathMapping, axis: "y" },
+        { ...pathMapping, pathMotionId: "" },
+        { ...DEFAULT_DATA_MAPPING_MOTION, property: "rotation", axis: undefined }
+      ];
+      for (const bad of invalidCases) {
+        const candidate = structuredClone(editor.getSnapshot());
+        (candidate.nodes.agv as Extract<typeof candidate.nodes.agv, { kind: "object" }>).motions = [bad as NodeMotion];
+        expect(validateSceneSnapshot(candidate).ok).toBe(false);
+      }
+
+      // Undo / redo and duplicate preserve waypoints & pathMotionId cleanly
+      expect(editor.dispatch({ type: "duplicate-objects", objectIds: ["agv"] }).ok).toBe(true);
+      const duplicated = Object.values(editor.getSnapshot().nodes).find((n) => n.kind === "object" && n.id !== "agv");
+      expect(duplicated).toBeTruthy();
+      expect(getNodeMotions(duplicated)).toHaveLength(2);
+      expect((getNodeMotions(duplicated)[0] as PathMotion).waypoints).toEqual([[0, 0, 0], [4, 0, 0], [4, 0, 4]]);
+      expect(editor.undo().ok).toBe(true);
+      expect(editor.undo().ok).toBe(true);
+      expect(getNodeMotions(editor.getSnapshot().nodes.agv)).toEqual([]);
+      expect(editor.redo().ok).toBe(true);
+      expect(getNodeMotions(editor.getSnapshot().nodes.agv)).toHaveLength(2);
+    } finally {
+      editor.dispose();
+    }
+  });
+
+  it("plays turning path routes with speed/duration, start/end progress, orientToPath, ping-pong, and restores edit state on stop", async () => {
+    const glb = encodeGlb({
+      asset: { version: "2.0" },
+      scene: 0,
+      scenes: [{ nodes: [0] }],
+      nodes: [{ name: "AgvBody" }]
+    });
+    const editor = createEditor();
+    try {
+      const imported = await editor.importGlbAsset({
+        objectId: "agv",
+        name: "AGV",
+        asset: { id: "agv-glb", kind: "glb", label: "agv.glb", source: glb },
+        loader: { load: async () => (await new GLTFLoader().parseAsync(glb.buffer, "")).scene }
+      });
+      expect(imported.ok).toBe(true);
+      expect(editor.dispatch({
+        type: "set-node-transform",
+        nodeId: "agv",
+        transform: { position: [1, 0, 2], rotation: [0, 0, 0], scale: [1, 1, 1] }
+      }).ok).toBe(true);
+      expect(editor.dispatch({ type: "select-node", nodeId: "agv" }).ok).toBe(true);
+
+      const harness = createMotionRuntimeHarness(glb, "/agv.glb");
+      const runtime = harness.mount(editor);
+      await runtime.project();
+      harness.frame(0);
+
+      const agv = runtime.getNodeTarget("agv")!;
+      const forwardDir = () => new Vector3(0, 0, 1).applyQuaternion(agv.quaternion);
+
+      // 1. Speed mode (2 units/s along length 8 = 4s) with orientToPath=true
+      const turningRoute: PathMotion = {
+        kind: "path",
+        waypoints: [
+          [0, 0, 0],
+          [4, 0, 0],
+          [4, 0, 4]
+        ],
+        startProgress: 0,
+        endProgress: 1,
+        timingMode: "speed",
+        durationSeconds: 10,
+        speed: 2,
+        orientToPath: true,
+        forwardAxis: "+z",
+        easing: "linear",
+        playback: { mode: "once", delaySeconds: 0, endBehavior: "hold" }
+      };
+      expect(editor.dispatch({ type: "set-node-motion", nodeId: "agv", motion: turningRoute }).ok).toBe(true);
+      await runtime.project();
+      harness.frame(50);
+      expect(runtime.startNodeMotionPreview?.("agv")).toBe(true);
+
+      harness.frame(100);
+      expect(agv.position.toArray()).toEqual([0, 0, 0]);
+      expect(forwardDir().x).toBeCloseTo(1, 3);
+      expect(forwardDir().z).toBeCloseTo(0, 3);
+
+      // 1s later at 2 units/s -> distance 2 -> (2, 0, 0), facing +X
+      harness.frame(1100);
+      expect(agv.position.x).toBeCloseTo(2, 3);
+      expect(agv.position.z).toBeCloseTo(0, 3);
+      expect(forwardDir().x).toBeCloseTo(1, 3);
+      expect(forwardDir().z).toBeCloseTo(0, 3);
+
+      // 3s later at 2 units/s -> distance 6 -> (4, 0, 2), turned to face +Z!
+      harness.frame(3100);
+      expect(agv.position.x).toBeCloseTo(4, 3);
+      expect(agv.position.z).toBeCloseTo(2, 3);
+      expect(forwardDir().x).toBeCloseTo(0, 3);
+      expect(forwardDir().z).toBeCloseTo(1, 3);
+
+      // Stop preview -> exact edit transform restored
+      runtime.stopNodeMotionPreview?.();
+      expect(agv.position.x).toBeCloseTo(1, 4);
+      expect(agv.position.y).toBeCloseTo(0, 4);
+      expect(agv.position.z).toBeCloseTo(2, 4);
+      expect(forwardDir().x).toBeCloseTo(0, 4);
+      expect(forwardDir().z).toBeCloseTo(1, 4);
+
+      // 2. Duration mode with sub-range [0.25, 0.75] and orientToPath=false preserves base rotation
+      expect(editor.dispatch({
+        type: "set-node-motion",
+        nodeId: "agv",
+        motion: {
+          ...turningRoute,
+          startProgress: 0.25,
+          endProgress: 0.75,
+          timingMode: "duration",
+          durationSeconds: 2,
+          orientToPath: false
+        }
+      }).ok).toBe(true);
+      await runtime.project();
+      harness.frame(50);
+      expect(runtime.startNodeMotionPreview?.("agv")).toBe(true);
+      harness.frame(100);
+      expect(agv.position.x).toBeCloseTo(2, 3);
+      expect(agv.position.z).toBeCloseTo(0, 3);
+      expect(forwardDir().z).toBeCloseTo(1, 4); // rotation untouched!
+      harness.frame(1100);
+      expect(agv.position.x).toBeCloseTo(4, 3);
+      expect(agv.position.z).toBeCloseTo(0, 3);
+      harness.frame(2100);
+      expect(agv.position.x).toBeCloseTo(4, 3);
+      expect(agv.position.z).toBeCloseTo(2, 3);
+      expect(forwardDir().z).toBeCloseTo(1, 4);
+      runtime.stopNodeMotionPreview?.();
+      expect(agv.position.x).toBeCloseTo(1, 4);
+      expect(agv.position.z).toBeCloseTo(2, 4);
+
+      // 3. Ping-pong with orientToPath=true flips heading on return leg
+      expect(editor.dispatch({
+        type: "set-node-motion",
+        nodeId: "agv",
+        motion: {
+          ...turningRoute,
+          timingMode: "duration",
+          durationSeconds: 2,
+          orientToPath: true,
+          playback: { mode: "ping-pong", delaySeconds: 0, endBehavior: "hold" }
+        }
+      }).ok).toBe(true);
+      await runtime.project();
+      harness.frame(50);
+      expect(runtime.startNodeMotionPreview?.("agv")).toBe(true);
+      harness.frame(0);
+      harness.frame(1500); // forward leg at 75% -> (4, 0, 2) facing +Z
+      expect(agv.position.x).toBeCloseTo(4, 3);
+      expect(agv.position.z).toBeCloseTo(2, 3);
+      expect(forwardDir().z).toBeCloseTo(1, 3);
+      harness.frame(2500); // return leg at 75% -> (4, 0, 2) facing -Z
+      expect(agv.position.x).toBeCloseTo(4, 3);
+      expect(agv.position.z).toBeCloseTo(2, 3);
+      expect(forwardDir().z).toBeCloseTo(-1, 3);
+      runtime.stopNodeMotionPreview?.();
+      expect(agv.position.x).toBeCloseTo(1, 4);
+      expect(agv.position.z).toBeCloseTo(2, 4);
+    } finally {
+      editor.dispose();
+    }
+  });
+
+  it("positions an AGV at 42% and past a turn via real-time path-progress data mapping, preserves channel authority, and round-trips through .ek3d", async () => {
+    const glb = encodeGlb({
+      asset: { version: "2.0" },
+      scene: 0,
+      scenes: [{ nodes: [0] }],
+      nodes: [{ name: "AgvHull" }]
+    });
+    let progressReading = 42;
+    const executor: DataRequestExecutor = async () => ({
+      status: 200,
+      body: JSON.stringify({
+        items: [{ id: "agv-01", progress: progressReading }]
+      })
+    });
+
+    const author = createEditor({ executor });
+    try {
+      const imported = await author.importGlbAsset({
+        objectId: "agv",
+        name: "AGV",
+        asset: { id: "agv-glb", kind: "glb", label: "agv.glb", source: glb },
+        loader: { load: async () => (await new GLTFLoader().parseAsync(glb.buffer, "")).scene }
+      });
+      expect(imported.ok).toBe(true);
+      expect(author.dispatch({
+        type: "set-node-transform",
+        nodeId: "agv",
+        transform: { position: [0, 0, -2], rotation: [0, 0, 0], scale: [1, 1, 1] }
+      }).ok).toBe(true);
+
+      const connCmd = buildSaveDataConnectionCommand(author.getSnapshot(), {
+        id: "conn-agv",
+        name: "Fleet API",
+        baseUrl: "https://fleet.example.test",
+        auth: { kind: "none" },
+        headers: {},
+        timeoutMs: 5_000
+      });
+      expect(connCmd.ok && author.dispatch(connCmd.command).ok).toBe(true);
+      const queryCmd = buildSaveDataQueryCommand(author.getSnapshot(), {
+        id: "query-agv",
+        connectionId: "conn-agv",
+        name: "AGV Telemetry",
+        path: "/api/agv",
+        parameters: [],
+        updatePolicy: createDefaultDataQueryUpdatePolicy(),
+        mapping: {
+          mode: "array",
+          root: [{ kind: "key", key: "items" }],
+          identity: { kind: "path", path: [{ kind: "key", key: "id" }], valueType: "string" },
+          displayName: null,
+          observedAt: null,
+          sourceQuality: null,
+          properties: [{
+            key: "progress",
+            label: "Route progress",
+            type: "number",
+            nullable: false,
+            unit: "%",
+            source: [{ kind: "key", key: "progress" }],
+            transform: { kind: "raw" },
+            range: null,
+            allowed: null
+          }]
+        }
+      });
+      expect(queryCmd.ok && author.dispatch(queryCmd.command).ok).toBe(true);
+      const bindingCmd = buildSaveDataObjectBindingCommand(author.getSnapshot(), {
+        objectNodeId: "agv",
+        queryId: "query-agv",
+        deviceId: "agv-01",
+        enabled: true,
+        details: [{ key: "progress" }]
+      });
+      expect(bindingCmd.ok && author.dispatch(bindingCmd.command).ok).toBe(true);
+
+      const route: PathMotion = {
+        id: "route-main",
+        kind: "path",
+        waypoints: [
+          [0, 0, 0],
+          [4, 0, 0],
+          [4, 0, 4]
+        ],
+        startProgress: 0,
+        endProgress: 1,
+        timingMode: "duration",
+        durationSeconds: 2,
+        speed: 4,
+        orientToPath: true,
+        forwardAxis: "+z",
+        easing: "linear",
+        playback: { mode: "once", delaySeconds: 0, endBehavior: "hold" },
+        trigger: { kind: "click" }
+      };
+      const progressMapping: DataMappingMotion = {
+        kind: "data-mapping",
+        propertyKey: "progress",
+        property: "path-progress",
+        pathMotionId: "route-main",
+        inputMin: 0,
+        inputMax: 100,
+        outputMin: 0,
+        outputMax: 100,
+        clamp: true
+      };
+      const beaconHighlight: NodeMotion = {
+        kind: "material-transition",
+        property: "highlight",
+        color: "#f59e0b",
+        emissiveIntensity: 1,
+        durationSeconds: 0.2,
+        easing: "linear",
+        trigger: { kind: "click" }
+      };
+      expect(author.dispatch({
+        type: "set-node-motions",
+        nodeId: "agv",
+        motions: [route, progressMapping, beaconHighlight]
+      }).ok).toBe(true);
+
+      // Export .ek3d and reopen in a fresh editor to verify waypoints, references, and settings survive round-trip
+      const exported = author.exportProject();
+      expect(exported.ok).toBe(true);
+      const packageBytes = new Uint8Array(exported.packageBytes!);
+      author.dispose();
+
+      const reopened = createEditor({ executor });
+      try {
+        const restored = reopened.importProject(packageBytes);
+        expect(restored.ok).toBe(true);
+        expect(getNodeMotions(reopened.getSnapshot().nodes.agv)).toEqual([route, progressMapping, beaconHighlight]);
+        expect(reopened.dispatch({ type: "select-node", nodeId: "agv" }).ok).toBe(true);
+
+        const frames = new Map<number, FrameRequestCallback>();
+        let handle = 0;
+        const runtime = reopened.mountRuntime({
+          container: document.createElement("div"),
+          resolver: new AssetResolverBridge(() => ({ uri: "/agv.glb" })),
+          loader: {
+            load: async () => {
+              const scene = (await new GLTFLoader().parseAsync(glb.buffer, "")).scene;
+              const mesh = new Mesh(new BoxGeometry(1, 1, 1), new MeshStandardMaterial());
+              mesh.name = "AgvHullMesh";
+              scene.children[0]!.add(mesh);
+              return scene;
+            }
+          },
+          rendererFactory: (container) => ({
+            domElement: container.ownerDocument.createElement("canvas"),
+            setSize() {}, render() {}, dispose() {}
+          }),
+          scheduleFrame: (cb) => { frames.set(++handle, cb); return handle; },
+          cancelFrame: (id) => { frames.delete(id); }
+        });
+        const frame = (time: number) => {
+          const pending = [...frames.values()][0];
+          expect(pending).toBeTypeOf("function");
+          frames.clear();
+          pending!(time);
+        };
+        await runtime.project();
+        frame(0);
+
+        const agv = runtime.getNodeTarget("agv")!;
+        const hullMesh = agv.getObjectByName("AgvHullMesh") as Mesh;
+        const baseMat = hullMesh.material;
+        const forwardDir = () => new Vector3(0, 0, 1).applyQuaternion(agv.quaternion);
+
+        // Edit preview of path-progress data mapping sweeps along route and restores edit pose on stop
+        expect(runtime.startNodeMotionPreview?.("agv", 1)).toBe(true);
+        frame(0);
+        frame(1000); // halfway through 2s sweep -> 50% -> corner (4, 0, 0)
+        expect(agv.position.x).toBeCloseTo(4, 2);
+        runtime.stopNodeMotionPreview?.();
+        expect(agv.position.x).toBeCloseTo(0, 4);
+        expect(agv.position.z).toBeCloseTo(-2, 4);
+
+        // Presentation mode: live progress 42% -> (3.36, 0, 0) facing +X
+        runtime.setPresentationMode?.(true);
+        await reopened.getDataService!().refreshPreview();
+        expect(agv.position.x).toBeCloseTo(3.36, 3);
+        expect(agv.position.y).toBeCloseTo(0, 3);
+        expect(agv.position.z).toBeCloseTo(0, 3);
+        expect(forwardDir().x).toBeCloseTo(1, 3);
+        expect(forwardDir().z).toBeCloseTo(0, 3);
+
+        // Triggering click on AGV cannot override position/rotation (owned by path-progress data mapping),
+        // while parallel material highlight DOES play!
+        expect(runtime.triggerPresentationNode?.("agv", 0)).toBe(false);
+        expect(runtime.triggerPresentationNode?.("agv", 2)).toBe(true);
+        frame(100);
+        frame(300);
+        expect((hullMesh.material as MeshStandardMaterial).emissive.getHex()).toBe(0xf59e0b);
+        expect(agv.position.x).toBeCloseTo(3.36, 3);
+
+        // Live progress moves past the turn to 75% -> (4, 0, 2) facing +Z!
+        progressReading = 75;
+        await reopened.getDataService!().refreshPreview();
+        expect(agv.position.x).toBeCloseTo(4, 3);
+        expect(agv.position.z).toBeCloseTo(2, 3);
+        expect(forwardDir().x).toBeCloseTo(0, 3);
+        expect(forwardDir().z).toBeCloseTo(1, 3);
+
+        // Exit presentation restores base pose and authored material
+        runtime.setPresentationMode?.(false);
+        expect(agv.position.x).toBeCloseTo(0, 4);
+        expect(agv.position.z).toBeCloseTo(-2, 4);
+        expect(forwardDir().z).toBeCloseTo(1, 4);
+        expect(hullMesh.material).toBe(baseMat);
+
+        // Remove data mapping -> now clicking plays the route cleanly in presentation mode!
+        expect(reopened.dispatch({ type: "set-node-motions", nodeId: "agv", motions: [route] }).ok).toBe(true);
+        await runtime.project();
+        frame(0);
+        runtime.setPresentationMode?.(true);
+        expect(runtime.triggerPresentationNode?.("agv", 0)).toBe(true);
+        frame(0);
+        frame(1500); // 75% of 2s -> (4, 0, 2) facing +Z
+        expect(agv.position.x).toBeCloseTo(4, 3);
+        expect(agv.position.z).toBeCloseTo(2, 3);
+        expect(forwardDir().z).toBeCloseTo(1, 3);
+        runtime.setPresentationMode?.(false);
+        expect(agv.position.z).toBeCloseTo(-2, 4);
+      } finally {
+        reopened.dispose();
+      }
+    } finally {
+      author.dispose();
+    }
+  });
+
+  it("handles path channel handoff without teleporting, yields rotation to competing rotation tracks, restores rotation when orientToPath turns off, and assigns unique IDs to UI-created paths", async () => {
+    const glb = encodeGlb({
+      asset: { version: "2.0" },
+      scene: 0,
+      scenes: [{ nodes: [0] }],
+      nodes: [{ name: "AgvHull" }]
+    });
+    const executor: DataRequestExecutor = async () => ({
+      status: 200,
+      body: JSON.stringify({ items: [{ id: "agv-01", progress: 25 }] })
+    });
+    const editor = createEditor({ executor });
+    try {
+      const imported = await editor.importGlbAsset({
+        objectId: "agv",
+        name: "AGV",
+        asset: { id: "agv-glb", kind: "glb", label: "agv.glb", source: glb },
+        loader: { load: async () => (await new GLTFLoader().parseAsync(glb.buffer, "")).scene }
+      });
+      expect(imported.ok).toBe(true);
+
+      // 1. UI-created paths receive unique IDs selectable in path-progress target path options
+      const p1 = createNodeMotionForNode("path", editor.getSnapshot(), "agv") as PathMotion;
+      expect(p1.id).toBe("path-1");
+      expect(editor.dispatch({ type: "set-node-motions", nodeId: "agv", motions: [p1] }).ok).toBe(true);
+      const p2 = createNodeMotionForNode("path", editor.getSnapshot(), "agv") as PathMotion;
+      expect(p2.id).toBe("path-2");
+      const mapMotion: DataMappingMotion = {
+        kind: "data-mapping",
+        propertyKey: "progress",
+        property: "path-progress",
+        inputMin: 0,
+        inputMax: 100,
+        outputMin: 0,
+        outputMax: 100
+      };
+      expect(editor.dispatch({ type: "set-node-motions", nodeId: "agv", motions: [p1, p2, mapMotion] }).ok).toBe(true);
+      const pathField = buildNodeMotionFields(mapMotion, "ready", { snapshot: editor.getSnapshot(), nodeId: "agv" })
+        .find((field) => field.id === "motion.pathMotion");
+      expect(pathField?.options?.map((option) => option.value)).toEqual(["", "path-1", "path-2"]);
+
+      // 2. Handoff between two path motions continues smoothly from current position (no teleport)
+      const forwardRoute: PathMotion = {
+        id: "route-fwd",
+        kind: "path",
+        waypoints: [[0, 0, 0], [4, 0, 0], [4, 0, 4]],
+        startProgress: 0,
+        endProgress: 1,
+        timingMode: "duration",
+        durationSeconds: 2,
+        speed: 4,
+        orientToPath: true,
+        forwardAxis: "+z",
+        easing: "linear",
+        playback: { mode: "once", delaySeconds: 0, endBehavior: "hold" },
+        trigger: { kind: "click" }
+      };
+      const returnRoute: PathMotion = {
+        ...forwardRoute,
+        id: "route-back",
+        startProgress: 1,
+        endProgress: 0
+      };
+      const spinTurret: NodeMotion = {
+        kind: "fixed-rotation",
+        axis: "y",
+        degrees: 180,
+        durationSeconds: 1,
+        easing: "linear",
+        trigger: { kind: "click" }
+      };
+      expect(editor.dispatch({
+        type: "set-node-motions",
+        nodeId: "agv",
+        motions: [forwardRoute, returnRoute, spinTurret]
+      }).ok).toBe(true);
+
+      const harness = createMotionRuntimeHarness(glb, "/agv.glb");
+      const runtime = harness.mount(editor);
+      await runtime.project();
+      harness.frame(0);
+      const agv = runtime.getNodeTarget("agv")!;
+      const forwardDir = () => new Vector3(0, 0, 1).applyQuaternion(agv.quaternion);
+
+      runtime.setPresentationMode?.(true);
+      expect(runtime.triggerPresentationNode?.("agv", 0)).toBe(true);
+      harness.frame(0);
+      harness.frame(500); // 25% of forward route -> (2, 0, 0), facing +X
+      expect(agv.position.x).toBeCloseTo(2, 3);
+      expect(agv.position.z).toBeCloseTo(0, 3);
+
+      // Interrupt mid-route with returnRoute (startProgress=1 -> (4,0,4)): must NOT jump to (4,0,4)!
+      expect(runtime.triggerPresentationNode?.("agv", 1)).toBe(true);
+      harness.frame(500); // t=0 of handoff -> exact current position (2, 0, 0)
+      expect(agv.position.x).toBeCloseTo(2, 3);
+      expect(agv.position.z).toBeCloseTo(0, 3);
+      harness.frame(2500); // t=2s -> arrives at exact destination (0, 0, 0)
+      expect(agv.position.x).toBeCloseTo(0, 3);
+      expect(agv.position.z).toBeCloseTo(0, 3);
+
+      // 3. Competing rotation motion yields rotation on orientToPath path without halting path translation
+      expect(runtime.triggerPresentationNode?.("agv", 0)).toBe(true);
+      harness.frame(3000);
+      harness.frame(3500); // 25% -> (2, 0, 0)
+      expect(runtime.triggerPresentationNode?.("agv", 2)).toBe(true); // rotation motion triggers
+      harness.frame(4000); // path reaches 50% (4, 0, 0) while rotation runs in parallel!
+      expect(agv.position.x).toBeCloseTo(4, 2);
+      harness.frame(5000); // path finishes at (4, 0, 4) and rotation finishes at 180 deg (-Z)
+      expect(agv.position.x).toBeCloseTo(4, 2);
+      expect(agv.position.z).toBeCloseTo(4, 2);
+      expect(forwardDir().z).toBeCloseTo(-1, 2);
+      runtime.setPresentationMode?.(false);
+
+      // 4. Toggling orientToPath true -> false during live data preview restores base rotation cleanly
+      const connCmd = buildSaveDataConnectionCommand(editor.getSnapshot(), {
+        id: "conn-1",
+        name: "Fleet",
+        baseUrl: "https://fleet.example.test",
+        auth: { kind: "none" },
+        headers: {},
+        timeoutMs: 5_000
+      });
+      expect(connCmd.ok && editor.dispatch(connCmd.command).ok).toBe(true);
+      const queryCmd = buildSaveDataQueryCommand(editor.getSnapshot(), {
+        id: "query-1",
+        connectionId: "conn-1",
+        name: "AGV",
+        path: "/agv",
+        parameters: [],
+        updatePolicy: createDefaultDataQueryUpdatePolicy(),
+        mapping: {
+          mode: "array",
+          root: [{ kind: "key", key: "items" }],
+          identity: { kind: "path", path: [{ kind: "key", key: "id" }], valueType: "string" },
+          displayName: null,
+          observedAt: null,
+          sourceQuality: null,
+          properties: [{
+            key: "progress",
+            label: "Progress",
+            type: "number",
+            nullable: false,
+            unit: "%",
+            source: [{ kind: "key", key: "progress" }],
+            transform: { kind: "raw" },
+            range: null,
+            allowed: null
+          }]
+        }
+      });
+      expect(queryCmd.ok && editor.dispatch(queryCmd.command).ok).toBe(true);
+      const bindingCmd = buildSaveDataObjectBindingCommand(editor.getSnapshot(), {
+        objectNodeId: "agv",
+        queryId: "query-1",
+        deviceId: "agv-01",
+        enabled: true,
+        details: [{ key: "progress" }]
+      });
+      expect(bindingCmd.ok && editor.dispatch(bindingCmd.command).ok).toBe(true);
+      expect(editor.dispatch({
+        type: "set-node-motions",
+        nodeId: "agv",
+        motions: [forwardRoute, { ...mapMotion, pathMotionId: "route-fwd" }]
+      }).ok).toBe(true);
+      await runtime.project();
+      harness.frame(6000);
+
+      await editor.getDataService!().startPreview();
+      expect(agv.position.x).toBeCloseTo(2, 2);
+      expect(forwardDir().x).toBeCloseTo(1, 2); // turned to +X
+
+      // In-place toggle orientToPath true -> false via setDataMotionMappings immediately restores rotation
+      runtime.setDataMotionMappings?.([{
+        nodeId: "agv",
+        motionIndex: 1,
+        property: "path-progress",
+        pathMotion: { ...forwardRoute, orientToPath: false },
+        value: 25
+      }]);
+      expect(agv.position.x).toBeCloseTo(2, 2);
+      expect(forwardDir().x).toBeCloseTo(0, 2);
+      expect(forwardDir().z).toBeCloseTo(1, 2);
+
+      // Re-enable then disable through editor dispatch + projection -> position stays at 25%, rotation restored!
+      expect(editor.dispatch({
+        type: "set-node-motions",
+        nodeId: "agv",
+        motions: [{ ...forwardRoute, orientToPath: false }, { ...mapMotion, pathMotionId: "route-fwd" }]
+      }).ok).toBe(true);
+      await runtime.project();
+      expect(agv.position.x).toBeCloseTo(2, 2);
+      expect(forwardDir().x).toBeCloseTo(0, 2);
+      expect(forwardDir().z).toBeCloseTo(1, 2);
+      editor.getDataService!().stopPreview();
     } finally {
       editor.dispose();
     }

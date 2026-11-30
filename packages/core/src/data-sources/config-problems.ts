@@ -5,6 +5,7 @@ import {
   getNodeMotions,
   isNumericOnlyDataOperator,
   resolveNodeMotionDataSourceNodeId,
+  resolveNodeMotionPathTarget,
   supportsNodeMotion,
   type NodeMotion
 } from "../snapshot/node-motion";
@@ -50,6 +51,11 @@ const CONFIG_PROBLEM_CODES = {
   "config-motion-field-type-mismatch": {
     title: "Motion references an incompatible device field",
     detail: "Motion on node {nodeId} cannot use field {propertyKey} ({actualType}) as {expectedType}.",
+    severity: "error"
+  },
+  "config-motion-path-missing": {
+    title: "Motion references a missing path",
+    detail: "Path progress mapping on node {nodeId} requires a configured path motion ({pathMotionId}).",
     severity: "error"
   }
 } as const;
@@ -212,7 +218,21 @@ export function buildDataConfigProblems(
     if (!supportsNodeMotion(node)) continue;
     const motions = getNodeMotions(node);
     for (let motionIndex = 0; motionIndex < motions.length; motionIndex += 1) {
-      const inspection = inspectNodeMotionDataConfig(snapshot, node.id, motions[motionIndex]!);
+      const motion = motions[motionIndex]!;
+      if (motion.kind === "data-mapping" && motion.property === "path-progress" && !resolveNodeMotionPathTarget(node, motion.pathMotionId)) {
+        const target = motionConfigTarget(node, null, null, null);
+        problems.push(createConfigProblem(
+          "config-motion-path-missing",
+          target,
+          {
+            nodeId: node.id,
+            pathMotionId: motion.pathMotionId ?? "default",
+            motionIndex
+          },
+          `data:config:motion:${node.id}:${motionIndex}:config-motion-path-missing`
+        ));
+      }
+      const inspection = inspectNodeMotionDataConfig(snapshot, node.id, motion);
       if (!inspection || inspection.status === "ok" || inspection.status === "query-missing") {
         continue;
       }

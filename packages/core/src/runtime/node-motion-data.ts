@@ -1,15 +1,18 @@
 import { readUsableObjectDataField, type UsableDataFieldResult } from "../data-sources/field-reading";
 import type { EditorDataService } from "../data-sources/service";
 import {
+  cloneNodeMotion,
   evaluateNodeMotionDataCondition,
   evaluateNodeMotionDataMapping,
   getNodeMotionDataBindingRef,
   getNodeMotions,
   resolveNodeMotionDataSourceNodeId,
+  resolveNodeMotionPathTarget,
   supportsNodeMotion,
   type NodeMotionAxis,
   type NodeMotionDataConditionTrigger,
-  type NodeMotionDataMappingProperty
+  type NodeMotionDataMappingProperty,
+  type PathMotion
 } from "../snapshot/node-motion";
 import type { SceneSnapshot } from "../snapshot/types";
 
@@ -17,8 +20,9 @@ export interface NodeMotionDataMappingAssignment {
   nodeId: string;
   motionIndex: number;
   property: NodeMotionDataMappingProperty;
-  axis: NodeMotionAxis;
-  /** Mapped output value (degrees for rotation, scene units for position), or null to restore base pose. */
+  axis?: NodeMotionAxis;
+  pathMotion?: PathMotion | null;
+  /** Mapped output value (degrees for rotation, scene units for position, 0-100 percent for path-progress), or null to restore base pose. */
   value: number | null;
 }
 
@@ -163,13 +167,25 @@ export class CoreNodeMotionDataController {
           const value = reading?.ok && typeof reading.value === "number" && Number.isFinite(reading.value)
             ? evaluateNodeMotionDataMapping(motion, reading.value)
             : null;
-          assignments.push({
-            nodeId: node.id,
-            motionIndex,
-            property: motion.property,
-            axis: motion.axis,
-            value
-          });
+          if (motion.property === "path-progress") {
+            const resolvedPath = resolveNodeMotionPathTarget(node, motion.pathMotionId);
+            const pathMotion = resolvedPath ? (cloneNodeMotion(resolvedPath) as PathMotion) : null;
+            assignments.push({
+              nodeId: node.id,
+              motionIndex,
+              property: motion.property,
+              pathMotion,
+              value: pathMotion ? value : null
+            });
+          } else {
+            assignments.push({
+              nodeId: node.id,
+              motionIndex,
+              property: motion.property,
+              axis: motion.axis,
+              value
+            });
+          }
           continue;
         }
         if (presentationMode && dataState.preview.enabled && motion.trigger?.kind === "data-condition") {

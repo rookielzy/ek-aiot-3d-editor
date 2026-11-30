@@ -1,7 +1,7 @@
 import { matchesDataComparison } from "../data-sources/color-rules";
 import type { DataParameterValue } from "../data-sources/types";
 import { isPlainRecord } from "./json";
-import { isColorString, isFiniteNumber, isFiniteRange } from "./primitives";
+import { isColorString, isFiniteNumber, isFiniteRange, isVector } from "./primitives";
 import type { SceneImportedGlbNode, SceneNode, SceneObjectNode, SceneSnapshot } from "./types";
 
 export const NODE_MOTION_AXES = ["x", "y", "z"] as const;
@@ -45,9 +45,25 @@ export const NODE_MOTION_DATA_OPERATORS = ["gt", "gte", "lt", "lte", "eq", "ne",
 
 export type NodeMotionDataOperator = (typeof NODE_MOTION_DATA_OPERATORS)[number];
 
-export const NODE_MOTION_DATA_MAPPING_PROPERTIES = ["rotation", "position"] as const;
+export const NODE_MOTION_DATA_MAPPING_PROPERTIES = ["rotation", "position", "path-progress"] as const;
 
 export type NodeMotionDataMappingProperty = (typeof NODE_MOTION_DATA_MAPPING_PROPERTIES)[number];
+
+export const NODE_MOTION_PATH_TIMING_MODES = ["duration", "speed"] as const;
+
+export type NodeMotionPathTimingMode = (typeof NODE_MOTION_PATH_TIMING_MODES)[number];
+
+export const NODE_MOTION_PATH_FORWARD_AXES = ["+z", "-z", "+x", "-x"] as const;
+
+export type NodeMotionPathForwardAxis = (typeof NODE_MOTION_PATH_FORWARD_AXES)[number];
+
+export type PathWaypoint = [number, number, number];
+
+export interface PathMotionSample {
+  position: PathWaypoint;
+  tangent: PathWaypoint | null;
+  totalLength: number;
+}
 
 export interface NodeMotionClickTrigger {
   kind: "click";
@@ -83,6 +99,7 @@ export const NODE_MOTION_KINDS = [
   "one-way-translation",
   "material-transition",
   "scale",
+  "path",
   "data-mapping"
 ] as const;
 
@@ -160,13 +177,30 @@ export interface ScaleMotion {
   trigger?: NodeMotionTrigger;
 }
 
+export interface PathMotion {
+  id?: string;
+  kind: "path";
+  waypoints: PathWaypoint[];
+  startProgress: number;
+  endProgress: number;
+  timingMode: NodeMotionPathTimingMode;
+  durationSeconds: number;
+  speed: number;
+  orientToPath: boolean;
+  forwardAxis?: NodeMotionPathForwardAxis;
+  easing: NodeMotionEasing;
+  playback?: NodeMotionPlayback;
+  trigger?: NodeMotionTrigger;
+}
+
 export interface DataMappingMotion {
   id?: string;
   kind: "data-mapping";
   sourceNodeId?: string;
   propertyKey: string;
   property: NodeMotionDataMappingProperty;
-  axis: NodeMotionAxis;
+  axis?: NodeMotionAxis;
+  pathMotionId?: string;
   inputMin: number;
   inputMax: number;
   outputMin: number;
@@ -178,7 +212,8 @@ export type BoundedNodeMotion =
   | FixedRotationMotion
   | OneWayTranslationMotion
   | MaterialTransitionMotion
-  | ScaleMotion;
+  | ScaleMotion
+  | PathMotion;
 
 export type TriggerableNodeMotion =
   | ContinuousSpinMotion
@@ -252,6 +287,22 @@ export const DEFAULT_SCALE_MOTION: Readonly<ScaleMotion> = Object.freeze({
   easing: "ease-out-elastic"
 });
 
+export const DEFAULT_PATH_MOTION: Readonly<PathMotion> = Object.freeze<PathMotion>({
+  kind: "path",
+  waypoints: [
+    [0, 0, 0],
+    [4, 0, 0],
+    [4, 0, 4]
+  ],
+  startProgress: 0,
+  endProgress: 1,
+  timingMode: "duration",
+  durationSeconds: 4,
+  speed: 2,
+  orientToPath: false,
+  easing: "linear"
+});
+
 export const DEFAULT_DATA_MAPPING_MOTION: Readonly<DataMappingMotion> = Object.freeze({
   kind: "data-mapping",
   propertyKey: "",
@@ -297,6 +348,12 @@ export function createDefaultNodeMotion(kind: NodeMotionKind): NodeMotion {
   if (kind === "one-way-translation") return { ...DEFAULT_ONE_WAY_TRANSLATION_MOTION };
   if (kind === "material-transition") return createDefaultMaterialTransitionMotion("color");
   if (kind === "scale") return { ...DEFAULT_SCALE_MOTION };
+  if (kind === "path") {
+    return {
+      ...DEFAULT_PATH_MOTION,
+      waypoints: clonePathWaypoints(DEFAULT_PATH_MOTION.waypoints)
+    };
+  }
   if (kind === "data-mapping") return { ...DEFAULT_DATA_MAPPING_MOTION };
   return { ...DEFAULT_CONTINUOUS_SPIN_MOTION };
 }
@@ -334,7 +391,8 @@ export function supportsNodeMotionPlayback(motion: NodeMotion): motion is Bounde
   return motion.kind === "fixed-rotation" ||
     motion.kind === "one-way-translation" ||
     motion.kind === "material-transition" ||
-    motion.kind === "scale";
+    motion.kind === "scale" ||
+    motion.kind === "path";
 }
 
 export function isTriggerableNodeMotion(motion: NodeMotion): motion is TriggerableNodeMotion {
@@ -345,6 +403,18 @@ export function isNumericOnlyDataOperator(operator: NodeMotionDataOperator): boo
   return operator !== "eq" && operator !== "ne";
 }
 
+export function resolveNodeMotionPathTarget(
+  node: SceneNode | undefined,
+  pathMotionId?: string
+): PathMotion | null {
+  const pathMotions = getNodeMotions(node).filter((entry): entry is PathMotion => entry.kind === "path");
+  if (pathMotions.length === 0) return null;
+  if (pathMotionId !== undefined) {
+    return pathMotions.find((entry) => entry.id === pathMotionId) ?? null;
+  }
+  return pathMotions[0] ?? null;
+}
+
 export function getNodeMotionPropertyChannel(motion: NodeMotion): NodeMotionPropertyChannel {
   switch (motion.kind) {
     case "continuous-spin":
@@ -352,14 +422,143 @@ export function getNodeMotionPropertyChannel(motion: NodeMotion): NodeMotionProp
       return "rotation";
     case "ping-pong-translation":
     case "one-way-translation":
+    case "path":
       return "position";
     case "scale":
       return "scale";
     case "material-transition":
       return `material.${motion.property}`;
     case "data-mapping":
-      return motion.property;
+      return motion.property === "path-progress" ? "position" : motion.property;
   }
+}
+
+export function getNodeMotionPropertyChannels(
+  motion: NodeMotion,
+  node?: SceneNode
+): readonly NodeMotionPropertyChannel[] {
+  if (motion.kind === "path") {
+    return motion.orientToPath ? ["position", "rotation"] : ["position"];
+  }
+  if (motion.kind === "data-mapping" && motion.property === "path-progress") {
+    const resolvedPath = resolveNodeMotionPathTarget(node, motion.pathMotionId);
+    return resolvedPath?.orientToPath ? ["position", "rotation"] : ["position"];
+  }
+  return [getNodeMotionPropertyChannel(motion)];
+}
+
+interface PathSegment {
+  start: PathWaypoint;
+  end: PathWaypoint;
+  length: number;
+  direction: PathWaypoint;
+}
+
+function buildPathSegments(waypoints: readonly PathWaypoint[]): { segments: PathSegment[]; totalLength: number } {
+  const segments: PathSegment[] = [];
+  let totalLength = 0;
+  for (let index = 0; index < waypoints.length - 1; index += 1) {
+    const start = waypoints[index]!;
+    const end = waypoints[index + 1]!;
+    const dx = end[0] - start[0];
+    const dy = end[1] - start[1];
+    const dz = end[2] - start[2];
+    const length = Math.hypot(dx, dy, dz);
+    if (length > 1e-9) {
+      segments.push({
+        start,
+        end,
+        length,
+        direction: [dx / length, dy / length, dz / length]
+      });
+      totalLength += length;
+    }
+  }
+  return { segments, totalLength };
+}
+
+export function computePathMotionLength(waypoints: readonly PathWaypoint[]): number {
+  if (waypoints.length < 2) return 0;
+  return buildPathSegments(waypoints).totalLength;
+}
+
+export function resolvePathMotionDurationSeconds(
+  motion: Pick<PathMotion, "waypoints" | "startProgress" | "endProgress" | "timingMode" | "durationSeconds" | "speed">
+): number {
+  if (motion.timingMode === "duration") {
+    return motion.durationSeconds;
+  }
+  const totalLength = computePathMotionLength(motion.waypoints);
+  const travelDistance = totalLength * Math.abs(motion.endProgress - motion.startProgress);
+  if (travelDistance <= 1e-9 || !Number.isFinite(motion.speed) || motion.speed <= 0) {
+    return motion.durationSeconds;
+  }
+  return travelDistance / motion.speed;
+}
+
+export function evaluatePathMotionSample(
+  waypoints: readonly PathWaypoint[],
+  progress: number,
+  options?: { reverseDirection?: boolean }
+): PathMotionSample {
+  if (waypoints.length === 0) {
+    return { position: [0, 0, 0], tangent: null, totalLength: 0 };
+  }
+  const { segments, totalLength } = buildPathSegments(waypoints);
+  if (segments.length === 0 || totalLength <= 1e-9) {
+    const first = waypoints[0]!;
+    return { position: [first[0], first[1], first[2]], tangent: null, totalLength: 0 };
+  }
+  const clamped = Number.isFinite(progress) ? Math.min(Math.max(progress, 0), 1) : 0;
+  const reverse = Boolean(options?.reverseDirection);
+  const orient = (dir: PathWaypoint): PathWaypoint => reverse
+    ? [dir[0] === 0 ? 0 : -dir[0], dir[1] === 0 ? 0 : -dir[1], dir[2] === 0 ? 0 : -dir[2]]
+    : [dir[0] === 0 ? 0 : dir[0], dir[1] === 0 ? 0 : dir[1], dir[2] === 0 ? 0 : dir[2]];
+
+  if (clamped <= 0) {
+    const first = segments[0]!;
+    return {
+      position: [first.start[0], first.start[1], first.start[2]],
+      tangent: orient(first.direction),
+      totalLength
+    };
+  }
+  if (clamped >= 1) {
+    const last = segments[segments.length - 1]!;
+    return {
+      position: [last.end[0], last.end[1], last.end[2]],
+      tangent: orient(last.direction),
+      totalLength
+    };
+  }
+
+  const targetDistance = clamped * totalLength;
+  let covered = 0;
+  for (let index = 0; index < segments.length; index += 1) {
+    const seg = segments[index]!;
+    const segEnd = covered + seg.length;
+    const isLast = index === segments.length - 1;
+    const within = reverse ? targetDistance <= segEnd : targetDistance < segEnd;
+    if (within || isLast) {
+      const localT = Math.min(Math.max((targetDistance - covered) / seg.length, 0), 1);
+      return {
+        position: [
+          seg.start[0] + (seg.end[0] - seg.start[0]) * localT,
+          seg.start[1] + (seg.end[1] - seg.start[1]) * localT,
+          seg.start[2] + (seg.end[2] - seg.start[2]) * localT
+        ],
+        tangent: orient(seg.direction),
+        totalLength
+      };
+    }
+    covered = segEnd;
+  }
+  const fallback = segments[segments.length - 1]!;
+  return {
+    position: [fallback.end[0], fallback.end[1], fallback.end[2]],
+    tangent: orient(fallback.direction),
+    totalLength
+  };
 }
 
 export function resolveNodeMotionDataSourceNodeId(
@@ -470,11 +669,24 @@ export function resolveNodeMotionTrigger(motion: NodeMotion): NodeMotionTrigger 
   return motion.trigger ? cloneNodeMotionTrigger(motion.trigger) : { ...DEFAULT_NODE_MOTION_TRIGGER };
 }
 
+function clonePathWaypoints(waypoints: readonly PathWaypoint[]): PathWaypoint[] {
+  return waypoints.map(([x, y, z]) => [x, y, z]);
+}
+
 export function cloneNodeMotion(motion: NodeMotion): NodeMotion {
   if (motion.kind === "data-mapping") {
     return { ...motion };
   }
   const trigger = motion.trigger ? cloneNodeMotionTrigger(motion.trigger) : undefined;
+  if (motion.kind === "path") {
+    const playback = motion.playback ? { ...motion.playback } : undefined;
+    return {
+      ...motion,
+      waypoints: clonePathWaypoints(motion.waypoints),
+      ...(playback ? { playback } : {}),
+      ...(trigger ? { trigger } : {})
+    };
+  }
   if (supportsNodeMotionPlayback(motion)) {
     const playback = motion.playback ? { ...motion.playback } : undefined;
     return {
@@ -579,6 +791,30 @@ export function isNodeMotionDataOperator(value: unknown): value is NodeMotionDat
 
 export function isNodeMotionDataMappingProperty(value: unknown): value is NodeMotionDataMappingProperty {
   return NODE_MOTION_DATA_MAPPING_PROPERTIES.some((property) => property === value);
+}
+
+export function isNodeMotionPathTimingMode(value: unknown): value is NodeMotionPathTimingMode {
+  return NODE_MOTION_PATH_TIMING_MODES.some((mode) => mode === value);
+}
+
+export function isNodeMotionPathForwardAxis(value: unknown): value is NodeMotionPathForwardAxis {
+  return NODE_MOTION_PATH_FORWARD_AXES.some((axis) => axis === value);
+}
+
+export function isNodeMotionPathProgress(value: unknown): value is number {
+  return isFiniteRange(value, 0, 1);
+}
+
+export function isNodeMotionPathSpeed(value: unknown): value is number {
+  return typeof value === "number" && Number.isFinite(value) && value > 0;
+}
+
+export function isPathWaypoint(value: unknown): value is PathWaypoint {
+  return isVector(value, 3);
+}
+
+export function isPathWaypointList(value: unknown): value is PathWaypoint[] {
+  return Array.isArray(value) && value.length >= 2 && value.every(isPathWaypoint);
 }
 
 export function isValidNodeMotionDataPropertyKey(value: unknown): value is string {
@@ -708,11 +944,11 @@ export function evaluateBoundedMotionFrame(
   durationSeconds: number,
   easing: NodeMotionEasing,
   playback: NodeMotionPlayback
-): { progress: number; active: boolean; inFirstLeg: boolean } {
+): { progress: number; active: boolean; inFirstLeg: boolean; reversing: boolean } {
   const elapsed = Math.max(0, elapsedMs);
   const delayMs = playback.delaySeconds * 1000;
   if (delayMs > 0 && elapsed < delayMs) {
-    return { progress: 0, active: true, inFirstLeg: true };
+    return { progress: 0, active: true, inFirstLeg: true, reversing: false };
   }
   const activeElapsed = Math.max(0, elapsed - delayMs);
   const durationMs = durationSeconds * 1000;
@@ -721,13 +957,15 @@ export function evaluateBoundedMotionFrame(
       return {
         progress: playback.endBehavior === "reset" ? 0 : 1,
         active: false,
-        inFirstLeg: true
+        inFirstLeg: true,
+        reversing: false
       };
     }
     return {
       progress: evaluateNodeMotionEasing(easing, activeElapsed / durationMs),
       active: true,
-      inFirstLeg: true
+      inFirstLeg: true,
+      reversing: false
     };
   }
   if (playback.mode === "loop") {
@@ -735,17 +973,20 @@ export function evaluateBoundedMotionFrame(
     return {
       progress: evaluateNodeMotionEasing(easing, cycleElapsed / durationMs),
       active: true,
-      inFirstLeg: activeElapsed < durationMs
+      inFirstLeg: activeElapsed < durationMs,
+      reversing: false
     };
   }
   const cycleElapsed = activeElapsed % (durationMs * 2);
-  const legProgress = cycleElapsed <= durationMs
+  const reversing = cycleElapsed > durationMs;
+  const legProgress = !reversing
     ? cycleElapsed / durationMs
     : 2 - cycleElapsed / durationMs;
   return {
     progress: evaluateNodeMotionEasing(easing, legProgress),
     active: true,
-    inFirstLeg: activeElapsed < durationMs
+    inFirstLeg: activeElapsed < durationMs,
+    reversing
   };
 }
 
@@ -761,14 +1002,37 @@ export function isNodeMotion(value: unknown): value is NodeMotion {
       return false;
     }
     if ("clamp" in value && typeof value.clamp !== "boolean") return false;
-    return isValidNodeMotionDataPropertyKey(value.propertyKey) &&
-      isNodeMotionDataMappingProperty(value.property) &&
-      isNodeMotionAxis(value.axis) &&
-      isFiniteNumber(value.inputMin) &&
-      isFiniteNumber(value.inputMax) &&
-      value.inputMin !== value.inputMax &&
-      isFiniteNumber(value.outputMin) &&
-      isFiniteNumber(value.outputMax) &&
+    if (!isValidNodeMotionDataPropertyKey(value.propertyKey) || !isNodeMotionDataMappingProperty(value.property)) {
+      return false;
+    }
+    if (
+      !isFiniteNumber(value.inputMin) ||
+      !isFiniteNumber(value.inputMax) ||
+      value.inputMin === value.inputMax ||
+      !isFiniteNumber(value.outputMin) ||
+      !isFiniteNumber(value.outputMax)
+    ) {
+      return false;
+    }
+    if (value.property === "path-progress") {
+      if ("axis" in value) return false;
+      if ("pathMotionId" in value && !isNodeMotionId(value.pathMotionId)) return false;
+      return hasOnlyKeys(value, [
+        "id",
+        "kind",
+        "sourceNodeId",
+        "propertyKey",
+        "property",
+        "pathMotionId",
+        "inputMin",
+        "inputMax",
+        "outputMin",
+        "outputMax",
+        "clamp"
+      ]);
+    }
+    if ("pathMotionId" in value) return false;
+    return isNodeMotionAxis(value.axis) &&
       hasOnlyKeys(value, [
         "id",
         "kind",
@@ -784,6 +1048,33 @@ export function isNodeMotion(value: unknown): value is NodeMotion {
       ]);
   }
   if ("trigger" in value && !isNodeMotionTrigger(value.trigger)) return false;
+  if (value.kind === "path") {
+    if ("playback" in value && !isNodeMotionPlayback(value.playback)) return false;
+    if ("forwardAxis" in value && !isNodeMotionPathForwardAxis(value.forwardAxis)) return false;
+    return isPathWaypointList(value.waypoints) &&
+      isNodeMotionPathProgress(value.startProgress) &&
+      isNodeMotionPathProgress(value.endProgress) &&
+      isNodeMotionPathTimingMode(value.timingMode) &&
+      isNodeMotionDuration(value.durationSeconds) &&
+      isNodeMotionPathSpeed(value.speed) &&
+      typeof value.orientToPath === "boolean" &&
+      isNodeMotionEasing(value.easing) &&
+      hasOnlyKeys(value, [
+        "id",
+        "kind",
+        "waypoints",
+        "startProgress",
+        "endProgress",
+        "timingMode",
+        "durationSeconds",
+        "speed",
+        "orientToPath",
+        "forwardAxis",
+        "easing",
+        "playback",
+        "trigger"
+      ]);
+  }
   if (value.kind === "material-transition") {
     if ("playback" in value && !isNodeMotionPlayback(value.playback)) return false;
     if (!isNodeMotionDuration(value.durationSeconds) || !isNodeMotionEasing(value.easing)) return false;
@@ -878,6 +1169,14 @@ function areNodeMotionTriggersEqual(
   return right.kind === "click" && left.targetNodeId === right.targetNodeId;
 }
 
+function arePathWaypointsEqual(left: readonly PathWaypoint[], right: readonly PathWaypoint[]): boolean {
+  if (left.length !== right.length) return false;
+  return left.every((point, index) => {
+    const other = right[index]!;
+    return point[0] === other[0] && point[1] === other[1] && point[2] === other[2];
+  });
+}
+
 export function areNodeMotionsEqual(left: NodeMotion | undefined, right: NodeMotion | undefined): boolean {
   if (!left || !right || left.kind !== right.kind || left.id !== right.id) return false;
   if (left.kind === "data-mapping") {
@@ -886,6 +1185,7 @@ export function areNodeMotionsEqual(left: NodeMotion | undefined, right: NodeMot
       left.propertyKey === right.propertyKey &&
       left.property === right.property &&
       left.axis === right.axis &&
+      left.pathMotionId === right.pathMotionId &&
       left.inputMin === right.inputMin &&
       left.inputMax === right.inputMax &&
       left.outputMin === right.outputMin &&
@@ -894,6 +1194,19 @@ export function areNodeMotionsEqual(left: NodeMotion | undefined, right: NodeMot
   }
   if (right.kind === "data-mapping") return false;
   if (!areNodeMotionTriggersEqual(left.trigger, right.trigger)) return false;
+  if (left.kind === "path") {
+    return right.kind === "path" &&
+      arePathWaypointsEqual(left.waypoints, right.waypoints) &&
+      left.startProgress === right.startProgress &&
+      left.endProgress === right.endProgress &&
+      left.timingMode === right.timingMode &&
+      left.durationSeconds === right.durationSeconds &&
+      left.speed === right.speed &&
+      left.orientToPath === right.orientToPath &&
+      left.forwardAxis === right.forwardAxis &&
+      left.easing === right.easing &&
+      areNodeMotionPlaybacksEqual(left.playback, right.playback);
+  }
   if (left.kind === "material-transition") {
     return right.kind === "material-transition" &&
       left.property === right.property &&
@@ -913,7 +1226,7 @@ export function areNodeMotionsEqual(left: NodeMotion | undefined, right: NodeMot
       left.easing === right.easing &&
       areNodeMotionPlaybacksEqual(left.playback, right.playback);
   }
-  if (right.kind === "material-transition" || right.kind === "scale" || left.axis !== right.axis) return false;
+  if (right.kind === "path" || right.kind === "material-transition" || right.kind === "scale" || left.axis !== right.axis) return false;
   if (left.kind === "continuous-spin") {
     return right.kind === "continuous-spin" && left.degreesPerSecond === right.degreesPerSecond;
   }

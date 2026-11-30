@@ -5,25 +5,30 @@ import type { CommandDispatcher } from "../commands/dispatcher";
 import type { CommandResult } from "../commands/types";
 import type { SelectionMode } from "../selection/selection";
 import type { EditorStore } from "../editor/store";
-import type { SceneSnapshot } from "../snapshot/types";
+import type { SceneNode, SceneSnapshot } from "../snapshot/types";
 import { isDataDisplayAnchor } from "../snapshot/nodes";
 import {
   cloneNodeMotion,
   evaluateBoundedMotionFrame,
+  evaluatePathMotionSample,
   getNodeMotionPropertyChannel,
+  getNodeMotionPropertyChannels,
   getNodeMotions,
+  resolveNodeMotionPathTarget,
   resolveNodeMotionPlayback,
   resolveNodeMotionTrigger,
+  resolvePathMotionDurationSeconds,
   supportsNodeMotion,
   supportsNodeMotionKind,
   supportsNodeMotionPlayback,
   type NodeMotion,
   type NodeMotionAxis,
-  type NodeMotionDataMappingProperty,
-  type NodeMotionPropertyChannel
+  type NodeMotionPropertyChannel,
+  type PathMotion
 } from "../snapshot/node-motion";
 import type { NodeMotionDataMappingAssignment } from "./node-motion-data";
 import { NodeMotionMaterialController, type ActiveMaterialMotionTrack } from "./node-motion-material";
+import { computePathOrientationQuaternion } from "./node-motion-path";
 import { computeLocalScalePivot, computeScaleLocalOffset, rotateScaleLocalOffset } from "./node-motion-scale";
 import type { AuthoredCameraView, AuthoredCameraViewInput } from "../cameras/types";
 import type { GltfLoaderAdapter } from "./gltf-loader-adapter";
@@ -144,7 +149,7 @@ export interface EditorRuntime {
 
 export type RuntimeProjectionSubscriber = () => void;
 export type NodeMotionPreviewState = "unavailable" | "loading" | "asset-unavailable" |
-  "target-unresolved" | "target-not-transformable" | "material-unsupported" | "ready" | "playing";
+  "target-unresolved" | "target-not-transformable" | "material-unsupported" | "path-missing" | "ready" | "playing";
 
 export interface ActiveNodeMotionPreviewRef {
   nodeId: string;
@@ -170,6 +175,7 @@ interface RuntimeNodeMotionBase {
 interface RuntimeMotionTrack {
   nodeId: string;
   motionIndex: number;
+  channels: NodeMotionPropertyChannel[];
   base: RuntimeNodeMotionBase;
   motion: NodeMotion;
   startPosition: Vector3;
@@ -181,6 +187,11 @@ interface RuntimeMotionTrack {
   scaleLocalPivot: Vector3;
   startScaleLocalOffset: Vector3 | null;
   targetScaleLocalOffset: Vector3;
+  pathDurationSeconds: number;
+  pathMotion: PathMotion | null;
+  pathHandoffOffset: Vector3 | null;
+  pathHandoffRotation: boolean;
+  rotationYielded: boolean;
   materialTrack: ActiveMaterialMotionTrack | null;
   firstFrame: number | null;
   active: boolean;
@@ -493,7 +504,9 @@ export class ThreeEditorRuntime implements EditorRuntime {
     const previous = this.#dataMappings;
     const next = new Map<string, NodeMotionDataMappingAssignment>();
     for (const assignment of assignments) {
-      next.set(`${assignment.nodeId}\0${assignment.property}`, assignment);
+      for (const channel of dataMappingAssignmentChannels(assignment)) {
+        next.set(`${assignment.nodeId}\0${channel}`, assignment);
+      }
     }
     this.#dataMappings = next;
     if (!this.#projectedSnapshot || this.#motionPreview) {
@@ -512,23 +525,33 @@ export class ThreeEditorRuntime implements EditorRuntime {
     const updatedObjects = new Set<Object3D>();
     for (const [key, prev] of previous) {
       if (!next.has(key)) {
+        const channel = parseChannelKey(key);
         const base = bases.get(prev.nodeId);
-        if (base) {
-          restoreDataMappingChannelValue(base, prev.property);
+        if (base && channel) {
+          restoreDataMappingChannel(base, channel);
           updatedObjects.add(base.object);
         }
       }
     }
-    for (const [key, assignment] of next) {
+    const processed = new Set<NodeMotionDataMappingAssignment>();
+    for (const assignment of next.values()) {
+      if (processed.has(assignment)) continue;
+      processed.add(assignment);
+      const ownedChannels = dataMappingAssignmentChannels(assignment).filter(
+        (channel) => next.get(`${assignment.nodeId}\0${channel}`) === assignment
+      );
+      if (ownedChannels.length === 0) continue;
       if (this.#presentationMode) {
-        this.#presentationTracks.delete(key);
+        this.#yieldOrEvictPresentationTracks(assignment.nodeId, ownedChannels);
       }
       const object = this.getNodeTarget(assignment.nodeId);
       if (!object) continue;
       if (assignment.value === null) {
         const base = bases.get(assignment.nodeId);
         if (base) {
-          restoreDataMappingChannelValue(base, assignment.property);
+          for (const channel of ownedChannels) {
+            restoreDataMappingChannel(base, channel);
+          }
           updatedObjects.add(base.object);
         }
         continue;
@@ -538,7 +561,7 @@ export class ThreeEditorRuntime implements EditorRuntime {
         base = createRuntimeNodeMotionBase(assignment.nodeId, object);
         bases.set(assignment.nodeId, base);
       }
-      applyDataMappingChannelValue(base, assignment.property, assignment.axis, assignment.value);
+      applyDataMappingChannelValue(base, assignment, ownedChannels);
       updatedObjects.add(base.object);
     }
     if (updatedObjects.size > 0) {
@@ -554,12 +577,36 @@ export class ThreeEditorRuntime implements EditorRuntime {
     }
   }
 
+  #yieldOrEvictPresentationTracks(
+    nodeId: string,
+    claimedChannels: readonly NodeMotionPropertyChannel[]
+  ): RuntimeMotionTrack[] {
+    const affected: RuntimeMotionTrack[] = [];
+    for (const [key, track] of [...this.#presentationTracks]) {
+      if (track.nodeId !== nodeId) continue;
+      if (!track.channels.some((channel) => claimedChannels.includes(channel))) continue;
+      affected.push(track);
+      const canYieldRotationOnly =
+        track.motion.kind === "path" &&
+        track.channels.includes("position") &&
+        !claimedChannels.includes("position") &&
+        claimedChannels.includes("rotation");
+      if (canYieldRotationOnly) {
+        track.rotationYielded = true;
+        track.channels = track.channels.filter((channel) => channel !== "rotation");
+      } else {
+        this.#presentationTracks.delete(key);
+      }
+    }
+    return affected;
+  }
+
   #hasDataMappingForChannel(nodeId: string, channel: NodeMotionPropertyChannel): boolean {
     if (channel !== "rotation" && channel !== "position") return false;
     if (this.#dataMappings.has(`${nodeId}\0${channel}`)) return true;
     const node = this.#projectedSnapshot?.nodes[nodeId];
     return getNodeMotions(node).some(
-      (motion) => motion.kind === "data-mapping" && motion.property === channel
+      (motion) => motion.kind === "data-mapping" && getNodeMotionPropertyChannels(motion, node).includes(channel)
     );
   }
 
@@ -679,6 +726,11 @@ export class ThreeEditorRuntime implements EditorRuntime {
         ? "ready"
         : "material-unsupported";
     }
+    if (motion?.kind === "data-mapping" && motion.property === "path-progress") {
+      if (!resolveNodeMotionPathTarget(node, motion.pathMotionId)) {
+        return "path-missing";
+      }
+    }
     return target.transformable ? "ready" : "target-not-transformable";
   }
 
@@ -718,7 +770,12 @@ export class ThreeEditorRuntime implements EditorRuntime {
         entry.index,
         base,
         entry.motion,
-        { materials: this.#previewMaterials, objects: this.projector.objects, isChannelHandoff: false }
+        {
+          materials: this.#previewMaterials,
+          objects: this.projector.objects,
+          isChannelHandoff: false,
+          node
+        }
       );
       if (!track) {
         if (motionIndex !== undefined) {
@@ -726,6 +783,11 @@ export class ThreeEditorRuntime implements EditorRuntime {
           return false;
         }
         continue;
+      }
+      for (const [existingKey, existingTrack] of [...channelTracks]) {
+        if (existingTrack.channels.some((channel) => track.channels.includes(channel))) {
+          channelTracks.delete(existingKey);
+        }
       }
       channelTracks.set(getNodeMotionPropertyChannel(entry.motion), track);
     }
@@ -760,7 +822,7 @@ export class ThreeEditorRuntime implements EditorRuntime {
     this.#syncRendererShadowMap();
     this.setTransformEnabled(this.#transformEnabled, this.#allowDataDisplays);
     if (this.#dataMappings.size > 0 && !this.#presentationMode) {
-      this.setDataMotionMappings([...this.#dataMappings.values()]);
+      this.setDataMotionMappings([...new Set(this.#dataMappings.values())]);
     }
     this.invalidateRender();
     this.#notifyMotionPreview();
@@ -871,12 +933,16 @@ export class ThreeEditorRuntime implements EditorRuntime {
     if (this.#getNodeMotionTargetState(nodeId, motion) !== "ready") return false;
     const object = this.getNodeTarget(nodeId);
     if (!object) return false;
+    const node = this.#projectedSnapshot?.nodes[nodeId];
 
-    const channel = getNodeMotionPropertyChannel(motion);
-    const trackKey = `${nodeId}\0${channel}`;
+    const primaryChannel = getNodeMotionPropertyChannel(motion);
+    const trackKey = `${nodeId}\0${primaryChannel}`;
+    const rotationYielded = motion.kind === "path" && motion.orientToPath && this.#hasDataMappingForChannel(nodeId, "rotation");
+    const channels = resolveTrackChannels(motion, node, rotationYielded);
+
     // Per ADR 0002, real-time data mapping and data color hold control of their channels.
-    if (this.#hasDataMappingForChannel(nodeId, channel)) {
-      this.#presentationTracks.delete(trackKey);
+    if (channels.some((channel) => this.#hasDataMappingForChannel(nodeId, channel))) {
+      this.#yieldOrEvictPresentationTracks(nodeId, channels);
       return false;
     }
     if (motion.kind === "material-transition" && motion.property === "color" && this.#hasActiveDataColor(nodeId)) {
@@ -902,7 +968,13 @@ export class ThreeEditorRuntime implements EditorRuntime {
             motionIndex,
             base,
             motion,
-            { materials: this.#presentationMaterials, objects: this.projector.objects, isChannelHandoff: false }
+            {
+              materials: this.#presentationMaterials,
+              objects: this.projector.objects,
+              isChannelHandoff: false,
+              node,
+              rotationYielded
+            }
           );
           if (!restarted) return false;
           this.#presentationTracks.set(trackKey, restarted);
@@ -912,20 +984,26 @@ export class ThreeEditorRuntime implements EditorRuntime {
       return true;
     }
 
-    const isChannelHandoff = Boolean(
-      existing && (
-        existing.active ||
-        !supportsNodeMotionPlayback(existing.motion) ||
-        resolveNodeMotionPlayback(existing.motion).mode !== "once" ||
-        resolveNodeMotionPlayback(existing.motion).endBehavior !== "reset"
-      )
+    const conflicting = this.#yieldOrEvictPresentationTracks(nodeId, channels);
+    const isChannelHandoff = conflicting.some(
+      (track) =>
+        track.active ||
+        !supportsNodeMotionPlayback(track.motion) ||
+        resolveNodeMotionPlayback(track.motion).mode !== "once" ||
+        resolveNodeMotionPlayback(track.motion).endBehavior !== "reset"
     );
     const nextTrack = createRuntimeMotionTrack(
       nodeId,
       motionIndex,
       base,
       motion,
-      { materials: this.#presentationMaterials, objects: this.projector.objects, isChannelHandoff }
+      {
+        materials: this.#presentationMaterials,
+        objects: this.projector.objects,
+        isChannelHandoff,
+        node,
+        rotationYielded
+      }
     );
     if (!nextTrack) return false;
     this.#presentationTracks.set(trackKey, nextTrack);
@@ -1751,30 +1829,101 @@ interface CreateRuntimeMotionTrackOptions {
   materials: NodeMotionMaterialController;
   objects: ThreeEditorRuntime["projector"]["objects"];
   isChannelHandoff: boolean;
+  node?: SceneNode;
+  rotationYielded?: boolean;
+}
+
+const TEMP_PATH_QUATERNION = new Quaternion();
+
+function resolveTrackChannels(
+  motion: NodeMotion,
+  node: SceneNode | undefined,
+  rotationYielded: boolean
+): NodeMotionPropertyChannel[] {
+  const raw = getNodeMotionPropertyChannels(motion, node);
+  return rotationYielded ? raw.filter((channel) => channel !== "rotation") : [...raw];
+}
+
+function parseChannelKey(key: string): "position" | "rotation" | null {
+  const channel = key.slice(key.indexOf("\0") + 1);
+  return channel === "position" || channel === "rotation" ? channel : null;
+}
+
+function dataMappingAssignmentChannels(assignment: NodeMotionDataMappingAssignment): readonly ("position" | "rotation")[] {
+  if (assignment.property === "path-progress") {
+    return assignment.pathMotion?.orientToPath ? ["position", "rotation"] : ["position"];
+  }
+  return [assignment.property];
+}
+
+function applyPathPose(
+  base: RuntimeNodeMotionBase,
+  pathMotion: PathMotion,
+  progress: number,
+  options: {
+    reverseDirection?: boolean;
+    applyRotation: boolean;
+    handoffPositionOffset?: Vector3 | null;
+    handoffRotationFrom?: Quaternion | null;
+    handoffBlend?: number;
+  }
+): void {
+  const sample = evaluatePathMotionSample(pathMotion.waypoints, progress, {
+    reverseDirection: options.reverseDirection
+  });
+  base.currentAnimatedPosition.set(sample.position[0], sample.position[1], sample.position[2]);
+  if (options.handoffPositionOffset) {
+    const remaining = 1 - (options.handoffBlend ?? 1);
+    if (remaining > 0) {
+      base.currentAnimatedPosition.addScaledVector(options.handoffPositionOffset, remaining);
+    }
+  }
+  if (options.applyRotation && pathMotion.orientToPath && sample.tangent) {
+    if (options.handoffRotationFrom) {
+      computePathOrientationQuaternion(sample.tangent, pathMotion.forwardAxis, TEMP_PATH_QUATERNION);
+      base.object.quaternion.copy(options.handoffRotationFrom).slerp(TEMP_PATH_QUATERNION, options.handoffBlend ?? 1);
+    } else {
+      computePathOrientationQuaternion(sample.tangent, pathMotion.forwardAxis, base.object.quaternion);
+    }
+    base.currentAxisRotation = null;
+  }
+  syncNodeMotionObjectPosition(base);
 }
 
 function applyDataMappingChannelValue(
   base: RuntimeNodeMotionBase,
-  property: NodeMotionDataMappingProperty,
-  axis: NodeMotionAxis,
-  value: number
+  assignment: NodeMotionDataMappingAssignment,
+  ownedChannels: readonly ("position" | "rotation")[]
 ): void {
-  if (property === "rotation") {
+  if (assignment.value === null) return;
+  if (assignment.property === "path-progress") {
+    if (!assignment.pathMotion || !ownedChannels.includes("position")) return;
+    const progress = clamp(assignment.value / 100, 0, 1);
+    applyPathPose(base, assignment.pathMotion, progress, {
+      applyRotation: ownedChannels.includes("rotation")
+    });
+    return;
+  }
+  const axis = assignment.axis;
+  if (!axis) return;
+  if (assignment.property === "rotation") {
+    if (!ownedChannels.includes("rotation")) return;
     base.object.quaternion.copy(base.baseQuaternion);
-    base.object.rotateOnAxis(MOTION_AXES[axis], value * DEG_TO_RAD);
-    base.currentAxisRotation = { axis, degrees: value };
+    base.object.rotateOnAxis(MOTION_AXES[axis], assignment.value * DEG_TO_RAD);
+    base.currentAxisRotation = { axis, degrees: assignment.value };
     resyncScalePivotPosition(base);
     return;
   }
-  base.currentAnimatedPosition.copy(base.basePosition).addScaledVector(MOTION_AXES[axis], value);
+  if (!ownedChannels.includes("position")) return;
+  base.currentAnimatedPosition.copy(base.basePosition).addScaledVector(MOTION_AXES[axis], assignment.value);
   syncNodeMotionObjectPosition(base);
 }
 
-function restoreDataMappingChannelValue(
+function restoreDataMappingChannel(
   base: RuntimeNodeMotionBase,
-  property: NodeMotionDataMappingProperty
+  channel: "position" | "rotation"
 ): void {
-  if (property === "rotation") {
+  if (channel === "rotation") {
     base.object.quaternion.copy(base.baseQuaternion);
     base.currentAxisRotation = null;
     resyncScalePivotPosition(base);
@@ -1792,6 +1941,8 @@ function createRuntimeMotionTrack(
   options: CreateRuntimeMotionTrackOptions
 ): RuntimeMotionTrack | null {
   const cloned = cloneNodeMotion(motion);
+  const rotationYielded = Boolean(options.rotationYielded);
+  const channels = resolveTrackChannels(cloned, options.node, rotationYielded);
   const startPosition = base.currentAnimatedPosition.clone();
   const targetPosition = base.basePosition.clone();
   const startQuaternion = base.object.quaternion.clone();
@@ -1801,10 +1952,28 @@ function createRuntimeMotionTrack(
   let scaleLocalPivot = new Vector3(0, 0, 0);
   let startScaleLocalOffset: Vector3 | null = null;
   let targetScaleLocalOffset = new Vector3(0, 0, 0);
+  let pathDurationSeconds = 1;
+  let pathMotion: PathMotion | null = null;
+  let pathHandoffOffset: Vector3 | null = null;
+  let pathHandoffRotation = false;
   let materialTrack: ActiveMaterialMotionTrack | null = null;
 
   if (cloned.kind === "data-mapping") {
-    // Edit preview sweeps outputMin <-> outputMax dynamically in applyNodeMotionFrame.
+    if (cloned.property === "path-progress") {
+      const resolved = resolveNodeMotionPathTarget(options.node, cloned.pathMotionId);
+      if (!resolved) return null;
+      pathMotion = cloneNodeMotion(resolved) as PathMotion;
+    }
+  } else if (cloned.kind === "path") {
+    pathDurationSeconds = resolvePathMotionDurationSeconds(cloned);
+    if (options.isChannelHandoff) {
+      const startSample = evaluatePathMotionSample(cloned.waypoints, cloned.startProgress);
+      const offset = startPosition.clone().sub(new Vector3(startSample.position[0], startSample.position[1], startSample.position[2]));
+      if (offset.lengthSq() > 1e-10) {
+        pathHandoffOffset = offset;
+      }
+      pathHandoffRotation = cloned.orientToPath && !rotationYielded;
+    }
   } else if (cloned.kind === "material-transition") {
     materialTrack = options.materials.beginTrack(nodeId, base.object, cloned);
     if (!materialTrack) return null;
@@ -1828,6 +1997,7 @@ function createRuntimeMotionTrack(
   return {
     nodeId,
     motionIndex,
+    channels,
     base,
     motion: cloned,
     startPosition,
@@ -1839,6 +2009,11 @@ function createRuntimeMotionTrack(
     scaleLocalPivot,
     startScaleLocalOffset,
     targetScaleLocalOffset,
+    pathDurationSeconds,
+    pathMotion,
+    pathHandoffOffset,
+    pathHandoffRotation,
+    rotationYielded,
     materialTrack,
     firstFrame: null,
     active: true
@@ -1856,7 +2031,15 @@ function applyNodeMotionFrame(
   if (track.motion.kind === "data-mapping") {
     const { progress } = evaluateBoundedMotionFrame(elapsedMs, 2, "ease-in-out", LEGACY_PING_PONG_PLAYBACK);
     const mapped = track.motion.outputMin + (track.motion.outputMax - track.motion.outputMin) * progress;
-    applyDataMappingChannelValue(track.base, track.motion.property, track.motion.axis, mapped);
+    const previewAssignment: NodeMotionDataMappingAssignment = {
+      nodeId: track.nodeId,
+      motionIndex: track.motionIndex,
+      property: track.motion.property,
+      axis: track.motion.axis,
+      pathMotion: track.pathMotion,
+      value: mapped
+    };
+    applyDataMappingChannelValue(track.base, previewAssignment, dataMappingAssignmentChannels(previewAssignment));
     return true;
   }
   if (track.motion.kind === "continuous-spin") {
@@ -1875,9 +2058,32 @@ function applyNodeMotionFrame(
     ? resolveNodeMotionPlayback(track.motion)
     : LEGACY_PING_PONG_PLAYBACK;
   const easing = supportsNodeMotionPlayback(track.motion) ? track.motion.easing : "ease-in-out";
-  const { progress, active, inFirstLeg } = evaluateBoundedMotionFrame(elapsedMs, track.motion.durationSeconds, easing, playback);
+  const durationSeconds = track.motion.kind === "path" ? track.pathDurationSeconds : track.motion.durationSeconds;
+  const { progress, active, inFirstLeg, reversing } = evaluateBoundedMotionFrame(elapsedMs, durationSeconds, easing, playback);
   const resetToBase = !active && playback.mode === "once" && playback.endBehavior === "reset";
   const useBaseAsStart = !inFirstLeg;
+
+  if (track.motion.kind === "path") {
+    if (resetToBase) {
+      track.base.currentAnimatedPosition.copy(track.base.basePosition);
+      if (track.motion.orientToPath && !track.rotationYielded) {
+        track.base.object.quaternion.copy(track.base.baseQuaternion);
+        track.base.currentAxisRotation = null;
+      }
+      syncNodeMotionObjectPosition(track.base);
+      return active;
+    }
+    const pathProgress = track.motion.startProgress + (track.motion.endProgress - track.motion.startProgress) * progress;
+    const reverseDirection = (track.motion.endProgress < track.motion.startProgress) !== reversing;
+    applyPathPose(track.base, track.motion, pathProgress, {
+      reverseDirection,
+      applyRotation: !track.rotationYielded,
+      handoffPositionOffset: inFirstLeg ? track.pathHandoffOffset : null,
+      handoffRotationFrom: inFirstLeg && track.pathHandoffRotation ? track.startQuaternion : null,
+      handoffBlend: progress
+    });
+    return active;
+  }
 
   if (track.motion.kind === "material-transition") {
     if (track.materialTrack) {

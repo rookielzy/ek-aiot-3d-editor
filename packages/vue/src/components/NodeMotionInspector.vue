@@ -16,6 +16,40 @@
             </small>
           </label>
         </div>
+        <div v-if="item.motion.kind === 'path'" class="ek-motion-waypoints">
+          <div class="ek-motion-waypoints__header">
+            <span>{{ i18n.t("inspector.motion.waypoints") }}</span>
+            <button type="button" :disabled="playing" @click="addWaypoint(index)">
+              {{ i18n.t("inspector.motion.addWaypoint") }}
+            </button>
+          </div>
+          <div v-for="(point, wpIndex) in item.motion.waypoints" :key="wpIndex" class="ek-motion-waypoint-row">
+            <span class="ek-motion-waypoint-index">#{{ wpIndex + 1 }}</span>
+            <InspectorNumberInput
+              v-for="(axis, axisIndex) in WAYPOINT_AXES"
+              :key="axis"
+              :aria-label="i18n.t('inspector.motion.waypointAxis', { index: wpIndex + 1, axis })"
+              :aria-invalid="(item.invalidWaypoint?.waypointIndex === wpIndex && item.invalidWaypoint.axisIndex === axisIndex) || undefined"
+              :aria-describedby="item.invalidWaypoint?.waypointIndex === wpIndex && item.invalidWaypoint.axisIndex === axisIndex ? `${problemId}-wp-${index}` : undefined"
+              :disabled="playing"
+              :value="point[axisIndex]!"
+              :step="0.1"
+              :on-commit="(value) => commitWaypoint(index, wpIndex, axisIndex as 0 | 1 | 2, value)"
+              @cancel="clearInvalidWaypoint(index)"
+            />
+            <button
+              type="button"
+              :aria-label="i18n.t('inspector.motion.removeWaypoint', { index: wpIndex + 1 })"
+              :disabled="playing || item.motion.waypoints.length <= 2"
+              @click="removeWaypoint(index, wpIndex)"
+            >
+              ×
+            </button>
+          </div>
+          <small v-if="item.invalidWaypoint" :id="`${problemId}-wp-${index}`" class="ek-inspector-field-problem" role="alert">
+            {{ i18n.t("inspector.motion.invalidWaypoint") }}
+          </small>
+        </div>
         <div class="ek-inspector-button-row">
           <button type="button" data-ek-discard-draft :disabled="!item.itemPlaying && (playing || item.itemState !== 'ready')"
             @click="item.itemPlaying ? runtime?.stopNodeMotionPreview?.() : runtime?.startNodeMotionPreview?.(nodeId, index)">
@@ -25,11 +59,14 @@
             {{ i18n.t("inspector.motion.remove") }}
           </button>
         </div>
-        <p v-if="!playing && item.itemState !== 'ready'" class="ek-inspector-warning" role="status">
+        <p v-if="!playing && item.itemState !== 'ready' && !(item.itemState === 'path-missing' && item.pathMissing)" class="ek-inspector-warning" role="status">
           {{ i18n.t(`inspector.motion.${item.itemState}`) }}
         </p>
         <p v-if="item.triggerTargetMissing" class="ek-inspector-warning" role="status">
           {{ i18n.t("inspector.motion.trigger-target-missing") }}
+        </p>
+        <p v-if="item.pathMissing" class="ek-inspector-warning" role="status">
+          {{ i18n.t("inspector.motion.path-missing") }}
         </p>
         <p v-if="item.dataProblemKey" class="ek-inspector-warning" role="status">
           {{ i18n.t(item.dataProblemKey) }}
@@ -54,11 +91,14 @@
 <script setup lang="ts">
 import { computed, ref, useId, watch } from "vue";
 import {
-  buildNodeMotionFields, createNodeMotionForNode, getAvailableNodeMotionKindActions, getNodeMotionDataProblemKey, getNodeMotionFieldProblemKey, getNodeMotions, getNodeMotionTitleKey, isNodeMotionTriggerTargetMissing, resolveNodeMotionPreviewStates, updateNodeMotionField,
+  addPathMotionWaypoint, buildNodeMotionFields, createNodeMotionForNode, getAvailableNodeMotionKindActions, getNodeMotionDataProblemKey, getNodeMotionFieldProblemKey, getNodeMotions, getNodeMotionTitleKey, isNodeMotionPathMissing, isNodeMotionTriggerTargetMissing, removePathMotionWaypoint, resolveNodeMotionPreviewStates, updateNodeMotionField, updatePathMotionWaypoint,
   type Editor, type EditorRuntime, type NodeMotion, type NodeMotionFieldId, type NodeMotionKind, type NodeMotionPreviewState, type SceneSnapshot
 } from "@ek-aiot/3d-editor-core";
 import InspectorFieldControl from "./InspectorFieldControl.vue";
+import InspectorNumberInput from "./InspectorNumberInput.vue";
 import { renderFieldLabel, type InspectorI18n } from "./inspector-i18n";
+
+const WAYPOINT_AXES = ["X", "Y", "Z"] as const;
 
 const props = defineProps<{
   editor: Editor;
@@ -71,6 +111,7 @@ const props = defineProps<{
 }>();
 const problemId = useId();
 const invalidTarget = ref<{ index: number; field: NodeMotionFieldId } | null>(null);
+const invalidWaypoint = ref<{ index: number; waypointIndex: number; axisIndex: number } | null>(null);
 const editFailed = ref(false);
 const previewState = computed(() =>
   resolveNodeMotionPreviewStates(props.runtime, props.nodeId, props.motions, props.state)
@@ -88,7 +129,9 @@ const items = computed(() => {
       itemState,
       itemPlaying,
       invalidField: invalidTarget.value?.index === index ? invalidTarget.value.field : null,
+      invalidWaypoint: invalidWaypoint.value?.index === index ? invalidWaypoint.value : null,
       triggerTargetMissing: isNodeMotionTriggerTargetMissing(props.snapshot, motion),
+      pathMissing: isNodeMotionPathMissing(props.snapshot, props.nodeId, motion),
       dataProblemKey: getNodeMotionDataProblemKey(props.snapshot, props.nodeId, motion),
       fields: buildNodeMotionFields(motion, currentPlaying ? "playing" : itemState, { snapshot: props.snapshot, nodeId: props.nodeId })
     };
@@ -104,9 +147,18 @@ function clearInvalid(index: number) {
   }
 }
 
+function clearInvalidWaypoint(index: number) {
+  if (invalidWaypoint.value?.index === index) {
+    invalidWaypoint.value = null;
+  }
+}
+
 function save(next: readonly NodeMotion[]) {
   const result = props.editor.dispatch({ type: "set-node-motions", nodeId: props.nodeId, motions: next });
-  if (result.ok) invalidTarget.value = null;
+  if (result.ok) {
+    invalidTarget.value = null;
+    invalidWaypoint.value = null;
+  }
   editFailed.value = !result.ok;
   return result.ok;
 }
@@ -131,5 +183,31 @@ function commit(index: number, field: NodeMotionFieldId, input: string) {
   invalidTarget.value = next ? null : { index, field };
   if (next === null) return false;
   return save(currentList.map((entry, entryIndex) => entryIndex === index ? next : entry));
+}
+
+function updatePathMotion(index: number, updater: (motion: Extract<NodeMotion, { kind: "path" }>) => NodeMotion | null) {
+  const latest = props.editor.getSnapshot();
+  const currentList = getNodeMotions(latest.nodes[props.nodeId]);
+  const current = currentList[index];
+  if (!current || current.kind !== "path") return false;
+  const next = updater(current);
+  if (next === null) return false;
+  return save(currentList.map((entry, entryIndex) => entryIndex === index ? next : entry));
+}
+
+function commitWaypoint(index: number, waypointIndex: number, axisIndex: 0 | 1 | 2, input: string) {
+  return updatePathMotion(index, (current) => {
+    const next = updatePathMotionWaypoint(current, waypointIndex, axisIndex, input);
+    invalidWaypoint.value = next ? null : { index, waypointIndex, axisIndex };
+    return next;
+  });
+}
+
+function addWaypoint(index: number) {
+  return updatePathMotion(index, (current) => addPathMotionWaypoint(current));
+}
+
+function removeWaypoint(index: number, waypointIndex: number) {
+  return updatePathMotion(index, (current) => removePathMotionWaypoint(current, waypointIndex));
 }
 </script>
