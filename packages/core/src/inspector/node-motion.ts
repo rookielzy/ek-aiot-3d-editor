@@ -6,10 +6,13 @@ import {
   createDefaultMaterialTransitionMotion,
   createDefaultNodeMotion,
   DEFAULT_NODE_MOTION_DATA_TRIGGER,
+  getCompatibleLookAtForwardAxes,
   getNodeMotions,
+  isCompatibleLookAtForwardAxis,
   isNodeMotionAxis,
   isNodeMotionDataMappingProperty,
   isNodeMotionDataOperator,
+  isNodeMotionDamping,
   isNodeMotionDegrees,
   isNodeMotionDelay,
   isNodeMotionDistance,
@@ -17,7 +20,10 @@ import {
   isNodeMotionEasing,
   isNodeMotionEmissiveIntensity,
   isNodeMotionEndBehavior,
+  isNodeMotionFollowAxes,
+  isNodeMotionFollowTargetResolved,
   isNodeMotionKind,
+  isNodeMotionLookAtAxis,
   isNodeMotionMaterialProperty,
   isNodeMotionOneWayDistance,
   isNodeMotionOpacity,
@@ -31,6 +37,7 @@ import {
   isNodeMotionSpeed,
   isNodeMotionTriggerKind,
   isNumericOnlyDataOperator,
+  isTargetConstraintMotion,
   isTriggerableNodeMotion,
   isValidNodeMotionDataPropertyKey,
   NODE_MOTION_AXES,
@@ -38,7 +45,9 @@ import {
   NODE_MOTION_DATA_OPERATORS,
   NODE_MOTION_EASINGS,
   NODE_MOTION_END_BEHAVIORS,
+  NODE_MOTION_FOLLOW_AXES,
   NODE_MOTION_KINDS,
+  NODE_MOTION_LOOK_AT_AXES,
   NODE_MOTION_MATERIAL_PROPERTIES,
   NODE_MOTION_PATH_FORWARD_AXES,
   NODE_MOTION_PATH_TIMING_MODES,
@@ -55,13 +64,17 @@ import {
   supportsNodeMotionTriggerTarget,
   type BoundedNodeMotion,
   type DataMappingMotion,
+  type FollowMotion,
+  type LookAtMotion,
   type NodeMotion,
   type NodeMotionDataConditionTrigger,
   type NodeMotionDataMappingProperty,
   type NodeMotionDataOperator,
   type NodeMotionEasing,
   type NodeMotionEndBehavior,
+  type NodeMotionFollowAxes,
   type NodeMotionKind,
+  type NodeMotionLookAtAxis,
   type NodeMotionMaterialProperty,
   type NodeMotionPathForwardAxis,
   type NodeMotionPathTimingMode,
@@ -99,6 +112,13 @@ export type NodeMotionFieldId =
   | "motion.orientToPath"
   | "motion.forwardAxis"
   | "motion.pathMotion"
+  | "motion.targetNode"
+  | "motion.followAxes"
+  | "motion.offsetX"
+  | "motion.offsetY"
+  | "motion.offsetZ"
+  | "motion.lookAtAxis"
+  | "motion.damping"
   | "motion.playbackMode"
   | "motion.delay"
   | "motion.endBehavior"
@@ -129,6 +149,8 @@ export const NODE_MOTION_KIND_ACTIONS = [
   { kind: "material-transition", titleKey: "inspector.motion.materialTransition", addKey: "inspector.motion.addMaterialTransition" },
   { kind: "scale", titleKey: "inspector.motion.scale", addKey: "inspector.motion.addScale" },
   { kind: "path", titleKey: "inspector.motion.path", addKey: "inspector.motion.addPath" },
+  { kind: "follow", titleKey: "inspector.motion.follow", addKey: "inspector.motion.addFollow" },
+  { kind: "look-at", titleKey: "inspector.motion.lookAt", addKey: "inspector.motion.addLookAt" },
   { kind: "data-mapping", titleKey: "inspector.motion.dataMapping", addKey: "inspector.motion.addDataMapping" }
 ] as const;
 
@@ -138,6 +160,15 @@ export function createNodeMotionForNode(
   nodeId?: string
 ): NodeMotion {
   const base = createDefaultNodeMotion(kind);
+  if (isTargetConstraintMotion(base) && snapshot && nodeId) {
+    const defaultTarget = Object.values(snapshot.nodes).find((candidate) =>
+      isNodeMotionFollowTargetResolved(snapshot, nodeId, candidate.id)
+    );
+    if (defaultTarget) {
+      return { ...base, targetNodeId: defaultTarget.id };
+    }
+    return base;
+  }
   if (kind === "path" && snapshot && nodeId) {
     const node = snapshot.nodes[nodeId];
     const id = createUniquePathMotionId(getNodeMotions(node));
@@ -379,6 +410,75 @@ export function buildNodeMotionFields(
       ...triggerFields
     ];
   }
+  if (isTargetConstraintMotion(motion)) {
+    const targetField = {
+      ...selectField(
+        "motion.targetNode",
+        "Target object",
+        motion.targetNodeId ?? "",
+        buildFollowTargetOptions(options?.snapshot, options?.nodeId, motion.targetNodeId ?? ""),
+        locked
+      ),
+      id: "motion.targetNode" as const
+    };
+    const dampingField = {
+      ...numberField("motion.damping", "Damping (s)", motion.damping, { disabled: locked, min: 0, step: 0.05 }),
+      id: "motion.damping" as const
+    };
+    if (motion.kind === "follow") {
+      return [
+        kindField,
+        targetField,
+        {
+          ...selectField("motion.followAxes", "Follow axes", motion.axes, NODE_MOTION_FOLLOW_AXES.map(motionFollowAxesOption), locked),
+          id: "motion.followAxes" as const
+        },
+        ...(motion.axes.includes("x")
+          ? [{ ...numberField("motion.offsetX", "Offset X", motion.offset[0], { disabled: locked, step: 0.1 }), id: "motion.offsetX" as const }]
+          : []),
+        ...(motion.axes.includes("y")
+          ? [{ ...numberField("motion.offsetY", "Offset Y", motion.offset[1], { disabled: locked, step: 0.1 }), id: "motion.offsetY" as const }]
+          : []),
+        ...(motion.axes.includes("z")
+          ? [{ ...numberField("motion.offsetZ", "Offset Z", motion.offset[2], { disabled: locked, step: 0.1 }), id: "motion.offsetZ" as const }]
+          : []),
+        dampingField,
+        ...triggerFields
+      ];
+    }
+    const compatibleForwardAxes = getCompatibleLookAtForwardAxes(motion.axis);
+    const currentForwardAxis = motion.forwardAxis ?? "+z";
+    const forwardAxisOptions = compatibleForwardAxes.includes(currentForwardAxis)
+      ? compatibleForwardAxes
+      : [...compatibleForwardAxes, currentForwardAxis];
+    return [
+      kindField,
+      targetField,
+      {
+        ...selectField("motion.lookAtAxis", "Rotation axis", motion.axis, NODE_MOTION_LOOK_AT_AXES.map(motionLookAtAxisOption), locked),
+        id: "motion.lookAtAxis" as const
+      },
+      {
+        ...selectField(
+          "motion.forwardAxis",
+          "Forward axis",
+          currentForwardAxis,
+          forwardAxisOptions.map(motionPathForwardAxisOption),
+          locked
+        ),
+        labelDescriptor: createDisplayMessageDescriptor({
+          namespace: "inspector",
+          path: "field.motion.lookAtForwardAxis",
+          field: "label",
+          fallback: "Forward axis",
+          values: { fieldId: "motion.lookAtForwardAxis" }
+        }),
+        id: "motion.forwardAxis" as const
+      },
+      dampingField,
+      ...triggerFields
+    ];
+  }
   return [
     kindField,
     { ...selectField("motion.axis", "Local axis", motion.axis, axisOptions, locked), id: "motion.axis" as const },
@@ -540,6 +640,56 @@ export function updateNodeMotionField(
     }
     return null;
   }
+  if (isTargetConstraintMotion(motion)) {
+    if (field === "motion.targetNode") {
+      const trimmed = input.trim();
+      if (trimmed === "") {
+        if (motion.targetNodeId === undefined) return motion;
+        const next: FollowMotion | LookAtMotion = { ...motion };
+        delete next.targetNodeId;
+        return next;
+      }
+      if (options?.nodeId && trimmed === options.nodeId) return null;
+      return motion.targetNodeId === trimmed ? motion : { ...motion, targetNodeId: trimmed };
+    }
+    if (field === "motion.damping") {
+      if (input.trim() === "") return null;
+      const value = Number(input);
+      return isNodeMotionDamping(value) ? { ...motion, damping: value } : null;
+    }
+    if (motion.kind === "follow") {
+      if (field === "motion.followAxes") {
+        return isNodeMotionFollowAxes(input) ? { ...motion, axes: input } : null;
+      }
+      if (input.trim() === "") return null;
+      const value = Number(input);
+      if (field === "motion.offsetX" || field === "motion.offsetY" || field === "motion.offsetZ") {
+        if (!isFiniteNumber(value)) return null;
+        const offset: [number, number, number] = [motion.offset[0], motion.offset[1], motion.offset[2]];
+        offset[field === "motion.offsetX" ? 0 : field === "motion.offsetY" ? 1 : 2] = value;
+        return { ...motion, offset };
+      }
+      return null;
+    }
+    if (field === "motion.lookAtAxis") {
+      if (!isNodeMotionLookAtAxis(input)) return null;
+      const currentForwardAxis = motion.forwardAxis ?? "+z";
+      const nextForwardAxis = isCompatibleLookAtForwardAxis(input, currentForwardAxis)
+        ? motion.forwardAxis
+        : getCompatibleLookAtForwardAxes(input)[0];
+      return {
+        ...motion,
+        axis: input,
+        ...(nextForwardAxis !== undefined ? { forwardAxis: nextForwardAxis } : {})
+      };
+    }
+    if (field === "motion.forwardAxis") {
+      return isNodeMotionPathForwardAxis(input) && isCompatibleLookAtForwardAxis(motion.axis, input)
+        ? { ...motion, forwardAxis: input }
+        : null;
+    }
+    return null;
+  }
   if (field === "motion.axis" || field === "motion.parentAxis") {
     return isNodeMotionAxis(input) ? { ...motion, axis: input } : null;
   }
@@ -633,6 +783,17 @@ export function isNodeMotionPathMissing(
   return !resolveNodeMotionPathTarget(snapshot.nodes[nodeId], motion.pathMotionId);
 }
 
+export function isNodeMotionTargetMissing(
+  snapshot: SceneSnapshot,
+  nodeId: string,
+  motion: NodeMotion | undefined
+): boolean {
+  if (!motion || !isTargetConstraintMotion(motion)) {
+    return false;
+  }
+  return !isNodeMotionFollowTargetResolved(snapshot, nodeId, motion.targetNodeId);
+}
+
 export function getNodeMotionFieldProblemKey(field: NodeMotionFieldId, motion?: NodeMotion) {
   if (field === "motion.distance") {
     return motion?.kind === "one-way-translation"
@@ -648,6 +809,9 @@ export function getNodeMotionFieldProblemKey(field: NodeMotionFieldId, motion?: 
   if (field === "motion.fromScale" || field === "motion.toScale") return "inspector.motion.invalidScale" as const;
   if (field === "motion.pathSpeed") return "inspector.motion.invalidPathSpeed" as const;
   if (field === "motion.startProgress" || field === "motion.endProgress") return "inspector.motion.invalidProgress" as const;
+  if (field === "motion.offsetX" || field === "motion.offsetY" || field === "motion.offsetZ") return "inspector.motion.invalidOffset" as const;
+  if (field === "motion.damping") return "inspector.motion.invalidDamping" as const;
+  if (field === "motion.targetNode") return "inspector.motion.invalidTargetNode" as const;
   if (field === "motion.inputMin" || field === "motion.inputMax") return "inspector.motion.invalidDataRange" as const;
   if (field === "motion.outputMin" || field === "motion.outputMax") return "inspector.motion.invalidDataOutput" as const;
   if (field === "motion.dataValue") return "inspector.motion.invalidDataValue" as const;
@@ -1183,6 +1347,39 @@ function buildTriggerTargetOptions(
   return options;
 }
 
+function buildFollowTargetOptions(
+  snapshot: SceneSnapshot | undefined,
+  selfNodeId: string | undefined,
+  currentTargetId: string
+) {
+  const options: {
+    value: string;
+    label: string;
+    labelDescriptor?: ReturnType<typeof createDisplayMessageDescriptor>;
+  }[] = [
+    {
+      value: "",
+      label: "Select target object",
+      labelDescriptor: createDisplayMessageDescriptor({
+        namespace: "inspector",
+        path: "option.motion.targetNode.none",
+        field: "label",
+        fallback: "Select target object"
+      })
+    }
+  ];
+  if (snapshot) {
+    for (const node of Object.values(snapshot.nodes)) {
+      if (!isNodeMotionFollowTargetResolved(snapshot, selfNodeId ?? "", node.id)) continue;
+      options.push({ value: node.id, label: formatNodePath(snapshot, node.id) });
+    }
+  }
+  if (currentTargetId && !options.some((option) => option.value === currentTargetId)) {
+    options.push({ value: currentTargetId, label: currentTargetId });
+  }
+  return options;
+}
+
 function formatNodePath(snapshot: SceneSnapshot, nodeId: string): string {
   const node = snapshot.nodes[nodeId];
   if (!node) return nodeId;
@@ -1275,6 +1472,29 @@ function motionPathForwardAxisOption(axis: NodeMotionPathForwardAxis) {
   return motionDescriptorOption("forwardAxis", axis, labels[axis], "axis");
 }
 
+function motionFollowAxesOption(axes: NodeMotionFollowAxes) {
+  const labels: Record<NodeMotionFollowAxes, string> = {
+    xyz: "All axes (X, Y, Z)",
+    xz: "Horizontal plane (X, Z)",
+    xy: "X-Y plane",
+    yz: "Y-Z plane",
+    x: "X axis only",
+    y: "Y axis only",
+    z: "Z axis only"
+  };
+  return motionDescriptorOption("followAxes", axes, labels[axes], "axes");
+}
+
+function motionLookAtAxisOption(axis: NodeMotionLookAtAxis) {
+  const labels: Record<NodeMotionLookAtAxis, string> = {
+    all: "All axes (3D)",
+    y: "Y axis only (horizontal)",
+    x: "X axis only (pitch)",
+    z: "Z axis only (roll)"
+  };
+  return motionDescriptorOption("lookAtAxis", axis, labels[axis], "axis");
+}
+
 function motionKindOption(kind: NodeMotionKind) {
   const labels: Record<NodeMotionKind, string> = {
     "continuous-spin": "Continuous spin",
@@ -1284,6 +1504,8 @@ function motionKindOption(kind: NodeMotionKind) {
     "material-transition": "Material transition",
     scale: "Scale",
     path: "Path motion",
+    follow: "Follow target",
+    "look-at": "Look at target",
     "data-mapping": "Real-time mapping"
   };
   return motionDescriptorOption("kind", kind, labels[kind], "kind");
@@ -1378,6 +1600,8 @@ export const NODE_MOTION_INSPECTOR_MESSAGES = {
     "inspector.motion.addMaterialTransition": "Add material transition",
     "inspector.motion.addScale": "Add scale",
     "inspector.motion.addPath": "Add path motion",
+    "inspector.motion.addFollow": "Add follow target",
+    "inspector.motion.addLookAt": "Add look-at target",
     "inspector.motion.addDataMapping": "Add real-time mapping",
     "inspector.motion.spin": "Continuous spin",
     "inspector.motion.pingPong": "Ping-pong translation",
@@ -1386,6 +1610,8 @@ export const NODE_MOTION_INSPECTOR_MESSAGES = {
     "inspector.motion.materialTransition": "Material transition",
     "inspector.motion.scale": "Scale",
     "inspector.motion.path": "Path motion",
+    "inspector.motion.follow": "Follow target",
+    "inspector.motion.lookAt": "Look at target",
     "inspector.motion.dataMapping": "Real-time mapping",
     "inspector.motion.waypoints": "Waypoints",
     "inspector.motion.addWaypoint": "Add waypoint",
@@ -1403,6 +1629,7 @@ export const NODE_MOTION_INSPECTOR_MESSAGES = {
     "inspector.motion.target-not-transformable": "The GLB target cannot be transformed independently.",
     "inspector.motion.material-unsupported": "This object has no compatible mesh material for the selected material transition.",
     "inspector.motion.path-missing": "The referenced path motion is missing. Add a path motion on this object or choose another path.",
+    "inspector.motion.target-missing": "The referenced target object is currently unavailable. Restore it or choose another target.",
     "inspector.motion.trigger-target-missing": "The configured trigger object is missing. Choose another object or restore it.",
     "inspector.motion.data-binding-missing": "The referenced device data binding is missing. Bind the object or choose another data source.",
     "inspector.motion.data-query-missing": "The data query for this device binding is missing.",
@@ -1421,6 +1648,9 @@ export const NODE_MOTION_INSPECTOR_MESSAGES = {
     "inspector.motion.invalidPathSpeed": "Enter a finite path speed greater than zero.",
     "inspector.motion.invalidProgress": "Enter a progress percentage between 0 and 100.",
     "inspector.motion.invalidWaypoint": "Enter finite X, Y, Z coordinates for the waypoint.",
+    "inspector.motion.invalidOffset": "Enter a finite offset value.",
+    "inspector.motion.invalidDamping": "Enter a finite damping of zero or greater.",
+    "inspector.motion.invalidTargetNode": "Select a different scene object as the target.",
     "inspector.motion.invalidDataRange": "Enter a finite input range where min and max differ.",
     "inspector.motion.invalidDataOutput": "Enter a finite output bound.",
     "inspector.motion.invalidDataValue": "Enter a valid comparison value for the selected field.",
@@ -1449,7 +1679,15 @@ export const NODE_MOTION_INSPECTOR_MESSAGES = {
     "inspector.field.motion.endProgress.label": "End progress (%)",
     "inspector.field.motion.orientToPath.label": "Orient along path",
     "inspector.field.motion.forwardAxis.label": "Forward axis",
+    "inspector.field.motion.lookAtForwardAxis.label": "Forward axis",
     "inspector.field.motion.pathMotion.label": "Target path",
+    "inspector.field.motion.targetNode.label": "Target object",
+    "inspector.field.motion.followAxes.label": "Follow axes",
+    "inspector.field.motion.offsetX.label": "Offset X",
+    "inspector.field.motion.offsetY.label": "Offset Y",
+    "inspector.field.motion.offsetZ.label": "Offset Z",
+    "inspector.field.motion.lookAtAxis.label": "Rotation axis",
+    "inspector.field.motion.damping.label": "Damping (s)",
     "inspector.field.motion.playbackMode.label": "Playback",
     "inspector.field.motion.delay.label": "Start delay (s)",
     "inspector.field.motion.endBehavior.label": "End behavior",
@@ -1473,7 +1711,21 @@ export const NODE_MOTION_INSPECTOR_MESSAGES = {
     "inspector.option.motion.kind.material-transition.label": "Material transition",
     "inspector.option.motion.kind.scale.label": "Scale",
     "inspector.option.motion.kind.path.label": "Path motion",
+    "inspector.option.motion.kind.follow.label": "Follow target",
+    "inspector.option.motion.kind.look-at.label": "Look at target",
     "inspector.option.motion.kind.data-mapping.label": "Real-time mapping",
+    "inspector.option.motion.targetNode.none.label": "Select target object",
+    "inspector.option.motion.followAxes.xyz.label": "All axes (X, Y, Z)",
+    "inspector.option.motion.followAxes.xz.label": "Horizontal plane (X, Z)",
+    "inspector.option.motion.followAxes.xy.label": "X-Y plane",
+    "inspector.option.motion.followAxes.yz.label": "Y-Z plane",
+    "inspector.option.motion.followAxes.x.label": "X axis only",
+    "inspector.option.motion.followAxes.y.label": "Y axis only",
+    "inspector.option.motion.followAxes.z.label": "Z axis only",
+    "inspector.option.motion.lookAtAxis.all.label": "All axes (3D)",
+    "inspector.option.motion.lookAtAxis.y.label": "Y axis only (horizontal)",
+    "inspector.option.motion.lookAtAxis.x.label": "X axis only (pitch)",
+    "inspector.option.motion.lookAtAxis.z.label": "Z axis only (roll)",
     "inspector.option.motion.dataMappingProperty.rotation.label": "Rotation angle (°)",
     "inspector.option.motion.dataMappingProperty.position.label": "Position offset (units)",
     "inspector.option.motion.dataMappingProperty.path-progress.label": "Path progress (%)",
@@ -1518,7 +1770,8 @@ export const NODE_MOTION_INSPECTOR_MESSAGES = {
     "problem.dataConfigProblem.configMotionBindingMissing.detail": "Motion on node {nodeId} requires a device data binding on object {sourceNodeId}.",
     "problem.dataConfigProblem.configMotionFieldMissing.detail": "Motion on node {nodeId} references field {propertyKey}, which is not mapped by query {queryId}.",
     "problem.dataConfigProblem.configMotionFieldTypeMismatch.detail": "Motion on node {nodeId} cannot use field {propertyKey} ({actualType}) as {expectedType}.",
-    "problem.dataConfigProblem.configMotionPathMissing.detail": "Path progress mapping on node {nodeId} requires a configured path motion ({pathMotionId})."
+    "problem.dataConfigProblem.configMotionPathMissing.detail": "Path progress mapping on node {nodeId} requires a configured path motion ({pathMotionId}).",
+    "problem.dataConfigProblem.configMotionTargetMissing.detail": "Motion on node {nodeId} references target {targetNodeId}, which is currently unavailable."
   },
   "zh-CN": {
     "inspector.motion.tab": "动效",
@@ -1529,6 +1782,8 @@ export const NODE_MOTION_INSPECTOR_MESSAGES = {
     "inspector.motion.addMaterialTransition": "添加材质过渡",
     "inspector.motion.addScale": "添加缩放",
     "inspector.motion.addPath": "添加沿路径移动",
+    "inspector.motion.addFollow": "添加跟随目标",
+    "inspector.motion.addLookAt": "添加朝向目标",
     "inspector.motion.addDataMapping": "添加实时映射",
     "inspector.motion.spin": "持续自转",
     "inspector.motion.pingPong": "往返移动",
@@ -1537,6 +1792,8 @@ export const NODE_MOTION_INSPECTOR_MESSAGES = {
     "inspector.motion.materialTransition": "材质过渡",
     "inspector.motion.scale": "缩放",
     "inspector.motion.path": "沿路径移动",
+    "inspector.motion.follow": "跟随目标",
+    "inspector.motion.lookAt": "朝向目标",
     "inspector.motion.dataMapping": "实时映射",
     "inspector.motion.waypoints": "路径点",
     "inspector.motion.addWaypoint": "添加路径点",
@@ -1554,6 +1811,7 @@ export const NODE_MOTION_INSPECTOR_MESSAGES = {
     "inspector.motion.target-not-transformable": "此 GLB 子节点无法独立变换。",
     "inspector.motion.material-unsupported": "该对象没有支持当前材质过渡的网格材质。",
     "inspector.motion.path-missing": "引用的路径动效缺失，请先为该对象添加沿路径移动或重新选择路径。",
+    "inspector.motion.target-missing": "引用的目标对象暂时不可用，请恢复该对象或重新选择目标。",
     "inspector.motion.trigger-target-missing": "已配置的触发对象暂时缺失，请恢复该对象或重新选择触发对象。",
     "inspector.motion.data-binding-missing": "引用的设备数据绑定缺失，请先为对象绑定数据或选择其他数据来源。",
     "inspector.motion.data-query-missing": "该设备绑定指向的数据查询已缺失。",
@@ -1572,6 +1830,9 @@ export const NODE_MOTION_INSPECTOR_MESSAGES = {
     "inspector.motion.invalidPathSpeed": "请输入有限且大于零的路径速度。",
     "inspector.motion.invalidProgress": "请输入 0 到 100 之间的进度百分比。",
     "inspector.motion.invalidWaypoint": "请输入有限的路径点 X、Y、Z 坐标。",
+    "inspector.motion.invalidOffset": "请输入有限的偏移数值。",
+    "inspector.motion.invalidDamping": "请输入有限且大于等于零的阻尼值。",
+    "inspector.motion.invalidTargetNode": "请选择其他场景对象作为目标。",
     "inspector.motion.invalidDataRange": "请输入有限的输入范围，且最小值与最大值不能相等。",
     "inspector.motion.invalidDataOutput": "请输入有限的输出范围值。",
     "inspector.motion.invalidDataValue": "请输入与所选字段类型匹配的比较值。",
@@ -1600,7 +1861,15 @@ export const NODE_MOTION_INSPECTOR_MESSAGES = {
     "inspector.field.motion.endProgress.label": "结束进度 (%)",
     "inspector.field.motion.orientToPath.label": "随路线转向",
     "inspector.field.motion.forwardAxis.label": "车头朝向轴",
+    "inspector.field.motion.lookAtForwardAxis.label": "朝向基准轴",
     "inspector.field.motion.pathMotion.label": "目标路径",
+    "inspector.field.motion.targetNode.label": "目标对象",
+    "inspector.field.motion.followAxes.label": "跟随轴向",
+    "inspector.field.motion.offsetX.label": "X 偏移",
+    "inspector.field.motion.offsetY.label": "Y 偏移",
+    "inspector.field.motion.offsetZ.label": "Z 偏移",
+    "inspector.field.motion.lookAtAxis.label": "转向轴限制",
+    "inspector.field.motion.damping.label": "阻尼 (秒)",
     "inspector.field.motion.playbackMode.label": "播放方式",
     "inspector.field.motion.delay.label": "启动延迟 (秒)",
     "inspector.field.motion.endBehavior.label": "末帧行为",
@@ -1624,7 +1893,21 @@ export const NODE_MOTION_INSPECTOR_MESSAGES = {
     "inspector.option.motion.kind.material-transition.label": "材质过渡",
     "inspector.option.motion.kind.scale.label": "缩放",
     "inspector.option.motion.kind.path.label": "沿路径移动",
+    "inspector.option.motion.kind.follow.label": "跟随目标",
+    "inspector.option.motion.kind.look-at.label": "朝向目标",
     "inspector.option.motion.kind.data-mapping.label": "实时映射",
+    "inspector.option.motion.targetNode.none.label": "选择目标对象",
+    "inspector.option.motion.followAxes.xyz.label": "全部轴 (X, Y, Z)",
+    "inspector.option.motion.followAxes.xz.label": "水平面 (X, Z)",
+    "inspector.option.motion.followAxes.xy.label": "X-Y 平面",
+    "inspector.option.motion.followAxes.yz.label": "Y-Z 平面",
+    "inspector.option.motion.followAxes.x.label": "仅 X 轴",
+    "inspector.option.motion.followAxes.y.label": "仅 Y 轴",
+    "inspector.option.motion.followAxes.z.label": "仅 Z 轴",
+    "inspector.option.motion.lookAtAxis.all.label": "自由全向 (3D)",
+    "inspector.option.motion.lookAtAxis.y.label": "仅绕 Y 轴 (水平转向)",
+    "inspector.option.motion.lookAtAxis.x.label": "仅绕 X 轴 (俯仰)",
+    "inspector.option.motion.lookAtAxis.z.label": "仅绕 Z 轴 (滚转)",
     "inspector.option.motion.dataMappingProperty.rotation.label": "旋转角度 (°)",
     "inspector.option.motion.dataMappingProperty.position.label": "位置偏移 (场景单位)",
     "inspector.option.motion.dataMappingProperty.path-progress.label": "路径进度 (%)",
@@ -1669,6 +1952,7 @@ export const NODE_MOTION_INSPECTOR_MESSAGES = {
     "problem.dataConfigProblem.configMotionBindingMissing.detail": "节点 {nodeId} 的动效需要对象 {sourceNodeId} 配置设备数据绑定。",
     "problem.dataConfigProblem.configMotionFieldMissing.detail": "节点 {nodeId} 的动效引用了字段 {propertyKey}，但查询 {queryId} 未映射该字段。",
     "problem.dataConfigProblem.configMotionFieldTypeMismatch.detail": "节点 {nodeId} 的动效无法将字段 {propertyKey} ({actualType}) 用作 {expectedType}。",
-    "problem.dataConfigProblem.configMotionPathMissing.detail": "节点 {nodeId} 的路径进度映射缺少可用的路径动效 ({pathMotionId})。"
+    "problem.dataConfigProblem.configMotionPathMissing.detail": "节点 {nodeId} 的路径进度映射缺少可用的路径动效 ({pathMotionId})。",
+    "problem.dataConfigProblem.configMotionTargetMissing.detail": "节点 {nodeId} 的动效引用了暂时不可用的目标对象 {targetNodeId}。"
   }
 } as const;

@@ -3,6 +3,7 @@ import { markRaw } from "vue";
 import { it } from "vitest";
 import {
   verifyWorkbenchDeviceDataMotion,
+  verifyWorkbenchFollowAndLookAt,
   verifyWorkbenchMultiMotionAndMaterial,
   verifyWorkbenchNodeMotion,
   verifyWorkbenchOneWayMotionAndTriggers,
@@ -74,3 +75,12 @@ it("authors path motion with waypoints, speed, orient-to-path, and real-time pat
     (trigger, value) => selectInspectorOption(new DOMWrapper(trigger), value)
   );
 });
+
+it("authors follow and look-at motions with axes, offset, damping, and target diagnostics in the Vue Workbench", async () => {
+  await verifyWorkbenchFollowAndLookAt(
+    "zh-CN",
+    (props, host) =>
+      mount(EditorWorkbench, { attachTo: host, props: { ...props, editor: markRaw(props.editor), resolver: markRaw(props.resolver) } }),
+    (trigger, value) => selectInspectorOption(new DOMWrapper(trigger), value)
+  );
+}, 20_000);

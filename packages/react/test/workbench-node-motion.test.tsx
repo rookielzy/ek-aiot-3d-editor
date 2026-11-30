@@ -2,6 +2,7 @@ import { render } from "@testing-library/react";
 import { it } from "vitest";
 import {
   verifyWorkbenchDeviceDataMotion,
+  verifyWorkbenchFollowAndLookAt,
   verifyWorkbenchMultiMotionAndMaterial,
   verifyWorkbenchNodeMotion,
   verifyWorkbenchOneWayMotionAndTriggers,
@@ -66,3 +67,11 @@ it("authors path motion with waypoints, speed, orient-to-path, and real-time pat
     (trigger, value) => selectInspectorOption(trigger, value)
   );
 });
+
+it("authors follow and look-at motions with axes, offset, damping, and target diagnostics in the React Workbench", async () => {
+  await verifyWorkbenchFollowAndLookAt(
+    "en",
+    (props, host) => render(<EditorWorkbench {...props} />, { container: host }),
+    (trigger, value) => selectInspectorOption(trigger, value)
+  );
+}, 20_000);

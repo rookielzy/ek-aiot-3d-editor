@@ -1772,3 +1772,233 @@ export async function verifyWorkbenchPathMotion(
     host.remove();
   }
 }
+
+export async function verifyWorkbenchFollowAndLookAt(
+  locale: SupportedLocale,
+  mountWorkbench: (props: {
+    editor: Editor;
+    resolver: AssetResolverBridge;
+    loader: GltfLoaderAdapter;
+    rendererFactory(container: HTMLElement): RendererLike;
+    defaultLocale: SupportedLocale;
+  }, host: HTMLElement) => { unmount(): void },
+  selectOption: (trigger: HTMLElement, value: string) => void | Promise<void>
+) {
+  window.localStorage?.removeItem?.("ek-aiot.workbench.locale");
+  const editor = createEditor();
+  editor.dispatch({
+    type: "import-glb",
+    objectId: "agv",
+    name: "AGV",
+    asset: { id: "agv-asset" },
+    transform: { position: [0, 0, 0], rotation: [0, 0, 0], scale: [1, 1, 1] }
+  });
+  editor.dispatch({
+    type: "import-glb",
+    objectId: "marker",
+    name: "Marker",
+    asset: { id: "marker-asset" },
+    transform: { position: [0, 1.5, 0], rotation: [0, 0, 0], scale: [1, 1, 1] }
+  });
+  editor.dispatch({
+    type: "import-glb",
+    objectId: "detector",
+    name: "Detector",
+    asset: { id: "detector-asset" },
+    transform: { position: [0, 0, -4], rotation: [0, 0, 0], scale: [1, 1, 1] }
+  });
+  editor.dispatch({
+    type: "set-node-motion",
+    nodeId: "agv",
+    motion: {
+      kind: "one-way-translation",
+      axis: "x",
+      distance: 6,
+      durationSeconds: 0.1,
+      easing: "linear",
+      playback: { mode: "once", delaySeconds: 0, endBehavior: "hold" },
+      trigger: { kind: "scene-load" }
+    }
+  });
+
+  const host = document.createElement("div");
+  document.body.append(host);
+  const view = mountWorkbench({
+    editor,
+    resolver: new AssetResolverBridge((asset) => ({ uri: `/${asset.id}.glb` })),
+    loader: {
+      load: async () => {
+        const model = new Group();
+        const body = new Mesh(new BoxGeometry(1, 1, 1), new MeshBasicMaterial());
+        body.name = "Body";
+        model.add(body);
+        return model;
+      }
+    },
+    rendererFactory: (container) => {
+      container.getBoundingClientRect = () => new DOMRect(0, 0, 240, 240);
+      const canvas = container.ownerDocument.createElement("canvas");
+      canvas.setPointerCapture = () => {};
+      canvas.releasePointerCapture = () => {};
+      return {
+        domElement: canvas,
+        setSize() {}, render() {}, dispose() {}
+      };
+    },
+    defaultLocale: locale
+  }, host);
+
+  const labels = locale === "en"
+    ? {
+      inspector: "Scene inspector",
+      tab: "Motion",
+      addFollow: "Add follow target",
+      addLookAt: "Add look-at target",
+      targetNode: "Target object",
+      followAxes: "Follow axes",
+      offsetX: "Offset X",
+      offsetY: "Offset Y",
+      offsetZ: "Offset Z",
+      lookAtAxis: "Rotation axis",
+      forwardAxis: "Forward axis",
+      damping: "Damping (s)",
+      preview: "Preview",
+      stop: "Stop",
+      invalidDamping: "Enter a finite damping of zero or greater.",
+      targetMissing: "The referenced target object is currently unavailable. Restore it or choose another target.",
+      enterPresentation: "Presentation mode",
+      exitPresentation: "Exit presentation"
+    }
+    : {
+      inspector: "场景检查器",
+      tab: "动效",
+      addFollow: "添加跟随目标",
+      addLookAt: "添加朝向目标",
+      targetNode: "目标对象",
+      followAxes: "跟随轴向",
+      offsetX: "X 偏移",
+      offsetY: "Y 偏移",
+      offsetZ: "Z 偏移",
+      lookAtAxis: "转向轴限制",
+      forwardAxis: "朝向基准轴",
+      damping: "阻尼 (秒)",
+      preview: "预览",
+      stop: "停止",
+      invalidDamping: "请输入有限且大于等于零的阻尼值。",
+      targetMissing: "引用的目标对象暂时不可用，请恢复该对象或重新选择目标。",
+      enterPresentation: "展示模式",
+      exitPresentation: "退出展示"
+    };
+
+  try {
+    const ui = within(host);
+    const inspector = within(ui.getByRole("complementary", { name: labels.inspector, exact: true }));
+    const tree = within(ui.getByRole("tree"));
+    await waitFor(() => expect(editor.getRuntime()?.getNodeMotionPreviewState?.("marker")).toBe("ready"));
+
+    // 1. Author follow motion on Marker targeting AGV on XZ plane with offset [0.5, *, -1] and damping 0
+    fireEvent.click(tree.getByRole("treeitem", { name: "Marker" }));
+    fireEvent.click(await inspector.findByRole("tab", { name: labels.tab, exact: true }));
+    const motionPanel = await inspector.findByRole("tabpanel", { name: labels.tab, exact: true });
+    const motion = within(motionPanel);
+
+    fireEvent.click(motion.getByRole("button", { name: labels.addFollow, exact: true }));
+    await waitFor(() => expect(getNodeMotions(editor.getSnapshot().nodes.marker)).toHaveLength(1));
+    const cards = () => [...motionPanel.querySelectorAll<HTMLElement>("[data-motion-index]")];
+    const followCard = within(cards()[0]!);
+
+    await selectOption(followCard.getByRole("combobox", { name: labels.targetNode, exact: true }), "agv");
+    await selectOption(followCard.getByRole("combobox", { name: labels.followAxes, exact: true }), "xz");
+    expect(followCard.queryByRole("spinbutton", { name: labels.offsetY, exact: true })).toBeNull();
+
+    const offsetX = followCard.getByRole<HTMLInputElement>("spinbutton", { name: labels.offsetX, exact: true });
+    fireEvent.input(offsetX, { target: { value: "0.5" } });
+    fireEvent.keyDown(offsetX, { key: "Enter" });
+    const offsetZ = followCard.getByRole<HTMLInputElement>("spinbutton", { name: labels.offsetZ, exact: true });
+    fireEvent.input(offsetZ, { target: { value: "-1" } });
+    fireEvent.keyDown(offsetZ, { key: "Enter" });
+
+    // Reject negative damping
+    const damping = followCard.getByRole<HTMLInputElement>("spinbutton", { name: labels.damping, exact: true });
+    fireEvent.input(damping, { target: { value: "-0.5" } });
+    fireEvent.keyDown(damping, { key: "Enter" });
+    expect((await followCard.findByRole("alert")).textContent).toBe(labels.invalidDamping);
+
+    fireEvent.input(damping, { target: { value: "0" } });
+    fireEvent.keyDown(damping, { key: "Enter" });
+    await waitFor(() => expect(getNodeMotions(editor.getSnapshot().nodes.marker)[0]).toMatchObject({
+      kind: "follow",
+      targetNodeId: "agv",
+      axes: "xz",
+      offset: [0.5, 1, -1],
+      damping: 0
+    }));
+
+    // Preview & Stop restore Marker edit position
+    const runtime = editor.getRuntime()!;
+    const markerObj = runtime.getNodeTarget("marker")!;
+    fireEvent.click(followCard.getByRole("button", { name: labels.preview, exact: true }));
+    await waitFor(() => expect(runtime.getNodeMotionPreviewState?.("marker", 0)).toBe("playing"));
+    fireEvent.click(followCard.getByRole("button", { name: labels.stop, exact: true }));
+    await waitFor(() => expect(runtime.getNodeMotionPreviewState?.("marker", 0)).toBe("ready"));
+    expect(markerObj.position.toArray()).toEqual([0, 1.5, 0]);
+
+    // 2. Author look-at motion on Detector targeting AGV with Y-axis restriction
+    fireEvent.click(tree.getByRole("treeitem", { name: "Detector" }));
+    const detectorMotionPanel = await inspector.findByRole("tabpanel", { name: labels.tab, exact: true });
+    const detectorMotion = within(detectorMotionPanel);
+    fireEvent.click(detectorMotion.getByRole("button", { name: labels.addLookAt, exact: true }));
+    await waitFor(() => expect(getNodeMotions(editor.getSnapshot().nodes.detector)).toHaveLength(1));
+    const detectorCard = within(detectorMotionPanel.querySelector<HTMLElement>("[data-motion-index='0']")!);
+    await selectOption(detectorCard.getByRole("combobox", { name: labels.targetNode, exact: true }), "agv");
+    await selectOption(detectorCard.getByRole("combobox", { name: labels.lookAtAxis, exact: true }), "y");
+    const detDamping = detectorCard.getByRole<HTMLInputElement>("spinbutton", { name: labels.damping, exact: true });
+    fireEvent.input(detDamping, { target: { value: "0" } });
+    fireEvent.keyDown(detDamping, { key: "Enter" });
+    await waitFor(() => expect(getNodeMotions(editor.getSnapshot().nodes.detector)[0]).toMatchObject({
+      kind: "look-at",
+      targetNodeId: "agv",
+      axis: "y",
+      forwardAxis: "+z",
+      damping: 0
+    }));
+
+    // 3. Temporarily deleting AGV surfaces inline missing-target warning and disables preview; undo restores it
+    act(() => {
+      editor.dispatch({ type: "delete-nodes", nodeIds: ["agv"] });
+    });
+    await waitFor(() => expect(detectorMotionPanel.textContent).toContain(labels.targetMissing));
+    expect((detectorCard.getByRole("button", { name: labels.preview, exact: true }) as HTMLButtonElement).disabled).toBe(true);
+    act(() => {
+      editor.undo();
+    });
+    await waitFor(() => expect(detectorMotionPanel.textContent).not.toContain(labels.targetMissing));
+    await waitFor(() => expect((detectorCard.getByRole("button", { name: labels.preview, exact: true }) as HTMLButtonElement).disabled).toBe(false));
+
+    // 4. Presentation mode: AGV moves to (6,0,0), Marker follows to (6.5, 1.5, -1), Detector turns horizontally toward (6,0,0) from (0,0,-4)
+    const detectorObj = runtime.getNodeTarget("detector")!;
+    fireEvent.click(ui.getByRole("button", { name: labels.enterPresentation, exact: true }));
+    await waitFor(() => expect(runtime.isPresentationMode?.()).toBe(true));
+    await waitFor(() => expect(markerObj.position.x).toBeCloseTo(6.5, 2), { timeout: 3000 });
+    expect(markerObj.position.y).toBeCloseTo(1.5, 2);
+    expect(markerObj.position.z).toBeCloseTo(-1, 2);
+
+    const len = Math.hypot(6, 4);
+    await waitFor(() => {
+      const fwd = new Vector3(0, 0, 1).applyQuaternion(detectorObj.quaternion);
+      expect(fwd.x).toBeCloseTo(6 / len, 2);
+      expect(fwd.y).toBeCloseTo(0, 2);
+      expect(fwd.z).toBeCloseTo(4 / len, 2);
+    }, { timeout: 3000 });
+
+    // Exit presentation mode restores Marker and Detector
+    fireEvent.click(ui.getByRole("button", { name: labels.exitPresentation, exact: true }));
+    await waitFor(() => expect(runtime.isPresentationMode?.()).toBe(false));
+    expect(markerObj.position.toArray()).toEqual([0, 1.5, 0]);
+    expect(new Vector3(0, 0, 1).applyQuaternion(detectorObj.quaternion).z).toBeCloseTo(1, 2);
+  } finally {
+    view.unmount();
+    editor.dispose();
+    host.remove();
+  }
+}

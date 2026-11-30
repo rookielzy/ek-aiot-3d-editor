@@ -3,7 +3,9 @@ import type { JsonValue } from "../snapshot/json";
 import {
   getNodeMotionDataBindingRef,
   getNodeMotions,
+  isNodeMotionFollowTargetResolved,
   isNumericOnlyDataOperator,
+  isTargetConstraintMotion,
   resolveNodeMotionDataSourceNodeId,
   resolveNodeMotionPathTarget,
   supportsNodeMotion,
@@ -56,6 +58,11 @@ const CONFIG_PROBLEM_CODES = {
   "config-motion-path-missing": {
     title: "Motion references a missing path",
     detail: "Path progress mapping on node {nodeId} requires a configured path motion ({pathMotionId}).",
+    severity: "error"
+  },
+  "config-motion-target-missing": {
+    title: "Motion references a missing target object",
+    detail: "Motion on node {nodeId} references target {targetNodeId}, which is currently unavailable.",
     severity: "error"
   }
 } as const;
@@ -230,6 +237,19 @@ export function buildDataConfigProblems(
             motionIndex
           },
           `data:config:motion:${node.id}:${motionIndex}:config-motion-path-missing`
+        ));
+      }
+      if (isTargetConstraintMotion(motion) && !isNodeMotionFollowTargetResolved(snapshot, node.id, motion.targetNodeId)) {
+        const target = motionConfigTarget(node, null, null, null);
+        problems.push(createConfigProblem(
+          "config-motion-target-missing",
+          target,
+          {
+            nodeId: node.id,
+            targetNodeId: motion.targetNodeId ?? "(none)",
+            motionIndex
+          },
+          `data:config:motion:${node.id}:${motionIndex}:config-motion-target-missing`
         ));
       }
       const inspection = inspectNodeMotionDataConfig(snapshot, node.id, motion);

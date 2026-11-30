@@ -1232,6 +1232,189 @@ describe("node motion click-open-door browser acceptance", () => {
       document.body.innerHTML = "";
     }
   }, 60000);
+
+  it("authors marker follow and Y-constrained sensor look-at, previews and restores, then tracks after .ek3d restore and recovers from missing target in React and Vue", async () => {
+    const unitGlb = buildQuadAssemblyGlb(0.4, [{ name: "Body", mesh: 0 }], [0], "UnitMesh");
+    const authorEditor = createEditor();
+    const loader = new ThreeGltfLoaderAdapter();
+
+    for (const [objectId, name, position] of [
+      ["moving-unit", "MovingUnit", [0, 0, 0]],
+      ["status-marker", "StatusMarker", [0, 1.5, 0]],
+      ["sensor-head", "SensorHead", [0, 0, -3]]
+    ] as const) {
+      const imported = await authorEditor.importGlbAsset({
+        objectId,
+        name,
+        asset: { id: `${objectId}-glb`, kind: "glb", label: `${objectId}.glb`, source: unitGlb },
+        loader
+      });
+      expect(imported.ok).toBe(true);
+      if (position[0] !== 0 || position[1] !== 0 || position[2] !== 0) {
+        expect(authorEditor.dispatch({
+          type: "set-node-transform",
+          nodeId: objectId,
+          transform: { position: [...position], rotation: [0, 0, 0], scale: [1, 1, 1] }
+        }).ok).toBe(true);
+      }
+    }
+
+    // MovingUnit travels in 3D from (0,0,0) to (4,1.5,4) in 0.4s on presentation enter
+    expect(authorEditor.dispatch({
+      type: "set-node-motion",
+      nodeId: "moving-unit",
+      motion: {
+        id: "unit-route",
+        kind: "path",
+        waypoints: [[0, 0, 0], [4, 1.5, 4]],
+        startProgress: 0,
+        endProgress: 1,
+        timingMode: "duration",
+        durationSeconds: 0.4,
+        speed: 4,
+        orientToPath: false,
+        easing: "linear",
+        playback: { mode: "once", delaySeconds: 0, endBehavior: "hold" },
+        trigger: { kind: "scene-load" }
+      }
+    }).ok).toBe(true);
+
+    const authorHost = await mountFrameworkHost("react", authorEditor, "en");
+    cleanup = authorHost.cleanup;
+    await waitForCondition(
+      () => authorEditor.getRuntime()?.getNodeMotionPreviewState?.("status-marker") === "ready",
+      "StatusMarker ready"
+    );
+
+    const fillNumber = async (input: HTMLInputElement, value: string) => {
+      await userEvent.clear(input);
+      await userEvent.fill(input, value);
+      await userEvent.keyboard("{Enter}");
+    };
+
+    // 1. Author StatusMarker follow motion: target=MovingUnit, axes=xz, offset=[0.5, *, -0.5], damping=0.05
+    await clickTreeItem(authorHost.host, "StatusMarker");
+    await clickByText(authorHost.host, "Motion");
+    await clickByText(authorHost.host, "Add follow target");
+    await waitForCondition(() => getNodeMotions(authorEditor.getSnapshot().nodes["status-marker"]).length === 1, "follow added");
+    await selectComboboxOption(authorHost.host, "Target object", "moving-unit");
+    await selectComboboxOption(authorHost.host, "Follow axes", "xz");
+    await fillNumber(findSpinbutton(authorHost.host, "Offset X"), "0.5");
+    await fillNumber(findSpinbutton(authorHost.host, "Offset Z"), "-0.5");
+    await fillNumber(findSpinbutton(authorHost.host, "Damping (s)"), "0.05");
+    await waitForCondition(() => {
+      const m = getNodeMotions(authorEditor.getSnapshot().nodes["status-marker"])[0];
+      return m?.kind === "follow" &&
+        m.targetNodeId === "moving-unit" &&
+        m.axes === "xz" &&
+        m.offset[0] === 0.5 &&
+        m.offset[2] === -0.5 &&
+        m.damping === 0.05;
+    }, "follow configured");
+
+    // Edit preview of StatusMarker moves to (0.5, 1.5, -0.5) and restores to (0, 1.5, 0) on Stop
+    const authorMarkerObj = authorEditor.getRuntime()!.getNodeTarget("status-marker")!;
+    const markerBasePos = authorMarkerObj.position.clone();
+    await clickByText(authorHost.host, "Preview");
+    await waitForCondition(
+      () => Math.abs(authorMarkerObj.position.x - 0.5) < 0.05 && Math.abs(authorMarkerObj.position.z - (-0.5)) < 0.05,
+      "marker edit preview reaches offset"
+    );
+    expect(authorMarkerObj.position.y).toBeCloseTo(1.5, 2);
+    await clickByText(authorHost.host, "Stop");
+    await waitForCondition(
+      () => authorMarkerObj.position.distanceTo(markerBasePos) < 0.01,
+      "marker edit preview restores base position"
+    );
+
+    // 2. Author SensorHead look-at motion: target=MovingUnit, axis=y, forwardAxis=+z, damping=0.05
+    await clickTreeItem(authorHost.host, "SensorHead");
+    await clickByText(authorHost.host, "Add look-at target");
+    await waitForCondition(() => getNodeMotions(authorEditor.getSnapshot().nodes["sensor-head"]).length === 1, "look-at added");
+    await selectComboboxOption(authorHost.host, "Target object", "moving-unit");
+    await selectComboboxOption(authorHost.host, "Rotation axis", "y");
+    await fillNumber(findSpinbutton(authorHost.host, "Damping (s)"), "0.05");
+    await waitForCondition(() => {
+      const m = getNodeMotions(authorEditor.getSnapshot().nodes["sensor-head"])[0];
+      return m?.kind === "look-at" && m.targetNodeId === "moving-unit" && m.axis === "y" && m.damping === 0.05;
+    }, "look-at configured");
+
+    // Export .ek3d from React host
+    const exported = authorEditor.exportProject();
+    expect(exported.ok, "export follow/look-at .ek3d").toBe(true);
+    const packageBytes = new Uint8Array(exported.packageBytes!);
+    authorHost.cleanup();
+    cleanup = null;
+    document.body.innerHTML = "";
+
+    // Reopen exact .ek3d in both React (en) and Vue (zh-CN) hosts
+    for (const [framework, locale] of [["react", "en"], ["vue", "zh-CN"]] as const) {
+      const reopened = createEditor();
+      const restored = reopened.importProject(new Uint8Array(packageBytes));
+      expect(restored.ok, `${framework} import follow/look-at .ek3d`).toBe(true);
+
+      const mounted = await mountFrameworkHost(framework, reopened, locale);
+      cleanup = mounted.cleanup;
+      const runtime = reopened.getRuntime()!;
+      await waitForCondition(
+        () => runtime.getNodeMotionPreviewState?.("status-marker") === "ready" &&
+          runtime.getNodeMotionPreviewState?.("sensor-head") === "ready",
+        `${framework} follow/look-at targets ready`
+      );
+      const canvas = mounted.host.querySelector("canvas")!;
+      expect(canvas.getContext("webgl2") ?? canvas.getContext("webgl"), `${framework} WebGL context`).toBeTruthy();
+
+      const markerObj = runtime.getNodeTarget("status-marker")!;
+      const sensorObj = runtime.getNodeTarget("sensor-head")!;
+      const markerEditPos = markerObj.position.clone();
+      const forwardOf = (obj: Object3D) => new Vector3(0, 0, 1).applyQuaternion(obj.quaternion);
+
+      // Presentation mode: MovingUnit reaches (4, 1.5, 4); StatusMarker tracks XZ to (4.5, 1.5, 3.5);
+      // SensorHead at (0, 0, -3) turns strictly around Y toward (4, 0, 4) -> horizontal dir (4, 0, 7) normalized!
+      await clickByText(mounted.host, locale === "en" ? "Presentation mode" : "展示模式");
+      await waitForCondition(() => Boolean(runtime.isPresentationMode?.()), `${framework} presentation active`);
+      await waitForCondition(
+        () => Math.abs(markerObj.position.x - 4.5) < 0.08 && Math.abs(markerObj.position.z - 3.5) < 0.08,
+        `${framework} StatusMarker tracks MovingUnit with relative offset`
+      );
+      expect(markerObj.position.y, `${framework} StatusMarker keeps Y on XZ follow`).toBeCloseTo(1.5, 2);
+
+      const horizLen = Math.hypot(4, 7);
+      await waitForCondition(() => {
+        const fwd = forwardOf(sensorObj);
+        return Math.abs(fwd.x - 4 / horizLen) < 0.05 && Math.abs(fwd.z - 7 / horizLen) < 0.05;
+      }, `${framework} SensorHead aims horizontally at MovingUnit`);
+      expect(forwardOf(sensorObj).y, `${framework} SensorHead stays level on Y-only look-at`).toBeCloseTo(0, 2);
+
+      // Exit presentation mode restores edit transforms
+      await clickByText(mounted.host, locale === "en" ? "Exit presentation" : "退出展示");
+      await waitForCondition(() => !runtime.isPresentationMode?.(), `${framework} exit presentation`);
+      expect(markerObj.position.distanceTo(markerEditPos), `${framework} StatusMarker restored`).toBeLessThan(0.01);
+      expect(forwardOf(sensorObj).z, `${framework} SensorHead restored`).toBeCloseTo(1, 2);
+
+      // Delete target temporarily -> locate missing-target warning in Motion panel, then undo to recover!
+      await clickTreeItem(mounted.host, "SensorHead");
+      await clickByText(mounted.host, locale === "en" ? "Motion" : "动效");
+      expect(reopened.dispatch({ type: "delete-nodes", nodeIds: ["moving-unit"] }).ok).toBe(true);
+      const expectedWarning = locale === "en"
+        ? "The referenced target object is currently unavailable. Restore it or choose another target."
+        : "引用的目标对象暂时不可用，请恢复该对象或重新选择目标。";
+      await waitForCondition(
+        () => Boolean(mounted.host.textContent?.includes(expectedWarning)),
+        `${framework} displays missing target warning`
+      );
+      expect(reopened.undo().ok).toBe(true);
+      await waitForCondition(
+        () => !mounted.host.textContent?.includes(expectedWarning) &&
+          runtime.getNodeMotionPreviewState?.("sensor-head", 0) === "ready",
+        `${framework} recovers after target restored`
+      );
+
+      mounted.cleanup();
+      cleanup = null;
+      document.body.innerHTML = "";
+    }
+  }, 60000);
 });
 
 async function mountFrameworkHost(

@@ -57,6 +57,16 @@ export const NODE_MOTION_PATH_FORWARD_AXES = ["+z", "-z", "+x", "-x"] as const;
 
 export type NodeMotionPathForwardAxis = (typeof NODE_MOTION_PATH_FORWARD_AXES)[number];
 
+export const NODE_MOTION_FOLLOW_AXES = ["xyz", "xz", "xy", "yz", "x", "y", "z"] as const;
+
+export type NodeMotionFollowAxes = (typeof NODE_MOTION_FOLLOW_AXES)[number];
+
+export const NODE_MOTION_LOOK_AT_AXES = ["all", "y", "x", "z"] as const;
+
+export type NodeMotionLookAtAxis = (typeof NODE_MOTION_LOOK_AT_AXES)[number];
+
+export type FollowOffset = [number, number, number];
+
 export type PathWaypoint = [number, number, number];
 
 export interface PathMotionSample {
@@ -100,6 +110,8 @@ export const NODE_MOTION_KINDS = [
   "material-transition",
   "scale",
   "path",
+  "follow",
+  "look-at",
   "data-mapping"
 ] as const;
 
@@ -193,6 +205,26 @@ export interface PathMotion {
   trigger?: NodeMotionTrigger;
 }
 
+export interface FollowMotion {
+  id?: string;
+  kind: "follow";
+  targetNodeId?: string;
+  axes: NodeMotionFollowAxes;
+  offset: FollowOffset;
+  damping: number;
+  trigger?: NodeMotionTrigger;
+}
+
+export interface LookAtMotion {
+  id?: string;
+  kind: "look-at";
+  targetNodeId?: string;
+  axis: NodeMotionLookAtAxis;
+  forwardAxis?: NodeMotionPathForwardAxis;
+  damping: number;
+  trigger?: NodeMotionTrigger;
+}
+
 export interface DataMappingMotion {
   id?: string;
   kind: "data-mapping";
@@ -218,6 +250,8 @@ export type BoundedNodeMotion =
 export type TriggerableNodeMotion =
   | ContinuousSpinMotion
   | PingPongTranslationMotion
+  | FollowMotion
+  | LookAtMotion
   | BoundedNodeMotion;
 
 export type NodeMotion =
@@ -303,6 +337,22 @@ export const DEFAULT_PATH_MOTION: Readonly<PathMotion> = Object.freeze<PathMotio
   easing: "linear"
 });
 
+export const DEFAULT_FOLLOW_MOTION: Readonly<FollowMotion> = Object.freeze<FollowMotion>({
+  kind: "follow",
+  axes: "xyz",
+  offset: [0, 1, 0],
+  damping: 0.2,
+  trigger: { kind: "scene-load" }
+});
+
+export const DEFAULT_LOOK_AT_MOTION: Readonly<LookAtMotion> = Object.freeze<LookAtMotion>({
+  kind: "look-at",
+  axis: "all",
+  forwardAxis: "+z",
+  damping: 0.2,
+  trigger: { kind: "scene-load" }
+});
+
 export const DEFAULT_DATA_MAPPING_MOTION: Readonly<DataMappingMotion> = Object.freeze({
   kind: "data-mapping",
   propertyKey: "",
@@ -354,6 +404,19 @@ export function createDefaultNodeMotion(kind: NodeMotionKind): NodeMotion {
       waypoints: clonePathWaypoints(DEFAULT_PATH_MOTION.waypoints)
     };
   }
+  if (kind === "follow") {
+    return {
+      ...DEFAULT_FOLLOW_MOTION,
+      offset: [DEFAULT_FOLLOW_MOTION.offset[0], DEFAULT_FOLLOW_MOTION.offset[1], DEFAULT_FOLLOW_MOTION.offset[2]],
+      trigger: { kind: "scene-load" }
+    };
+  }
+  if (kind === "look-at") {
+    return {
+      ...DEFAULT_LOOK_AT_MOTION,
+      trigger: { kind: "scene-load" }
+    };
+  }
   if (kind === "data-mapping") return { ...DEFAULT_DATA_MAPPING_MOTION };
   return { ...DEFAULT_CONTINUOUS_SPIN_MOTION };
 }
@@ -385,6 +448,42 @@ export function supportsNodeMotionKind(node: SceneNode | undefined, kind: NodeMo
 export function supportsNodeMotionTriggerTarget(node: SceneNode | undefined): boolean {
   return node?.kind === "object" || node?.kind === "group" || (node?.kind === "imported" &&
     (node.source?.kind === "node" || node.source?.kind === "mesh"));
+}
+
+export function isTargetConstraintMotion(motion: NodeMotion): motion is FollowMotion | LookAtMotion {
+  return motion.kind === "follow" || motion.kind === "look-at";
+}
+
+export function getCompatibleLookAtForwardAxes(
+  axis: NodeMotionLookAtAxis
+): readonly NodeMotionPathForwardAxis[] {
+  if (axis === "x") return ["+z", "-z"];
+  if (axis === "z") return ["+x", "-x"];
+  return NODE_MOTION_PATH_FORWARD_AXES;
+}
+
+export function isCompatibleLookAtForwardAxis(
+  axis: NodeMotionLookAtAxis,
+  forwardAxis: NodeMotionPathForwardAxis | undefined
+): boolean {
+  return getCompatibleLookAtForwardAxes(axis).includes(forwardAxis ?? "+z");
+}
+
+export function supportsNodeMotionFollowTarget(node: SceneNode | undefined): boolean {
+  return node?.kind === "object" || node?.kind === "group" || (node?.kind === "imported" &&
+    (node.source?.kind === "node" || node.source?.kind === "mesh" || node.source?.kind === "camera"));
+}
+
+export function isNodeMotionFollowTargetResolved(
+  snapshot: Pick<SceneSnapshot, "nodes">,
+  nodeId: string,
+  targetNodeId: string | undefined
+): boolean {
+  if (!targetNodeId || targetNodeId === nodeId) return false;
+  const target = snapshot.nodes[targetNodeId];
+  if (!supportsNodeMotionFollowTarget(target)) return false;
+  if (target?.kind === "imported" && target.remap?.status === "unresolved") return false;
+  return true;
 }
 
 export function supportsNodeMotionPlayback(motion: NodeMotion): motion is BoundedNodeMotion {
@@ -419,10 +518,12 @@ export function getNodeMotionPropertyChannel(motion: NodeMotion): NodeMotionProp
   switch (motion.kind) {
     case "continuous-spin":
     case "fixed-rotation":
+    case "look-at":
       return "rotation";
     case "ping-pong-translation":
     case "one-way-translation":
     case "path":
+    case "follow":
       return "position";
     case "scale":
       return "scale";
@@ -666,7 +767,11 @@ function cloneNodeMotionTrigger(trigger: NodeMotionTrigger): NodeMotionTrigger {
 
 export function resolveNodeMotionTrigger(motion: NodeMotion): NodeMotionTrigger {
   if (motion.kind === "data-mapping") return { ...DEFAULT_NODE_MOTION_TRIGGER };
-  return motion.trigger ? cloneNodeMotionTrigger(motion.trigger) : { ...DEFAULT_NODE_MOTION_TRIGGER };
+  if (motion.trigger) return cloneNodeMotionTrigger(motion.trigger);
+  if (isTargetConstraintMotion(motion)) {
+    return { kind: "scene-load" };
+  }
+  return { ...DEFAULT_NODE_MOTION_TRIGGER };
 }
 
 function clonePathWaypoints(waypoints: readonly PathWaypoint[]): PathWaypoint[] {
@@ -678,6 +783,19 @@ export function cloneNodeMotion(motion: NodeMotion): NodeMotion {
     return { ...motion };
   }
   const trigger = motion.trigger ? cloneNodeMotionTrigger(motion.trigger) : undefined;
+  if (motion.kind === "follow") {
+    return {
+      ...motion,
+      offset: [motion.offset[0], motion.offset[1], motion.offset[2]],
+      ...(trigger ? { trigger } : {})
+    };
+  }
+  if (motion.kind === "look-at") {
+    return {
+      ...motion,
+      ...(trigger ? { trigger } : {})
+    };
+  }
   if (motion.kind === "path") {
     const playback = motion.playback ? { ...motion.playback } : undefined;
     return {
@@ -719,12 +837,15 @@ export function remapNodeMotionTriggerTarget(
   motion: NodeMotion,
   idMap: Readonly<Record<string, string>>
 ): NodeMotion {
-  const cloned = cloneNodeMotion(motion);
+  let cloned = cloneNodeMotion(motion);
   if (cloned.kind === "data-mapping") {
     if (cloned.sourceNodeId && idMap[cloned.sourceNodeId]) {
       return { ...cloned, sourceNodeId: idMap[cloned.sourceNodeId] };
     }
     return cloned;
+  }
+  if (isTargetConstraintMotion(cloned) && cloned.targetNodeId && idMap[cloned.targetNodeId]) {
+    cloned = { ...cloned, targetNodeId: idMap[cloned.targetNodeId] };
   }
   if (cloned.trigger?.kind === "click" && cloned.trigger.targetNodeId && idMap[cloned.trigger.targetNodeId]) {
     return {
@@ -799,6 +920,22 @@ export function isNodeMotionPathTimingMode(value: unknown): value is NodeMotionP
 
 export function isNodeMotionPathForwardAxis(value: unknown): value is NodeMotionPathForwardAxis {
   return NODE_MOTION_PATH_FORWARD_AXES.some((axis) => axis === value);
+}
+
+export function isNodeMotionFollowAxes(value: unknown): value is NodeMotionFollowAxes {
+  return NODE_MOTION_FOLLOW_AXES.some((axes) => axes === value);
+}
+
+export function isNodeMotionLookAtAxis(value: unknown): value is NodeMotionLookAtAxis {
+  return NODE_MOTION_LOOK_AT_AXES.some((axis) => axis === value);
+}
+
+export function isNodeMotionDamping(value: unknown): value is number {
+  return typeof value === "number" && Number.isFinite(value) && value >= 0;
+}
+
+export function isFollowOffset(value: unknown): value is FollowOffset {
+  return isVector(value, 3);
 }
 
 export function isNodeMotionPathProgress(value: unknown): value is number {
@@ -1048,6 +1185,25 @@ export function isNodeMotion(value: unknown): value is NodeMotion {
       ]);
   }
   if ("trigger" in value && !isNodeMotionTrigger(value.trigger)) return false;
+  if (value.kind === "follow") {
+    if ("targetNodeId" in value && (typeof value.targetNodeId !== "string" || value.targetNodeId.trim().length === 0)) {
+      return false;
+    }
+    return isNodeMotionFollowAxes(value.axes) &&
+      isFollowOffset(value.offset) &&
+      isNodeMotionDamping(value.damping) &&
+      hasOnlyKeys(value, ["id", "kind", "targetNodeId", "axes", "offset", "damping", "trigger"]);
+  }
+  if (value.kind === "look-at") {
+    if ("targetNodeId" in value && (typeof value.targetNodeId !== "string" || value.targetNodeId.trim().length === 0)) {
+      return false;
+    }
+    if ("forwardAxis" in value && !isNodeMotionPathForwardAxis(value.forwardAxis)) return false;
+    return isNodeMotionLookAtAxis(value.axis) &&
+      isCompatibleLookAtForwardAxis(value.axis, value.forwardAxis as NodeMotionPathForwardAxis | undefined) &&
+      isNodeMotionDamping(value.damping) &&
+      hasOnlyKeys(value, ["id", "kind", "targetNodeId", "axis", "forwardAxis", "damping", "trigger"]);
+  }
   if (value.kind === "path") {
     if ("playback" in value && !isNodeMotionPlayback(value.playback)) return false;
     if ("forwardAxis" in value && !isNodeMotionPathForwardAxis(value.forwardAxis)) return false;
@@ -1194,6 +1350,22 @@ export function areNodeMotionsEqual(left: NodeMotion | undefined, right: NodeMot
   }
   if (right.kind === "data-mapping") return false;
   if (!areNodeMotionTriggersEqual(left.trigger, right.trigger)) return false;
+  if (left.kind === "follow") {
+    return right.kind === "follow" &&
+      left.targetNodeId === right.targetNodeId &&
+      left.axes === right.axes &&
+      left.offset[0] === right.offset[0] &&
+      left.offset[1] === right.offset[1] &&
+      left.offset[2] === right.offset[2] &&
+      left.damping === right.damping;
+  }
+  if (left.kind === "look-at") {
+    return right.kind === "look-at" &&
+      left.targetNodeId === right.targetNodeId &&
+      left.axis === right.axis &&
+      left.forwardAxis === right.forwardAxis &&
+      left.damping === right.damping;
+  }
   if (left.kind === "path") {
     return right.kind === "path" &&
       arePathWaypointsEqual(left.waypoints, right.waypoints) &&
@@ -1226,7 +1398,14 @@ export function areNodeMotionsEqual(left: NodeMotion | undefined, right: NodeMot
       left.easing === right.easing &&
       areNodeMotionPlaybacksEqual(left.playback, right.playback);
   }
-  if (right.kind === "path" || right.kind === "material-transition" || right.kind === "scale" || left.axis !== right.axis) return false;
+  if (
+    right.kind === "follow" ||
+    right.kind === "look-at" ||
+    right.kind === "path" ||
+    right.kind === "material-transition" ||
+    right.kind === "scale" ||
+    left.axis !== right.axis
+  ) return false;
   if (left.kind === "continuous-spin") {
     return right.kind === "continuous-spin" && left.degreesPerSecond === right.degreesPerSecond;
   }

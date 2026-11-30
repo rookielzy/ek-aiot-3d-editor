@@ -1,6 +1,6 @@
 import { useId, useLayoutEffect, useState } from "react";
 import {
-  addPathMotionWaypoint, buildNodeMotionFields, createNodeMotionForNode, getAvailableNodeMotionKindActions, getNodeMotionDataProblemKey, getNodeMotionFieldProblemKey, getNodeMotions, getNodeMotionTitleKey, isNodeMotionPathMissing, isNodeMotionTriggerTargetMissing, removePathMotionWaypoint, resolveNodeMotionPreviewStates, updateNodeMotionField, updatePathMotionWaypoint,
+  addPathMotionWaypoint, buildNodeMotionFields, createNodeMotionForNode, getAvailableNodeMotionKindActions, getNodeMotionDataProblemKey, getNodeMotionFieldProblemKey, getNodeMotions, getNodeMotionTitleKey, isNodeMotionPathMissing, isNodeMotionTargetMissing, isNodeMotionTriggerTargetMissing, removePathMotionWaypoint, resolveNodeMotionPreviewStates, updateNodeMotionField, updatePathMotionWaypoint,
   type Editor, type EditorRuntime, type NodeMotion, type NodeMotionFieldId, type NodeMotionKind, type NodeMotionPreviewState, type SceneSnapshot
 } from "@ek-aiot/3d-editor-core";
 import { InspectorFieldControl } from "./InspectorFieldControl";
@@ -97,6 +97,7 @@ export function NodeMotionInspector({ editor, snapshot, runtime, nodeId, motions
             const waypointError = invalidWaypoint?.index === index ? invalidWaypoint : null;
             const dataProblemKey = getNodeMotionDataProblemKey(snapshot, nodeId, motion);
             const pathMissing = isNodeMotionPathMissing(snapshot, nodeId, motion);
+            const targetMissing = isNodeMotionTargetMissing(snapshot, nodeId, motion);
             return (
               <article key={motion.id ?? `${index}:${motion.kind}`} className="ek-motion-item" data-motion-index={index}>
                 <header className="ek-inspector-section__header">
@@ -109,7 +110,7 @@ export function NodeMotionInspector({ editor, snapshot, runtime, nodeId, motions
                       <InspectorFieldControl field={field} i18n={i18n} invalid={fieldError === field.id}
                         descriptionId={fieldError === field.id ? `${problemId}-${index}` : undefined}
                         onCommit={(value) => commit(index, field.id, value)}
-                        onReset={() => setInvalidTarget((prev) => prev?.index === index ? null : prev)} />
+                        onReset={() => setInvalidTarget((prev) => prev?.index === index && prev.field === field.id ? null : prev)} />
                       {fieldError === field.id ? (
                         <small className="ek-inspector-field-problem" id={`${problemId}-${index}`} role="alert">
                           {i18n.t(getNodeMotionFieldProblemKey(field.id, motion))}
@@ -171,7 +172,7 @@ export function NodeMotionInspector({ editor, snapshot, runtime, nodeId, motions
                     {i18n.t("inspector.motion.remove")}
                   </button>
                 </div>
-                {!playing && itemState !== "ready" && !(itemState === "path-missing" && pathMissing) ? (
+                {!playing && itemState !== "ready" && !(itemState === "path-missing" && pathMissing) && !(itemState === "target-missing" && targetMissing) ? (
                   <p className="ek-inspector-warning" role="status">{i18n.t(`inspector.motion.${itemState}`)}</p>
                 ) : null}
                 {isNodeMotionTriggerTargetMissing(snapshot, motion) ? (
@@ -179,6 +180,9 @@ export function NodeMotionInspector({ editor, snapshot, runtime, nodeId, motions
                 ) : null}
                 {pathMissing ? (
                   <p className="ek-inspector-warning" role="status">{i18n.t("inspector.motion.path-missing")}</p>
+                ) : null}
+                {targetMissing ? (
+                  <p className="ek-inspector-warning" role="status">{i18n.t("inspector.motion.target-missing")}</p>
                 ) : null}
                 {dataProblemKey ? (
                   <p className="ek-inspector-warning" role="status">{i18n.t(dataProblemKey)}</p>

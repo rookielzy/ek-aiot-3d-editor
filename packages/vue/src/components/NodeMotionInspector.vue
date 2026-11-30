@@ -10,7 +10,7 @@
             <span>{{ renderFieldLabel(i18n, field) }}</span>
             <InspectorFieldControl :field="field" :i18n="i18n" :invalid="item.invalidField === field.id"
               :description-id="item.invalidField === field.id ? `${problemId}-${index}` : undefined"
-              :on-commit="(value) => commit(index, field.id, value)" @cancel="clearInvalid(index)" />
+              :on-commit="(value) => commit(index, field.id, value)" @cancel="clearInvalid(index, field.id)" />
             <small v-if="item.invalidField === field.id" :id="`${problemId}-${index}`" class="ek-inspector-field-problem" role="alert">
               {{ i18n.t(getNodeMotionFieldProblemKey(field.id, item.motion)) }}
             </small>
@@ -59,7 +59,7 @@
             {{ i18n.t("inspector.motion.remove") }}
           </button>
         </div>
-        <p v-if="!playing && item.itemState !== 'ready' && !(item.itemState === 'path-missing' && item.pathMissing)" class="ek-inspector-warning" role="status">
+        <p v-if="!playing && item.itemState !== 'ready' && !(item.itemState === 'path-missing' && item.pathMissing) && !(item.itemState === 'target-missing' && item.targetMissing)" class="ek-inspector-warning" role="status">
           {{ i18n.t(`inspector.motion.${item.itemState}`) }}
         </p>
         <p v-if="item.triggerTargetMissing" class="ek-inspector-warning" role="status">
@@ -67,6 +67,9 @@
         </p>
         <p v-if="item.pathMissing" class="ek-inspector-warning" role="status">
           {{ i18n.t("inspector.motion.path-missing") }}
+        </p>
+        <p v-if="item.targetMissing" class="ek-inspector-warning" role="status">
+          {{ i18n.t("inspector.motion.target-missing") }}
         </p>
         <p v-if="item.dataProblemKey" class="ek-inspector-warning" role="status">
           {{ i18n.t(item.dataProblemKey) }}
@@ -91,7 +94,7 @@
 <script setup lang="ts">
 import { computed, ref, useId, watch } from "vue";
 import {
-  addPathMotionWaypoint, buildNodeMotionFields, createNodeMotionForNode, getAvailableNodeMotionKindActions, getNodeMotionDataProblemKey, getNodeMotionFieldProblemKey, getNodeMotions, getNodeMotionTitleKey, isNodeMotionPathMissing, isNodeMotionTriggerTargetMissing, removePathMotionWaypoint, resolveNodeMotionPreviewStates, updateNodeMotionField, updatePathMotionWaypoint,
+  addPathMotionWaypoint, buildNodeMotionFields, createNodeMotionForNode, getAvailableNodeMotionKindActions, getNodeMotionDataProblemKey, getNodeMotionFieldProblemKey, getNodeMotions, getNodeMotionTitleKey, isNodeMotionPathMissing, isNodeMotionTargetMissing, isNodeMotionTriggerTargetMissing, removePathMotionWaypoint, resolveNodeMotionPreviewStates, updateNodeMotionField, updatePathMotionWaypoint,
   type Editor, type EditorRuntime, type NodeMotion, type NodeMotionFieldId, type NodeMotionKind, type NodeMotionPreviewState, type SceneSnapshot
 } from "@ek-aiot/3d-editor-core";
 import InspectorFieldControl from "./InspectorFieldControl.vue";
@@ -132,6 +135,7 @@ const items = computed(() => {
       invalidWaypoint: invalidWaypoint.value?.index === index ? invalidWaypoint.value : null,
       triggerTargetMissing: isNodeMotionTriggerTargetMissing(props.snapshot, motion),
       pathMissing: isNodeMotionPathMissing(props.snapshot, props.nodeId, motion),
+      targetMissing: isNodeMotionTargetMissing(props.snapshot, props.nodeId, motion),
       dataProblemKey: getNodeMotionDataProblemKey(props.snapshot, props.nodeId, motion),
       fields: buildNodeMotionFields(motion, currentPlaying ? "playing" : itemState, { snapshot: props.snapshot, nodeId: props.nodeId })
     };
@@ -141,8 +145,8 @@ watch(() => props.runtime, (runtime, _previous, onCleanup) => {
   onCleanup(() => runtime?.stopNodeMotionPreview?.());
 }, { immediate: true });
 
-function clearInvalid(index: number) {
-  if (invalidTarget.value?.index === index) {
+function clearInvalid(index: number, field: NodeMotionFieldId) {
+  if (invalidTarget.value?.index === index && invalidTarget.value.field === field) {
     invalidTarget.value = null;
   }
 }

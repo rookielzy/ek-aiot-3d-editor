@@ -964,6 +964,7 @@ describe("core public API", () => {
     expect(NODE_MOTION_DATA_OPERATORS).toContain("gt");
     expect(NODE_MOTION_DATA_MAPPING_PROPERTIES).toEqual(["rotation", "position", "path-progress"]);
     expect(DATA_CONFIG_PROBLEM_CODES).toContain("config-motion-path-missing");
+    expect(DATA_CONFIG_PROBLEM_CODES).toContain("config-motion-target-missing");
     expect(evaluateNodeMotionDataMapping(mapping, 42)).toBeCloseTo(37.8, 5);
     expect(evaluateNodeMotionDataCondition(trigger, 85)).toBe(true);
     expect(inspection?.status).toBe("binding-missing");

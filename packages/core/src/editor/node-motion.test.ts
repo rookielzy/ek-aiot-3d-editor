@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { BoxGeometry, Color, Mesh, MeshBasicMaterial, MeshStandardMaterial, Vector3 } from "three";
 import { GLTFLoader } from "three/examples/jsm/loaders/GLTFLoader.js";
-import { AssetResolverBridge, attachGlbImportManifestMetadata, buildDataConfigProblems, buildNodeMotionFields, buildSaveDataConnectionCommand, buildSaveDataObjectBindingCommand, buildSaveDataQueryCommand, buildWorkbenchModel, computePathMotionLength, createDefaultDataQueryUpdatePolicy, createEditor, createGlbImportManifest, createNodeMotionForNode, DEFAULT_DATA_MAPPING_MOTION, DEFAULT_PATH_MOTION, DEFAULT_SCALE_MOTION, evaluateNodeMotionDataCondition, evaluateNodeMotionDataMapping, evaluatePathMotionSample, getNodeMotionPropertyChannel, getNodeMotionPropertyChannels, getNodeMotions, isNodeMotionTriggerTargetMissing, NODE_MOTION_DATA_MAPPING_PROPERTIES, NODE_MOTION_DATA_OPERATORS, NODE_MOTION_EASINGS, NODE_MOTION_PATH_FORWARD_AXES, NODE_MOTION_PATH_TIMING_MODES, NODE_MOTION_SCALE_ORIGINS, NODE_MOTION_TRIGGER_KINDS, resolveNodeMotionPathTarget, resolvePathMotionDurationSeconds, supportsNodeScaleMotion, updateNodeMotionField, validateSceneSnapshot, type DataMappingMotion, type DataRequestExecutor, type DataResponseDescriptor, type Editor, type NodeMotion, type NodeMotionDataConditionTrigger, type PathMotion, type ScaleMotion } from "../index";
+import { AssetResolverBridge, attachGlbImportManifestMetadata, buildDataConfigProblems, buildNodeMotionFields, buildSaveDataConnectionCommand, buildSaveDataObjectBindingCommand, buildSaveDataQueryCommand, buildWorkbenchModel, computePathMotionLength, createDefaultDataQueryUpdatePolicy, createEditor, createGlbImportManifest, createNodeMotionForNode, DEFAULT_DATA_MAPPING_MOTION, DEFAULT_FOLLOW_MOTION, DEFAULT_LOOK_AT_MOTION, DEFAULT_PATH_MOTION, DEFAULT_SCALE_MOTION, evaluateNodeMotionDataCondition, evaluateNodeMotionDataMapping, evaluatePathMotionSample, getNodeMotionPropertyChannel, getNodeMotionPropertyChannels, getNodeMotions, isNodeMotionFollowTargetResolved, isNodeMotionTargetMissing, isNodeMotionTriggerTargetMissing, NODE_MOTION_DATA_MAPPING_PROPERTIES, NODE_MOTION_DATA_OPERATORS, NODE_MOTION_EASINGS, NODE_MOTION_FOLLOW_AXES, NODE_MOTION_LOOK_AT_AXES, NODE_MOTION_PATH_FORWARD_AXES, NODE_MOTION_PATH_TIMING_MODES, NODE_MOTION_SCALE_ORIGINS, NODE_MOTION_TRIGGER_KINDS, resolveNodeMotionPathTarget, resolveNodeMotionTrigger, resolvePathMotionDurationSeconds, supportsNodeScaleMotion, updateNodeMotionField, validateSceneSnapshot, type DataMappingMotion, type DataRequestExecutor, type DataResponseDescriptor, type Editor, type FollowMotion, type LookAtMotion, type NodeMotion, type NodeMotionDataConditionTrigger, type PathMotion, type ScaleMotion } from "../index";
 
 describe("node motion authoring", () => {
   it("commits, validates, copies, removes, and restores motion through Editor", () => {
@@ -3709,6 +3709,737 @@ describe("device data motion authoring, evaluation, and diagnostics", () => {
       expect(forwardDir().x).toBeCloseTo(0, 2);
       expect(forwardDir().z).toBeCloseTo(1, 2);
       editor.getDataService!().stopPreview();
+    } finally {
+      editor.dispose();
+    }
+  });
+
+  it("validates, persists, undoes, duplicates, and diagnoses follow and look-at motions", () => {
+    expect(NODE_MOTION_FOLLOW_AXES).toEqual(["xyz", "xz", "xy", "yz", "x", "y", "z"]);
+    expect(NODE_MOTION_LOOK_AT_AXES).toEqual(["all", "y", "x", "z"]);
+
+    const follow: FollowMotion = {
+      id: "marker-follow",
+      kind: "follow",
+      targetNodeId: "agv",
+      axes: "xz",
+      offset: [0.5, 2, -1],
+      damping: 0.25
+    };
+    const lookAt: LookAtMotion = {
+      id: "detector-look",
+      kind: "look-at",
+      targetNodeId: "agv",
+      axis: "y",
+      forwardAxis: "+z",
+      damping: 0.15
+    };
+
+    expect(getNodeMotionPropertyChannel(follow)).toBe("position");
+    expect(getNodeMotionPropertyChannels(follow)).toEqual(["position"]);
+    expect(getNodeMotionPropertyChannel(lookAt)).toBe("rotation");
+    expect(getNodeMotionPropertyChannels(lookAt)).toEqual(["rotation"]);
+    expect(resolveNodeMotionTrigger(follow)).toEqual({ kind: "scene-load" });
+    expect(resolveNodeMotionTrigger(lookAt)).toEqual({ kind: "scene-load" });
+
+    const editor = createEditor();
+    try {
+      expect(editor.dispatch({
+        type: "import-glb",
+        objectId: "agv",
+        name: "AGV",
+        asset: { id: "agv-asset" }
+      }).ok).toBe(true);
+      expect(editor.dispatch({
+        type: "import-glb",
+        objectId: "marker",
+        name: "Marker",
+        asset: { id: "marker-asset" }
+      }).ok).toBe(true);
+
+      // Reject self-targeting and unknown new target in command
+      expect(editor.dispatch({
+        type: "set-node-motions",
+        nodeId: "marker",
+        motions: [{ ...follow, targetNodeId: "marker" }]
+      }).ok).toBe(false);
+      expect(editor.dispatch({
+        type: "set-node-motions",
+        nodeId: "marker",
+        motions: [{ ...follow, targetNodeId: "non-existent" }]
+      }).ok).toBe(false);
+
+      expect(editor.dispatch({
+        type: "set-node-motions",
+        nodeId: "marker",
+        motions: [follow, lookAt]
+      }).ok).toBe(true);
+
+      const snapshot = editor.getSnapshot();
+      expect(validateSceneSnapshot(snapshot).ok).toBe(true);
+      expect(getNodeMotions(snapshot.nodes.marker)).toEqual([follow, lookAt]);
+      expect(isNodeMotionFollowTargetResolved(snapshot, "marker", "agv")).toBe(true);
+      expect(isNodeMotionTargetMissing(snapshot, "marker", follow)).toBe(false);
+      expect(buildDataConfigProblems(snapshot)).toEqual([]);
+
+      // Mutating caller offset array does not mutate snapshot
+      follow.offset[0] = 999;
+      expect((getNodeMotions(editor.getSnapshot().nodes.marker)[0] as FollowMotion).offset).toEqual([0.5, 2, -1]);
+
+      // Reject invalid follow/look-at motions in snapshot validation
+      const invalidCases: unknown[] = [
+        { ...DEFAULT_FOLLOW_MOTION, axes: "invalid" },
+        { ...DEFAULT_FOLLOW_MOTION, offset: [0, Number.NaN, 0] },
+        { ...DEFAULT_FOLLOW_MOTION, offset: [0, 1] },
+        { ...DEFAULT_FOLLOW_MOTION, damping: -0.1 },
+        { ...DEFAULT_FOLLOW_MOTION, targetNodeId: "" },
+        { ...DEFAULT_LOOK_AT_MOTION, axis: "xz" },
+        { ...DEFAULT_LOOK_AT_MOTION, axis: "z", forwardAxis: "+z" },
+        { ...DEFAULT_LOOK_AT_MOTION, axis: "x", forwardAxis: "-x" },
+        { ...DEFAULT_LOOK_AT_MOTION, forwardAxis: "+y" },
+        { ...DEFAULT_LOOK_AT_MOTION, damping: -1 },
+        { ...DEFAULT_LOOK_AT_MOTION, targetNodeId: "   " }
+      ];
+      for (const bad of invalidCases) {
+        const candidate = structuredClone(editor.getSnapshot());
+        (candidate.nodes.marker as Extract<typeof candidate.nodes.marker, { kind: "object" }>).motions = [bad as NodeMotion];
+        expect(validateSceneSnapshot(candidate).ok).toBe(false);
+      }
+
+      // Switching look-at axis to "z" auto-adjusts collinear "+z" forwardAxis to "+x" and filters options
+      const switchedToZ = updateNodeMotionField(lookAt, "motion.lookAtAxis", "z", { nodeId: "marker", snapshot }) as LookAtMotion;
+      expect(switchedToZ).toMatchObject({ kind: "look-at", axis: "z", forwardAxis: "+x" });
+      expect(updateNodeMotionField(switchedToZ, "motion.forwardAxis", "+z", { nodeId: "marker", snapshot })).toBeNull();
+      const zFields = buildNodeMotionFields(switchedToZ, "ready", { nodeId: "marker", snapshot });
+      const forwardField = zFields.find((f) => f.id === "motion.forwardAxis");
+      expect(forwardField && "options" in forwardField ? forwardField.options?.map((o) => o.value) : []).toEqual(["+x", "-x"]);
+
+      // Duplicating both AGV and Marker together remaps targetNodeId to the duplicated AGV
+      expect(editor.dispatch({ type: "duplicate-objects", objectIds: ["agv", "marker"] }).ok).toBe(true);
+      const dupNodes = Object.values(editor.getSnapshot().nodes).filter(
+        (n) => n.kind === "object" && n.id !== "agv" && n.id !== "marker"
+      );
+      const dupAgv = dupNodes.find((n) => n.name.includes("AGV"));
+      const dupMarker = dupNodes.find((n) => n.name.includes("Marker"));
+      expect(dupAgv).toBeTruthy();
+      expect(dupMarker).toBeTruthy();
+      expect((getNodeMotions(dupMarker)[0] as FollowMotion).targetNodeId).toBe(dupAgv!.id);
+      expect((getNodeMotions(dupMarker)[1] as LookAtMotion).targetNodeId).toBe(dupAgv!.id);
+      expect(editor.undo().ok).toBe(true);
+
+      // Deleting the target preserves the saved reference and surfaces config-motion-target-missing
+      expect(editor.dispatch({ type: "delete-nodes", nodeIds: ["agv"] }).ok).toBe(true);
+      const afterDelete = editor.getSnapshot();
+      expect((getNodeMotions(afterDelete.nodes.marker)[0] as FollowMotion).targetNodeId).toBe("agv");
+      expect(isNodeMotionTargetMissing(afterDelete, "marker", getNodeMotions(afterDelete.nodes.marker)[0])).toBe(true);
+      expect(buildDataConfigProblems(afterDelete).map((problem) => problem.code)).toEqual([
+        "config-motion-target-missing",
+        "config-motion-target-missing"
+      ]);
+      expect(buildWorkbenchModel(afterDelete).problems.items.filter((p) => p.code === "config-motion-target-missing")).toHaveLength(2);
+
+      // Editing damping while target is temporarily missing preserves the reference
+      expect(editor.dispatch({
+        type: "set-node-motions",
+        nodeId: "marker",
+        motions: [{ ...(getNodeMotions(afterDelete.nodes.marker)[0] as FollowMotion), damping: 0.5 }, lookAt]
+      }).ok).toBe(true);
+
+      // Restoring target via undo clears the problem and makes the reference valid again
+      expect(editor.undo().ok).toBe(true);
+      expect(editor.undo().ok).toBe(true);
+      expect(buildDataConfigProblems(editor.getSnapshot())).toEqual([]);
+      expect(isNodeMotionTargetMissing(editor.getSnapshot(), "marker", getNodeMotions(editor.getSnapshot().nodes.marker)[0])).toBe(false);
+    } finally {
+      editor.dispose();
+    }
+  });
+
+  it("tracks a moving target with follow axes/offset/damping and look-at axis constraints in preview and presentation", async () => {
+    const glb = encodeGlb({
+      asset: { version: "2.0" },
+      scene: 0,
+      scenes: [{ nodes: [0] }],
+      nodes: [{ name: "Unit" }]
+    });
+    const editor = createEditor();
+    try {
+      for (const [objectId, name, position] of [
+        ["agv", "AGV", [0, 0, 0]],
+        ["marker-xz", "MarkerXZ", [0, 1.5, 0]],
+        ["marker-smooth", "MarkerSmooth", [0, 0, 0]],
+        ["detector-y", "DetectorY", [0, 0, 0]],
+        ["detector-free", "DetectorFree", [0, 0, 0]],
+        ["detector-x", "DetectorX", [0, 0, 0]]
+      ] as const) {
+        expect(editor.dispatch({
+          type: "import-glb",
+          objectId,
+          name,
+          asset: { id: `${objectId}-asset` },
+          transform: { position: [...position], rotation: [0, 0, 0], scale: [1, 1, 1] }
+        }).ok).toBe(true);
+      }
+
+      // AGV moves in 3D from (0,0,0) to (4,2,4) over 2 seconds on presentation enter
+      expect(editor.dispatch({
+        type: "set-node-motion",
+        nodeId: "agv",
+        motion: {
+          id: "agv-route",
+          kind: "path",
+          waypoints: [[0, 0, 0], [4, 2, 4]],
+          startProgress: 0,
+          endProgress: 1,
+          timingMode: "duration",
+          durationSeconds: 2,
+          speed: 2,
+          orientToPath: false,
+          easing: "linear",
+          playback: { mode: "once", delaySeconds: 0, endBehavior: "hold" },
+          trigger: { kind: "scene-load" }
+        }
+      }).ok).toBe(true);
+
+      // XZ-constrained marker keeps base Y=1.5 while tracking AGV X and Z with offset [1, 99, -0.5]
+      expect(editor.dispatch({
+        type: "set-node-motion",
+        nodeId: "marker-xz",
+        motion: {
+          kind: "follow",
+          targetNodeId: "agv",
+          axes: "xz",
+          offset: [1, 99, -0.5],
+          damping: 0
+        }
+      }).ok).toBe(true);
+
+      // Smooth 3D marker tracks AGV with offset [0, 2, 0] and damping 0.5s
+      expect(editor.dispatch({
+        type: "set-node-motion",
+        nodeId: "marker-smooth",
+        motion: {
+          kind: "follow",
+          targetNodeId: "agv",
+          axes: "xyz",
+          offset: [0, 2, 0],
+          damping: 0.5
+        }
+      }).ok).toBe(true);
+
+      // Y-only detector pans horizontally (zero pitch/roll)
+      expect(editor.dispatch({
+        type: "set-node-motion",
+        nodeId: "detector-y",
+        motion: {
+          kind: "look-at",
+          targetNodeId: "agv",
+          axis: "y",
+          forwardAxis: "+z",
+          damping: 0
+        }
+      }).ok).toBe(true);
+
+      // Free 3D detector aims directly at AGV in 3D
+      expect(editor.dispatch({
+        type: "set-node-motion",
+        nodeId: "detector-free",
+        motion: {
+          kind: "look-at",
+          targetNodeId: "agv",
+          axis: "all",
+          forwardAxis: "+z",
+          damping: 0
+        }
+      }).ok).toBe(true);
+
+      // X-only detector tilts only around X in the Y-Z plane
+      expect(editor.dispatch({
+        type: "set-node-motion",
+        nodeId: "detector-x",
+        motion: {
+          kind: "look-at",
+          targetNodeId: "agv",
+          axis: "x",
+          forwardAxis: "+z",
+          damping: 0
+        }
+      }).ok).toBe(true);
+
+      const harness = createMotionRuntimeHarness(glb, "memory://unit.glb");
+      const runtime = harness.mount(editor);
+      await runtime.project();
+      harness.frame(0);
+
+      // Edit preview moves marker-xz immediately to target + offset (keeping base Y=1.5), and restores on stop
+      expect(editor.dispatch({ type: "select-node", nodeId: "marker-xz" }).ok).toBe(true);
+      await runtime.project();
+      harness.frame(10);
+      expect(runtime.getNodeMotionPreviewState!("marker-xz", 0)).toBe("ready");
+      expect(runtime.startNodeMotionPreview!("marker-xz", 0)).toBe(true);
+      harness.frame(20);
+      const markerXzObj = runtime.getNodeTarget("marker-xz")!;
+      expect(markerXzObj.position.x).toBeCloseTo(1, 3);
+      expect(markerXzObj.position.y).toBeCloseTo(1.5, 3);
+      expect(markerXzObj.position.z).toBeCloseTo(-0.5, 3);
+      runtime.stopNodeMotionPreview!();
+      expect(markerXzObj.position.toArray()).toEqual([0, 1.5, 0]);
+      harness.frame(30);
+
+      // Presentation mode: AGV moves along path; markers & detectors track it on the same frame
+      runtime.setPresentationMode!(true);
+      harness.frame(100);
+      harness.frame(1100); // AGV is halfway at (2, 1, 2)
+      const agvObj = runtime.getNodeTarget("agv")!;
+      expect(agvObj.position.x).toBeCloseTo(2, 3);
+      expect(agvObj.position.y).toBeCloseTo(1, 3);
+      expect(agvObj.position.z).toBeCloseTo(2, 3);
+
+      // MarkerXZ keeps base Y=1.5 and tracks AGV X/Z with offset [1, *, -0.5] on the exact same frame
+      expect(markerXzObj.position.x).toBeCloseTo(3, 3);
+      expect(markerXzObj.position.y).toBeCloseTo(1.5, 3);
+      expect(markerXzObj.position.z).toBeCloseTo(1.5, 3);
+
+      // MarkerSmooth lags smoothly behind desired (2, 3, 2) due to damping=0.5
+      const markerSmoothObj = runtime.getNodeTarget("marker-smooth")!;
+      expect(markerSmoothObj.position.x).toBeGreaterThan(0.5);
+      expect(markerSmoothObj.position.x).toBeLessThan(2);
+      expect(markerSmoothObj.position.y).toBeGreaterThan(1);
+      expect(markerSmoothObj.position.y).toBeLessThan(3);
+
+      // Advance to t=2100 (AGV reaches (4, 2, 4))
+      harness.frame(2100);
+      expect(agvObj.position.x).toBeCloseTo(4, 3);
+      expect(agvObj.position.y).toBeCloseTo(2, 3);
+      expect(agvObj.position.z).toBeCloseTo(4, 3);
+      expect(markerXzObj.position.x).toBeCloseTo(5, 3);
+      expect(markerXzObj.position.y).toBeCloseTo(1.5, 3);
+      expect(markerXzObj.position.z).toBeCloseTo(3.5, 3);
+
+      // DetectorY forward (+Z) points horizontally along (sqrt(2)/2, 0, sqrt(2)/2) with Y=0
+      const detectorYForward = new Vector3(0, 0, 1).applyQuaternion(runtime.getNodeTarget("detector-y")!.quaternion);
+      expect(detectorYForward.x).toBeCloseTo(Math.SQRT1_2, 3);
+      expect(detectorYForward.y).toBeCloseTo(0, 3);
+      expect(detectorYForward.z).toBeCloseTo(Math.SQRT1_2, 3);
+
+      // DetectorFree forward (+Z) points directly at (4, 2, 4) normalized = (2/3, 1/3, 2/3)
+      const detectorFreeForward = new Vector3(0, 0, 1).applyQuaternion(runtime.getNodeTarget("detector-free")!.quaternion);
+      expect(detectorFreeForward.x).toBeCloseTo(4 / 6, 3);
+      expect(detectorFreeForward.y).toBeCloseTo(2 / 6, 3);
+      expect(detectorFreeForward.z).toBeCloseTo(4 / 6, 3);
+
+      // DetectorX forward (+Z) tilts only in the Y-Z plane toward (0, 2, 4) normalized
+      const detectorXForward = new Vector3(0, 0, 1).applyQuaternion(runtime.getNodeTarget("detector-x")!.quaternion);
+      const yzLen = Math.hypot(2, 4);
+      expect(detectorXForward.x).toBeCloseTo(0, 3);
+      expect(detectorXForward.y).toBeCloseTo(2 / yzLen, 3);
+      expect(detectorXForward.z).toBeCloseTo(4 / yzLen, 3);
+
+      // After AGV settles, smooth marker converges to (4, 4, 4)
+      harness.frame(6100);
+      expect(markerSmoothObj.position.x).toBeCloseTo(4, 2);
+      expect(markerSmoothObj.position.y).toBeCloseTo(4, 2);
+      expect(markerSmoothObj.position.z).toBeCloseTo(4, 2);
+
+      // Exiting presentation mode restores every node to its authored edit transform
+      runtime.setPresentationMode!(false);
+      expect(markerXzObj.position.toArray()).toEqual([0, 1.5, 0]);
+      expect(markerSmoothObj.position.toArray()).toEqual([0, 0, 0]);
+      expect(new Vector3(0, 0, 1).applyQuaternion(runtime.getNodeTarget("detector-y")!.quaternion).z).toBeCloseTo(1, 3);
+      expect(new Vector3(0, 0, 1).applyQuaternion(runtime.getNodeTarget("detector-free")!.quaternion).z).toBeCloseTo(1, 3);
+    } finally {
+      editor.dispose();
+    }
+  });
+
+  it("enforces property control for follow and look-at, round-trips through .ek3d, and recovers when target returns", async () => {
+    const glb = encodeGlb({
+      asset: { version: "2.0" },
+      scene: 0,
+      scenes: [{ nodes: [0] }],
+      nodes: [{ name: "Unit" }]
+    });
+    const payload = { items: [{ id: "mapped-01", value: 40 }] };
+    const executor: DataRequestExecutor = async (): Promise<DataResponseDescriptor> => ({
+      ok: true,
+      status: 200,
+      body: JSON.stringify(payload)
+    });
+    const editor = createEditor({ executor });
+    try {
+      for (const [objectId, name, position] of [
+        ["target", "Target", [5, 0, 0]],
+        ["tracker", "Tracker", [0, 0, 0]],
+        ["mapped", "MappedTracker", [0, 0, 0]]
+      ] as const) {
+        const imported = await editor.importGlbAsset({
+          objectId,
+          name,
+          asset: { id: `${objectId}-asset`, kind: "glb", label: `${objectId}.glb`, source: glb },
+          loader: { load: async () => (await new GLTFLoader().parseAsync(glb.buffer, "")).scene }
+        });
+        expect(imported.ok).toBe(true);
+        if (position[0] !== 0 || position[1] !== 0 || position[2] !== 0) {
+          expect(editor.dispatch({
+            type: "set-node-transform",
+            nodeId: objectId,
+            transform: { position: [...position], rotation: [0, 0, 0], scale: [1, 1, 1] }
+          }).ok).toBe(true);
+        }
+      }
+
+      // Tracker runs follow (position) + look-at (rotation) in parallel, plus a click-triggered fixed-rotation handoff
+      expect(editor.dispatch({
+        type: "set-node-motions",
+        nodeId: "tracker",
+        motions: [
+          {
+            id: "tracker-follow",
+            kind: "follow",
+            targetNodeId: "target",
+            axes: "xyz",
+            offset: [0, 2, 0],
+            damping: 0
+          },
+          {
+            id: "tracker-look",
+            kind: "look-at",
+            targetNodeId: "target",
+            axis: "y",
+            forwardAxis: "+z",
+            damping: 0
+          },
+          {
+            id: "tracker-override",
+            kind: "fixed-rotation",
+            axis: "y",
+            degrees: 180,
+            durationSeconds: 1,
+            easing: "linear",
+            playback: { mode: "once", delaySeconds: 0, endBehavior: "hold" },
+            trigger: { kind: "click" }
+          }
+        ]
+      }).ok).toBe(true);
+
+      // Bind real-time data mapping on "mapped" position -> real-time mapping wins over follow
+      const connCmd = buildSaveDataConnectionCommand(editor.getSnapshot(), {
+        id: "conn-1",
+        name: "API",
+        baseUrl: "https://api.example.test",
+        auth: { kind: "none" },
+        headers: {},
+        timeoutMs: 5000
+      });
+      expect(connCmd.ok).toBe(true);
+      expect(editor.dispatch(connCmd.ok ? connCmd.command : { type: "select-node", nodeId: null }).ok).toBe(true);
+      const queryCmd = buildSaveDataQueryCommand(editor.getSnapshot(), {
+        id: "query-1",
+        name: "Live",
+        connectionId: "conn-1",
+        path: "/live",
+        parameters: [],
+        mapping: {
+          mode: "array",
+          root: [{ kind: "key", key: "items" }],
+          identity: { kind: "path", path: [{ kind: "key", key: "id" }], valueType: "string" },
+          displayName: null,
+          observedAt: null,
+          sourceQuality: null,
+          properties: [{
+            key: "value",
+            label: "Value",
+            type: "number",
+            nullable: false,
+            unit: "",
+            source: [{ kind: "key", key: "value" }],
+            transform: { kind: "raw" },
+            range: null,
+            allowed: null
+          }]
+        },
+        updatePolicy: createDefaultDataQueryUpdatePolicy()
+      });
+      expect(queryCmd.ok).toBe(true);
+      expect(editor.dispatch(queryCmd.ok ? queryCmd.command : { type: "select-node", nodeId: null }).ok).toBe(true);
+      const bindingCmd = buildSaveDataObjectBindingCommand(editor.getSnapshot(), {
+        objectNodeId: "mapped",
+        queryId: "query-1",
+        deviceId: "mapped-01",
+        enabled: true,
+        details: [{ key: "value" }]
+      });
+      expect(bindingCmd.ok).toBe(true);
+      expect(editor.dispatch(bindingCmd.ok ? bindingCmd.command : { type: "select-node", nodeId: null }).ok).toBe(true);
+      expect(editor.dispatch({
+        type: "set-node-motions",
+        nodeId: "mapped",
+        motions: [
+          {
+            kind: "data-mapping",
+            propertyKey: "value",
+            property: "position",
+            axis: "x",
+            inputMin: 0,
+            inputMax: 100,
+            outputMin: 0,
+            outputMax: 10,
+            clamp: true
+          },
+          {
+            kind: "follow",
+            targetNodeId: "target",
+            axes: "xyz",
+            offset: [0, 3, 0],
+            damping: 0
+          }
+        ]
+      }).ok).toBe(true);
+
+      const harness = createMotionRuntimeHarness(glb, "memory://unit.glb");
+      const runtime = harness.mount(editor);
+      await runtime.project();
+      harness.frame(0);
+
+      runtime.setPresentationMode!(true);
+      await editor.getDataService!().refreshPreview();
+      harness.frame(10);
+
+      // Parallel follow + look-at on tracker: moves to (5, 2, 0)
+      const trackerObj = runtime.getNodeTarget("tracker")!;
+      expect(trackerObj.position.x).toBeCloseTo(5, 3);
+      expect(trackerObj.position.y).toBeCloseTo(2, 3);
+
+      // Real-time data mapping controls mapped.x = 4 (40/100 * 10); follow is blocked on position channel!
+      const mappedObj = runtime.getNodeTarget("mapped")!;
+      expect(mappedObj.position.x).toBeCloseTo(4, 3);
+      expect(mappedObj.position.y).toBeCloseTo(0, 3);
+
+      // Trigger fixed-rotation on tracker -> evicts look-at on rotation channel while follow keeps position channel!
+      expect(runtime.triggerPresentationNode!("tracker", "tracker-override")).toBe(true);
+      harness.frame(100);
+      harness.frame(1100);
+      expect(trackerObj.position.x).toBeCloseTo(5, 3);
+      expect(trackerObj.position.y).toBeCloseTo(2, 3);
+      const overriddenForward = new Vector3(0, 0, 1).applyQuaternion(trackerObj.quaternion);
+      expect(overriddenForward.z).toBeCloseTo(-1, 2);
+
+      runtime.setPresentationMode!(false);
+      editor.getDataService!().stopPreview();
+
+      // Missing target runtime state -> reports target-missing, blocks preview, and recovers when target is restored
+      expect(editor.dispatch({ type: "select-node", nodeId: "tracker" }).ok).toBe(true);
+      expect(editor.dispatch({ type: "delete-nodes", nodeIds: ["target"] }).ok).toBe(true);
+      await runtime.project();
+      expect(runtime.getNodeMotionPreviewState!("tracker", 0)).toBe("target-missing");
+      expect(runtime.getNodeMotionPreviewState!("tracker", 1)).toBe("target-missing");
+      expect(runtime.startNodeMotionPreview!("tracker", 0)).toBe(false);
+      expect(buildDataConfigProblems(editor.getSnapshot()).some((p) => p.code === "config-motion-target-missing")).toBe(true);
+
+      // Undo restores target -> preview state returns to ready
+      expect(editor.undo().ok).toBe(true);
+      await runtime.project();
+      expect(runtime.getNodeMotionPreviewState!("tracker", 0)).toBe("ready");
+      expect(runtime.getNodeMotionPreviewState!("tracker", 1)).toBe("ready");
+
+      // Export .ek3d and restore in a fresh editor -> target references survive and track immediately
+      const exported = editor.exportProject();
+      expect(exported.ok).toBe(true);
+      const restored = createEditor();
+      try {
+        expect(restored.importProject(new Uint8Array(exported.packageBytes!)).ok).toBe(true);
+        const restoredHarness = createMotionRuntimeHarness(glb, "memory://unit.glb");
+        const restoredRuntime = restoredHarness.mount(restored);
+        await restoredRuntime.project();
+        restoredHarness.frame(0);
+        restoredRuntime.setPresentationMode!(true);
+        restoredHarness.frame(10);
+        expect(restoredRuntime.getNodeTarget("tracker")!.position.x).toBeCloseTo(5, 3);
+        expect(restoredRuntime.getNodeTarget("tracker")!.position.y).toBeCloseTo(2, 3);
+      } finally {
+        restored.dispose();
+      }
+    } finally {
+      editor.dispose();
+    }
+  });
+
+  it("handles rotated parent space, look-at damping, path rotation yielding to look-at, and placeholder target diagnostics", async () => {
+    const glb = encodeGlb({
+      asset: { version: "2.0" },
+      scene: 0,
+      scenes: [{ nodes: [0] }],
+      nodes: [{ name: "Unit" }]
+    });
+    const editor = createEditor();
+    try {
+      expect(editor.dispatch({
+        type: "create-group",
+        nodeId: "mount-group",
+        name: "MountGroup",
+        transform: { position: [2, 0, 0], rotation: [0, Math.PI / 2, 0], scale: [1, 1, 1] }
+      }).ok).toBe(true);
+      expect(editor.dispatch({
+        type: "import-glb",
+        objectId: "target",
+        name: "Target",
+        asset: { id: "target-asset" },
+        transform: { position: [6, 0, 0], rotation: [0, 0, 0], scale: [1, 1, 1] }
+      }).ok).toBe(true);
+      expect(editor.dispatch({
+        type: "import-glb",
+        objectId: "child-marker",
+        name: "ChildMarker",
+        asset: { id: "marker-asset" },
+        parentId: "mount-group",
+        transform: { position: [0, 0, 0], rotation: [0, 0, 0], scale: [1, 1, 1] }
+      }).ok).toBe(true);
+      expect(editor.dispatch({
+        type: "import-glb",
+        objectId: "turret",
+        name: "Turret",
+        asset: { id: "turret-asset" },
+        transform: { position: [0, 0, 0], rotation: [0, 0, 0], scale: [1, 1, 1] }
+      }).ok).toBe(true);
+
+      // ChildMarker under rotated/translated MountGroup follows Target with offset [0, 1, 0]
+      expect(editor.dispatch({
+        type: "set-node-motion",
+        nodeId: "child-marker",
+        motion: {
+          kind: "follow",
+          targetNodeId: "target",
+          axes: "xyz",
+          offset: [0, 1, 0],
+          damping: 0
+        }
+      }).ok).toBe(true);
+
+      // Turret moves along a path with orientToPath=true, then yields rotation when look-at (with damping) triggers
+      expect(editor.dispatch({
+        type: "set-node-motions",
+        nodeId: "turret",
+        motions: [
+          {
+            id: "turret-path",
+            kind: "path",
+            waypoints: [[0, 0, 0], [0, 0, 6]],
+            startProgress: 0,
+            endProgress: 1,
+            timingMode: "duration",
+            durationSeconds: 2,
+            speed: 3,
+            orientToPath: true,
+            forwardAxis: "+z",
+            easing: "linear",
+            playback: { mode: "once", delaySeconds: 0, endBehavior: "hold" },
+            trigger: { kind: "scene-load" }
+          },
+          {
+            id: "turret-aim",
+            kind: "look-at",
+            targetNodeId: "target",
+            axis: "y",
+            forwardAxis: "+z",
+            damping: 0.4,
+            trigger: { kind: "click" }
+          }
+        ]
+      }).ok).toBe(true);
+
+      let allowTargetLoad = true;
+      const frames = new Map<number, FrameRequestCallback>();
+      let handle = 0;
+      const frame = (time: number) => {
+        expect(frames.size).toBe(1);
+        const pending = [...frames.values()][0]!;
+        frames.clear();
+        pending(time);
+      };
+      const runtime = editor.mountRuntime({
+        container: document.createElement("div"),
+        resolver: new AssetResolverBridge((asset) => {
+          if (asset.id === "target-asset" && !allowTargetLoad) {
+            return null;
+          }
+          return { uri: `memory://${asset.id}.glb` };
+        }),
+        loader: { load: async () => (await new GLTFLoader().parseAsync(glb.buffer, "")).scene },
+        rendererFactory: (container) => ({
+          domElement: container.ownerDocument.createElement("canvas"),
+          setSize() {}, render() {}, dispose() {}
+        }),
+        scheduleFrame: (callback) => {
+          frames.set(++handle, callback);
+          return handle;
+        },
+        cancelFrame: (id) => { frames.delete(id); }
+      });
+      await runtime.project();
+      // Start presentation immediately before any render pass so rotated/translated MountGroup
+      // world matrix must be refreshed by follow math on frame 0 (no stale parent matrix).
+      runtime.setPresentationMode!(true);
+      frame(0);
+      const childWorldFrame0 = runtime.getNodeTarget("child-marker")!.getWorldPosition(new Vector3());
+      expect(childWorldFrame0.x).toBeCloseTo(6, 3);
+      expect(childWorldFrame0.y).toBeCloseTo(1, 3);
+      expect(childWorldFrame0.z).toBeCloseTo(0, 3);
+      frame(1000); // Turret halfway along +Z at (0,0,3), ChildMarker world position matches Target + (0,1,0) = (6,1,0)
+
+      const childWorld = runtime.getNodeTarget("child-marker")!.getWorldPosition(new Vector3());
+      expect(childWorld.x).toBeCloseTo(6, 3);
+      expect(childWorld.y).toBeCloseTo(1, 3);
+      expect(childWorld.z).toBeCloseTo(0, 3);
+
+      const turretObj = runtime.getNodeTarget("turret")!;
+      expect(turretObj.position.z).toBeCloseTo(3, 3);
+
+      // Trigger look-at on Turret: path keeps position (advances to z=6), while look-at smoothly takes rotation!
+      expect(runtime.triggerPresentationNode!("turret", "turret-aim")).toBe(true);
+      frame(1100); // First frame of look-at with damping=0.4 (dt=0 -> smooth start, no teleport)
+      const fwdStart = new Vector3(0, 0, 1).applyQuaternion(turretObj.quaternion);
+      expect(fwdStart.z).toBeCloseTo(1, 2);
+
+      frame(1500); // dt=0.4s -> partially turned (~80° of ~127°) toward Target at (6,0,0), still has positive Z
+      const fwdMid = new Vector3(0, 0, 1).applyQuaternion(turretObj.quaternion);
+      expect(fwdMid.x).toBeGreaterThan(0.5);
+      expect(fwdMid.z).toBeGreaterThan(0.05);
+
+      frame(2000); // Turret reaches path end (0,0,6) while continuing to aim at (6,0,0)
+      expect(turretObj.position.z).toBeCloseTo(6, 3);
+      frame(6000); // Converged aiming from (0,0,6) toward (6,0,0) => direction (sqrt(2)/2, 0, -sqrt(2)/2)
+      const fwdEnd = new Vector3(0, 0, 1).applyQuaternion(turretObj.quaternion);
+      expect(fwdEnd.x).toBeCloseTo(Math.SQRT1_2, 2);
+      expect(fwdEnd.y).toBeCloseTo(0, 3);
+      expect(fwdEnd.z).toBeCloseTo(-Math.SQRT1_2, 2);
+
+      runtime.setPresentationMode!(false);
+
+      // When target's asset fails to load (runtime placeholder), preview state reports target-missing!
+      allowTargetLoad = false;
+      runtime.dispose();
+      const missingRuntime = editor.mountRuntime({
+        container: document.createElement("div"),
+        resolver: new AssetResolverBridge((asset) => {
+          if (asset.id === "target-asset" && !allowTargetLoad) {
+            return null;
+          }
+          return { uri: `memory://${asset.id}.glb` };
+        }),
+        loader: { load: async () => (await new GLTFLoader().parseAsync(glb.buffer, "")).scene },
+        rendererFactory: (container) => ({
+          domElement: container.ownerDocument.createElement("canvas"),
+          setSize() {}, render() {}, dispose() {}
+        }),
+        scheduleFrame: (callback) => {
+          frames.set(++handle, callback);
+          return handle;
+        },
+        cancelFrame: (id) => { frames.delete(id); }
+      });
+      await missingRuntime.project();
+      expect(missingRuntime.getNodeMotionPreviewState!("child-marker", 0)).toBe("target-missing");
+      expect(missingRuntime.getNodeMotionPreviewState!("turret", 1)).toBe("target-missing");
     } finally {
       editor.dispose();
     }

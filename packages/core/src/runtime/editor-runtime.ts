@@ -14,6 +14,8 @@ import {
   getNodeMotionPropertyChannel,
   getNodeMotionPropertyChannels,
   getNodeMotions,
+  isNodeMotionFollowTargetResolved,
+  isTargetConstraintMotion,
   resolveNodeMotionPathTarget,
   resolveNodeMotionPlayback,
   resolveNodeMotionTrigger,
@@ -27,6 +29,7 @@ import {
   type PathMotion
 } from "../snapshot/node-motion";
 import type { NodeMotionDataMappingAssignment } from "./node-motion-data";
+import { computeDampingAlpha, computeFollowLocalPosition, computeLookAtLocalQuaternion } from "./node-motion-follow";
 import { NodeMotionMaterialController, type ActiveMaterialMotionTrack } from "./node-motion-material";
 import { computePathOrientationQuaternion } from "./node-motion-path";
 import { computeLocalScalePivot, computeScaleLocalOffset, rotateScaleLocalOffset } from "./node-motion-scale";
@@ -149,7 +152,7 @@ export interface EditorRuntime {
 
 export type RuntimeProjectionSubscriber = () => void;
 export type NodeMotionPreviewState = "unavailable" | "loading" | "asset-unavailable" |
-  "target-unresolved" | "target-not-transformable" | "material-unsupported" | "path-missing" | "ready" | "playing";
+  "target-unresolved" | "target-not-transformable" | "material-unsupported" | "path-missing" | "target-missing" | "ready" | "playing";
 
 export interface ActiveNodeMotionPreviewRef {
   nodeId: string;
@@ -194,6 +197,7 @@ interface RuntimeMotionTrack {
   rotationYielded: boolean;
   materialTrack: ActiveMaterialMotionTrack | null;
   firstFrame: number | null;
+  lastFrame: number | null;
   active: boolean;
 }
 
@@ -731,7 +735,28 @@ export class ThreeEditorRuntime implements EditorRuntime {
         return "path-missing";
       }
     }
+    if (motion && isTargetConstraintMotion(motion)) {
+      if (!this.#isMotionFollowTargetAvailable(nodeId, motion.targetNodeId)) {
+        return "target-missing";
+      }
+    }
     return target.transformable ? "ready" : "target-not-transformable";
+  }
+
+  #isMotionFollowTargetAvailable(nodeId: string, targetNodeId: string | undefined): boolean {
+    if (!this.#projectedSnapshot || !isNodeMotionFollowTargetResolved(this.#projectedSnapshot, nodeId, targetNodeId)) {
+      return false;
+    }
+    const targetNode = this.#projectedSnapshot.nodes[targetNodeId!];
+    const target = this.projector.objects.getTarget(targetNodeId!);
+    if (!targetNode || !target) return false;
+    if (targetNode.kind === "object") {
+      if (target.object.userData.problem || target.object.userData.runtimePlaceholder) return false;
+    } else if (targetNode.kind === "imported") {
+      const owner = this.projector.objects.getObject(targetNode.ownerObjectId);
+      if (!owner || owner.userData.problem || owner.userData.runtimePlaceholder) return false;
+    }
+    return true;
   }
 
   subscribeNodeMotionPreview(subscriber: RuntimeProjectionSubscriber): Unsubscribe {
@@ -1227,14 +1252,14 @@ export class ThreeEditorRuntime implements EditorRuntime {
       const preview = this.#motionPreview;
       let continueMotion = false;
       if (preview) {
-        const stepped = stepMotionTracks(preview.tracks, time, this.#previewMaterials);
+        const stepped = stepMotionTracks(preview.tracks, time, this.#previewMaterials, this.projector.objects);
         continueMotion = stepped.continueMotion;
         if (stepped.updatedObjects.size > 0) {
           this.#syncSelectionVisuals();
           this.#syncRendererShadowMap();
         }
       } else if (this.#presentationTracks.size > 0) {
-        const stepped = stepMotionTracks(this.#presentationTracks.values(), time, this.#presentationMaterials);
+        const stepped = stepMotionTracks(this.#presentationTracks.values(), time, this.#presentationMaterials, this.projector.objects);
         continueMotion = stepped.continueMotion;
         if (stepped.updatedObjects.size > 0) {
           this.#syncRendererShadowMap();
@@ -1776,26 +1801,113 @@ function resolveSameAxisStartDegrees(
   return base.currentAxisRotation?.axis === axis ? base.currentAxisRotation.degrees : null;
 }
 
+function orderConstraintTracks(
+  tracks: RuntimeMotionTrack[],
+  objects: ThreeEditorRuntime["projector"]["objects"]
+): RuntimeMotionTrack[] {
+  if (tracks.length <= 1) return tracks;
+  const followFirst = [
+    ...tracks.filter((track) => track.motion.kind === "follow"),
+    ...tracks.filter((track) => track.motion.kind === "look-at")
+  ];
+  const byNodeId = new Map<string, RuntimeMotionTrack[]>();
+  for (const track of followFirst) {
+    const existing = byNodeId.get(track.nodeId);
+    if (existing) existing.push(track);
+    else byNodeId.set(track.nodeId, [track]);
+  }
+  const ordered: RuntimeMotionTrack[] = [];
+  const visiting = new Set<RuntimeMotionTrack>();
+  const visited = new Set<RuntimeMotionTrack>();
+  const visitNodeAndAncestors = (startObject: Object3D | undefined, excludeTrack?: RuntimeMotionTrack) => {
+    let cursor: Object3D | null = startObject ?? null;
+    while (cursor) {
+      for (const linkedId of objects.getLinkedNodeIds(cursor)) {
+        const deps = byNodeId.get(linkedId);
+        if (!deps) continue;
+        for (const dep of deps) {
+          if (dep !== excludeTrack) visit(dep);
+        }
+      }
+      cursor = cursor.parent;
+    }
+  };
+  const visit = (track: RuntimeMotionTrack) => {
+    if (visited.has(track) || visiting.has(track)) return;
+    visiting.add(track);
+    if (isTargetConstraintMotion(track.motion) && track.motion.targetNodeId) {
+      const targetTracks = byNodeId.get(track.motion.targetNodeId);
+      if (targetTracks) {
+        for (const dep of targetTracks) {
+          visit(dep);
+        }
+      }
+      visitNodeAndAncestors(objects.get(track.motion.targetNodeId), track);
+    }
+    // If this constrained node is nested under another moving constrained ancestor, step ancestor first.
+    visitNodeAndAncestors(track.base.object.parent ?? undefined, track);
+    if (track.motion.kind === "look-at") {
+      const sameNodeTracks = byNodeId.get(track.nodeId);
+      if (sameNodeTracks) {
+        for (const dep of sameNodeTracks) {
+          if (dep !== track && dep.motion.kind === "follow") {
+            visit(dep);
+          }
+        }
+      }
+    }
+    visiting.delete(track);
+    visited.add(track);
+    ordered.push(track);
+  };
+  for (const track of followFirst) {
+    visit(track);
+  }
+  return ordered;
+}
+
 function stepMotionTracks(
   tracks: Iterable<RuntimeMotionTrack>,
   time: number,
-  materials: NodeMotionMaterialController
+  materials: NodeMotionMaterialController,
+  objects: ThreeEditorRuntime["projector"]["objects"]
 ): { continueMotion: boolean; updatedObjects: Set<Object3D> } {
   let continueMotion = false;
   const updatedObjects = new Set<Object3D>();
+  const primaryUpdated = new Set<Object3D>();
+  const constraintTracks: RuntimeMotionTrack[] = [];
+
   for (const track of tracks) {
     if (!track.active) continue;
+    if (isTargetConstraintMotion(track.motion)) {
+      constraintTracks.push(track);
+      continue;
+    }
     track.firstFrame ??= time;
-    track.active = applyNodeMotionFrame(track, time, materials);
+    track.active = applyNodeMotionFrame(track, time, materials, objects);
+    track.lastFrame = time;
     if (track.motion.kind !== "material-transition") {
+      primaryUpdated.add(track.base.object);
       updatedObjects.add(track.base.object);
     }
     if (track.active) continueMotion = true;
   }
-  for (const object of updatedObjects) {
+
+  for (const object of primaryUpdated) {
     object.updateMatrix();
     object.updateWorldMatrix(true, true);
   }
+
+  for (const track of orderConstraintTracks(constraintTracks, objects)) {
+    track.firstFrame ??= time;
+    track.active = applyNodeMotionFrame(track, time, materials, objects);
+    track.lastFrame = time;
+    track.base.object.updateMatrix();
+    track.base.object.updateWorldMatrix(true, true);
+    updatedObjects.add(track.base.object);
+    if (track.active) continueMotion = true;
+  }
+
   return { continueMotion, updatedObjects };
 }
 
@@ -1834,6 +1946,8 @@ interface CreateRuntimeMotionTrackOptions {
 }
 
 const TEMP_PATH_QUATERNION = new Quaternion();
+const TEMP_FOLLOW_POSITION = new Vector3();
+const TEMP_LOOK_AT_QUATERNION = new Quaternion();
 
 function resolveTrackChannels(
   motion: NodeMotion,
@@ -1990,6 +2104,8 @@ function createRuntimeMotionTrack(
     sameAxisStartDegrees = resolveSameAxisStartDegrees(base, startQuaternion, cloned.axis);
   } else if (cloned.kind === "continuous-spin") {
     sameAxisStartDegrees = resolveSameAxisStartDegrees(base, startQuaternion, cloned.axis);
+  } else if (isTargetConstraintMotion(cloned)) {
+    // Follow and look-at resolve their live targets dynamically on each frame.
   } else {
     targetPosition.addScaledVector(MOTION_AXES[cloned.axis], cloned.distance);
   }
@@ -2016,6 +2132,7 @@ function createRuntimeMotionTrack(
     rotationYielded,
     materialTrack,
     firstFrame: null,
+    lastFrame: null,
     active: true
   };
 }
@@ -2024,10 +2141,55 @@ function createRuntimeMotionTrack(
 function applyNodeMotionFrame(
   track: RuntimeMotionTrack,
   time: number,
-  materials: NodeMotionMaterialController
+  materials: NodeMotionMaterialController,
+  objects: ThreeEditorRuntime["projector"]["objects"]
 ): boolean {
   const start = track.firstFrame ?? time;
   const elapsedMs = Math.max(0, time - start);
+  if (isTargetConstraintMotion(track.motion)) {
+    const targetObject = track.motion.targetNodeId ? objects.get(track.motion.targetNodeId) : undefined;
+    if (!targetObject) {
+      return true;
+    }
+    const dtSeconds = track.lastFrame === null ? 0 : Math.max(0, (time - track.lastFrame) / 1000);
+    const alpha = computeDampingAlpha(dtSeconds, track.motion.damping);
+    if (track.motion.kind === "follow") {
+      computeFollowLocalPosition(
+        targetObject,
+        track.base.basePosition,
+        track.base.object.parent,
+        track.motion.axes,
+        track.motion.offset,
+        TEMP_FOLLOW_POSITION
+      );
+      if (alpha >= 1) {
+        track.base.currentAnimatedPosition.copy(TEMP_FOLLOW_POSITION);
+      } else if (alpha > 0) {
+        track.base.currentAnimatedPosition.lerp(TEMP_FOLLOW_POSITION, alpha);
+      }
+      syncNodeMotionObjectPosition(track.base);
+      return true;
+    }
+    const desired = computeLookAtLocalQuaternion(
+      track.base.object,
+      targetObject,
+      track.base.baseQuaternion,
+      track.base.object.parent,
+      track.motion.axis,
+      track.motion.forwardAxis,
+      TEMP_LOOK_AT_QUATERNION
+    );
+    if (desired) {
+      if (alpha >= 1) {
+        track.base.object.quaternion.copy(desired);
+      } else if (alpha > 0) {
+        track.base.object.quaternion.slerp(desired, alpha);
+      }
+      track.base.currentAxisRotation = null;
+      resyncScalePivotPosition(track.base);
+    }
+    return true;
+  }
   if (track.motion.kind === "data-mapping") {
     const { progress } = evaluateBoundedMotionFrame(elapsedMs, 2, "ease-in-out", LEGACY_PING_PONG_PLAYBACK);
     const mapped = track.motion.outputMin + (track.motion.outputMax - track.motion.outputMin) * progress;

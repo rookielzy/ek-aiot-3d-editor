@@ -302,6 +302,82 @@ describe("data config problems", () => {
     };
     expect(buildDataConfigProblems(resolvedPath)).toEqual([]);
   });
+
+  it("reports config-motion-target-missing when a follow or look-at motion references an unavailable target and clears on restore", () => {
+    const base = withObject(createEmptySnapshot("scene-a"));
+    const withTwoObjects: SceneSnapshot = {
+      ...base,
+      nodes: {
+        ...base.nodes,
+        "marker-a": {
+          id: "marker-a",
+          kind: "object",
+          name: "Marker",
+          objectId: "marker-a",
+          parentId: null,
+          children: [],
+          transform: { position: [0, 0, 0], rotation: [0, 0, 0], scale: [1, 1, 1] },
+          motions: [
+            {
+              kind: "follow",
+              targetNodeId: "missing-target",
+              axes: "xyz",
+              offset: [0, 2, 0],
+              damping: 0.2
+            },
+            {
+              kind: "look-at",
+              targetNodeId: "marker-a",
+              axis: "y",
+              forwardAxis: "+z",
+              damping: 0.2
+            }
+          ]
+        }
+      },
+      rootNodeIds: ["object-a", "marker-a"]
+    };
+
+    expect(buildDataConfigProblems(withTwoObjects)).toMatchObject([
+      {
+        code: "config-motion-target-missing",
+        target: { kind: "object", objectId: "marker-a" },
+        metadata: { nodeId: "marker-a", targetNodeId: "missing-target", motionIndex: 0 }
+      },
+      {
+        code: "config-motion-target-missing",
+        target: { kind: "object", objectId: "marker-a" },
+        metadata: { nodeId: "marker-a", targetNodeId: "marker-a", motionIndex: 1 }
+      }
+    ]);
+
+    const resolved: SceneSnapshot = {
+      ...withTwoObjects,
+      nodes: {
+        ...withTwoObjects.nodes,
+        "marker-a": {
+          ...withTwoObjects.nodes["marker-a"] as Extract<SceneSnapshot["nodes"][string], { kind: "object" }>,
+          motions: [
+            {
+              kind: "follow",
+              targetNodeId: "object-a",
+              axes: "xyz",
+              offset: [0, 2, 0],
+              damping: 0.2
+            },
+            {
+              kind: "look-at",
+              targetNodeId: "object-a",
+              axis: "y",
+              forwardAxis: "+z",
+              damping: 0.2
+            }
+          ]
+        }
+      }
+    };
+    expect(buildDataConfigProblems(resolved)).toEqual([]);
+  });
 });
 
 describe("data restore outcome classification", () => {
