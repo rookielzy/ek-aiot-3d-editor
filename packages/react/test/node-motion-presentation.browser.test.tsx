@@ -5,9 +5,15 @@ import { Mesh, MeshStandardMaterial, Vector3 } from "three";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { page, userEvent } from "vitest/browser";
 import {
+  buildSaveDataConnectionCommand,
+  buildSaveDataObjectBindingCommand,
+  buildSaveDataQueryCommand,
+  createDefaultDataQueryUpdatePolicy,
   createEditor,
   getNodeMotions,
   ThreeGltfLoaderAdapter,
+  type DataRequestExecutor,
+  type DataResponseDescriptor,
   type EditorWithGlbImport,
   type NodeMotion
 } from "@ek-aiot/3d-editor-core";
@@ -747,6 +753,262 @@ describe("node motion click-open-door browser acceptance", () => {
       document.body.innerHTML = "";
     }
   }, 60000);
+
+  it("drives valve real-time mapping, temperature threshold alarm, and channel ownership from live telemetry fixtures across React and Vue hosts", async () => {
+    await page.viewport(1440, 900);
+    installStyles("node-motion-device-data-styles", [
+      ReactWorkbenchStyles,
+      ReactInspectorStyles,
+      VueWorkbenchStyles,
+      VueInspectorStyles
+    ]);
+
+    const valveGlb = createValveStationGlb();
+    const authorEditor = createEditor({
+      credentials: [{ ref: "plant-api-key", label: "Plant API Key", available: true }]
+    });
+    const imported = await authorEditor.importGlbAsset({
+      objectId: "valve-station",
+      name: "Valve Station",
+      expandImportedTargets: true,
+      loader: new ThreeGltfLoaderAdapter(),
+      asset: { id: "valve-station-glb", kind: "glb", label: "valve-station.glb", source: valveGlb }
+    });
+    expect(imported.ok, "import valve station GLB").toBe(true);
+
+    const valveHandleId = Object.values(authorEditor.getSnapshot().nodes).find(
+      (node) => node.kind === "imported" && node.source?.kind === "node" && node.name === "ValveHandle"
+    )!.id;
+    const alarmBeaconId = Object.values(authorEditor.getSnapshot().nodes).find(
+      (node) => node.kind === "imported" && node.source?.kind === "node" && node.name === "AlarmBeacon"
+    )!.id;
+
+    // Configure connection (with auth credential), telemetry query, and object binding on owner object.
+    const connCmd = buildSaveDataConnectionCommand(authorEditor.getSnapshot(), {
+      id: "conn-plant",
+      name: "Plant Telemetry API",
+      baseUrl: "https://telemetry.plant.local",
+      auth: { kind: "api-key", credentialRef: "plant-api-key", headerName: "X-Api-Key" },
+      headers: {},
+      timeoutMs: 5_000
+    });
+    expect(connCmd.ok).toBe(true);
+    expect(authorEditor.dispatch(connCmd.ok ? connCmd.command : { type: "select-node", nodeId: null }).ok).toBe(true);
+
+    const queryCmd = buildSaveDataQueryCommand(authorEditor.getSnapshot(), {
+      id: "query-valve-realtime",
+      connectionId: "conn-plant",
+      name: "Valve Realtime",
+      path: "/api/devices/realtime",
+      parameters: [],
+      updatePolicy: createDefaultDataQueryUpdatePolicy(),
+      mapping: {
+        mode: "array",
+        root: [{ kind: "key", key: "items" }],
+        identity: { kind: "path", path: [{ kind: "key", key: "deviceId" }], valueType: "string" },
+        displayName: [{ kind: "key", key: "deviceName" }],
+        observedAt: null,
+        sourceQuality: null,
+        properties: [
+          {
+            key: "temperature",
+            label: "Temperature",
+            type: "number",
+            nullable: false,
+            unit: "°C",
+            source: [{ kind: "key", key: "metrics" }, { kind: "key", key: "temperature" }],
+            transform: { kind: "raw" },
+            range: null,
+            allowed: null
+          },
+          {
+            key: "valveOpening",
+            label: "Valve Opening",
+            type: "number",
+            nullable: false,
+            unit: "%",
+            source: [{ kind: "key", key: "metrics" }, { kind: "key", key: "valveOpening" }],
+            transform: { kind: "raw" },
+            range: null,
+            allowed: null
+          }
+        ]
+      }
+    });
+    expect(queryCmd.ok).toBe(true);
+    expect(authorEditor.dispatch(queryCmd.ok ? queryCmd.command : { type: "select-node", nodeId: null }).ok).toBe(true);
+
+    const bindingCmd = buildSaveDataObjectBindingCommand(authorEditor.getSnapshot(), {
+      objectNodeId: "valve-station",
+      queryId: "query-valve-realtime",
+      deviceId: "valve-01",
+      enabled: true,
+      details: [{ key: "temperature" }, { key: "valveOpening" }]
+    });
+    expect(bindingCmd.ok).toBe(true);
+    expect(authorEditor.dispatch(bindingCmd.ok ? bindingCmd.command : { type: "select-node", nodeId: null }).ok).toBe(true);
+
+    // Author motions in the real React Workbench UI:
+    // 1. ValveHandle: real-time mapping (valveOpening 0-100% -> 0-90° Y), competing click fixed-rotation, and parallel click lift
+    // 2. AlarmBeacon: highlight alarm triggered by temperature > 80
+    const authorHost = await mountFrameworkHost("react", authorEditor, "en");
+    cleanup = authorHost.cleanup;
+    await waitForCondition(
+      () => authorEditor.getRuntime()?.getNodeMotionPreviewState?.(valveHandleId) === "ready",
+      "ValveHandle ready"
+    );
+
+    await clickTreeItem(authorHost.host, "ValveHandle");
+    await clickByText(authorHost.host, "Motion");
+    await clickByText(authorHost.host, "Add real-time mapping");
+    await waitForCondition(() => getNodeMotions(authorEditor.getSnapshot().nodes[valveHandleId]).length === 1, "mapping added");
+    await selectComboboxOption(authorHost.host, "Device field", "valveOpening");
+    await waitForCondition(() => {
+      const m = getNodeMotions(authorEditor.getSnapshot().nodes[valveHandleId])[0];
+      return m?.kind === "data-mapping" && m.propertyKey === "valveOpening";
+    }, "valveOpening selected");
+
+    await clickByText(authorHost.host, "Add fixed-angle rotation");
+    await waitForCondition(() => getNodeMotions(authorEditor.getSnapshot().nodes[valveHandleId]).length === 2, "competing rotation added");
+    await clickByText(authorHost.host, "Add one-way translation");
+    await waitForCondition(() => getNodeMotions(authorEditor.getSnapshot().nodes[valveHandleId]).length === 3, "parallel translation added");
+
+    const liftCard = authorHost.host.querySelectorAll<HTMLElement>("[data-motion-index]")[2]!;
+    await selectComboboxOption(liftCard, "Parent axis", "y");
+    const liftDuration = findSpinbutton(liftCard, "Duration (s)");
+    await userEvent.clear(liftDuration);
+    await userEvent.fill(liftDuration, "0.2");
+    await userEvent.keyboard("{Enter}");
+    await waitForCondition(() => {
+      const m = getNodeMotions(authorEditor.getSnapshot().nodes[valveHandleId])[2];
+      return m?.kind === "one-way-translation" && m.axis === "y" && m.durationSeconds === 0.2;
+    }, "lift configured");
+
+    await clickTreeItem(authorHost.host, "AlarmBeacon");
+    await clickByText(authorHost.host, "Add material transition");
+    await waitForCondition(() => getNodeMotions(authorEditor.getSnapshot().nodes[alarmBeaconId]).length === 1, "alarm added");
+    await selectComboboxOption(authorHost.host, "Material property", "highlight");
+    await selectComboboxOption(authorHost.host, "Trigger", "data-condition");
+    await selectComboboxOption(authorHost.host, "Device field", "temperature");
+    const threshold = findSpinbutton(authorHost.host, "Threshold");
+    await userEvent.clear(threshold);
+    await userEvent.fill(threshold, "80");
+    await userEvent.keyboard("{Enter}");
+    const alarmDuration = findSpinbutton(authorHost.host, "Duration (s)");
+    await userEvent.clear(alarmDuration);
+    await userEvent.fill(alarmDuration, "0.2");
+    await userEvent.keyboard("{Enter}");
+    await waitForCondition(() => {
+      const m = getNodeMotions(authorEditor.getSnapshot().nodes[alarmBeaconId])[0];
+      return m?.kind === "material-transition" &&
+        m.property === "highlight" &&
+        m.durationSeconds === 0.2 &&
+        m.trigger?.kind === "data-condition" &&
+        m.trigger.propertyKey === "temperature" &&
+        m.trigger.value === 80;
+    }, "alarm condition configured");
+
+    // Export .ek3d from React host
+    const exported = authorEditor.exportProject();
+    expect(exported.ok, "export valve station .ek3d").toBe(true);
+    const packageBytes = new Uint8Array(exported.packageBytes!);
+    authorHost.cleanup();
+    cleanup = null;
+    document.body.innerHTML = "";
+
+    // Reopen exact .ek3d in both React (en) and Vue (zh-CN) hosts with real telemetry fixture
+    for (const [framework, locale] of [["react", "en"], ["vue", "zh-CN"]] as const) {
+      let fixtureTemperature = 45;
+      let fixtureOpening = 42;
+      const telemetryExecutor: DataRequestExecutor = async (request): Promise<DataResponseDescriptor> => {
+        expect(request.credentialRef).toBe("plant-api-key");
+        return {
+          status: 200,
+          body: JSON.stringify({
+            items: [
+              {
+                deviceId: "valve-01",
+                deviceName: "Main Control Valve",
+                metrics: { temperature: fixtureTemperature, valveOpening: fixtureOpening }
+              }
+            ]
+          })
+        };
+      };
+
+      const reopened = createEditor();
+      const restored = reopened.importProject(new Uint8Array(packageBytes));
+      expect(restored.ok, `${framework} import valve .ek3d`).toBe(true);
+      expect(restored.outcome, `${framework} requires host credential reconnect`).toEqual({
+        kind: "reconnect",
+        missingCredentialCount: 1
+      });
+
+      // Standard host data connection flow: provide executor + credential
+      reopened.getDataService!().setHostCapabilities({
+        executor: telemetryExecutor,
+        credentials: [{ ref: "plant-api-key", label: "Plant API Key", available: true }],
+        authRevision: 1
+      });
+
+      const mounted = await mountFrameworkHost(framework, reopened, locale);
+      cleanup = mounted.cleanup;
+      const runtime = reopened.getRuntime()!;
+      await waitForCondition(
+        () => runtime.getNodeMotionPreviewState?.(valveHandleId) === "ready",
+        `${framework} ValveHandle ready`
+      );
+      const canvas = mounted.host.querySelector("canvas")!;
+      expect(canvas.getContext("webgl2") ?? canvas.getContext("webgl"), `${framework} WebGL context`).toBeTruthy();
+
+      const handleObj = runtime.getNodeTarget(valveHandleId)!;
+      const beaconObj = runtime.getNodeTarget(alarmBeaconId)!;
+      const beaconMesh = findFirstMesh(beaconObj)!;
+      const baseQuat = handleObj.quaternion.clone();
+      const basePosY = handleObj.position.y;
+      const beaconBaseMat = beaconMesh.material;
+      const angleDeg = () => handleObj.quaternion.angleTo(baseQuat) * (180 / Math.PI);
+
+      // Enter presentation mode -> initial telemetry arrives (temp=45, opening=42 -> 37.8°)
+      await clickByText(mounted.host, locale === "en" ? "Presentation mode" : "展示模式");
+      await waitForCondition(() => Boolean(runtime.isPresentationMode?.()), `${framework} presentation mode active`);
+      await waitForCondition(() => Math.abs(angleDeg() - 37.8) < 0.5, `${framework} valve angle maps 42% to 37.8 deg`);
+      expect(beaconMesh.material, `${framework} alarm inactive below threshold`).toBe(beaconBaseMat);
+
+      // Click ValveHandle at viewport center: mapped rotation stays at 37.8°, while parallel lift (+1 Y) plays!
+      runtime.resetCamera();
+      await waitFrames(2);
+      const rect = canvas.getBoundingClientRect();
+      await userEvent.click(canvas, { position: { x: Math.round(rect.width / 2), y: Math.round(rect.height / 2) } });
+      await waitForCondition(
+        () => Math.abs(handleObj.position.y - (basePosY + 1)) < 0.05,
+        `${framework} parallel translation completes on click`
+      );
+      expect(angleDeg(), `${framework} click does not override mapped rotation`).toBeCloseTo(37.8, 1);
+
+      // Next telemetry reading arrives: temperature rises 45 -> 86 (> 80 triggers alarm!), opening updates 42 -> 80 (72°)
+      fixtureTemperature = 86;
+      fixtureOpening = 80;
+      await reopened.getDataService!().refreshPreview();
+      await waitForCondition(() => Math.abs(angleDeg() - 72) < 0.5, `${framework} valve angle updates to 72 deg`);
+      await waitForCondition(
+        () => (beaconMesh.material as MeshStandardMaterial).emissive.getHex() === 0xf59e0b,
+        `${framework} alarm highlight triggers on threshold crossing`
+      );
+
+      // Exit presentation mode cleanly restores base pose, authored material, and stops auto-started preview
+      await clickByText(mounted.host, locale === "en" ? "Exit presentation" : "退出展示");
+      await waitForCondition(() => !runtime.isPresentationMode?.(), `${framework} exit presentation`);
+      expect(angleDeg(), `${framework} valve rotation restored`).toBeLessThan(0.5);
+      expect(handleObj.position.y, `${framework} valve position restored`).toBeCloseTo(basePosY, 2);
+      expect(beaconMesh.material, `${framework} alarm material restored`).toBe(beaconBaseMat);
+      expect(reopened.getDataService!().getObjectDataState().preview.enabled).toBe(false);
+
+      mounted.cleanup();
+      cleanup = null;
+      document.body.innerHTML = "";
+    }
+  }, 60000);
 });
 
 async function mountFrameworkHost(
@@ -840,6 +1102,15 @@ function createScaleSceneGlb(): Uint8Array<ArrayBuffer> {
     { name: "TriggerButtonMesh", mesh: 0 },
     { name: "PopMarkerMesh", mesh: 0 }
   ], [0, 1, 2], "MarkerPartMesh");
+}
+
+function createValveStationGlb(): Uint8Array<ArrayBuffer> {
+  return buildQuadAssemblyGlb(0.9, [
+    { name: "ValveHandle", translation: [0, 0, 0], children: [2] },
+    { name: "AlarmBeacon", translation: [2.5, 0, 0], children: [3] },
+    { name: "ValveHandleMesh", mesh: 0 },
+    { name: "AlarmBeaconMesh", mesh: 0 }
+  ], [0, 1], "ValvePartMesh");
 }
 
 function findFirstMesh(root: { traverse(fn: (obj: unknown) => void): void }): Mesh | null {

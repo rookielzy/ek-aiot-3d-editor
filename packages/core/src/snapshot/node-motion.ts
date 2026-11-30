@@ -1,6 +1,8 @@
+import { matchesDataComparison } from "../data-sources/color-rules";
+import type { DataParameterValue } from "../data-sources/types";
 import { isPlainRecord } from "./json";
 import { isColorString, isFiniteNumber, isFiniteRange } from "./primitives";
-import type { SceneImportedGlbNode, SceneNode, SceneObjectNode } from "./types";
+import type { SceneImportedGlbNode, SceneNode, SceneObjectNode, SceneSnapshot } from "./types";
 
 export const NODE_MOTION_AXES = ["x", "y", "z"] as const;
 
@@ -35,9 +37,17 @@ export interface NodeMotionPlayback {
   endBehavior: NodeMotionEndBehavior;
 }
 
-export const NODE_MOTION_TRIGGER_KINDS = ["click", "scene-load"] as const;
+export const NODE_MOTION_TRIGGER_KINDS = ["click", "scene-load", "data-condition"] as const;
 
 export type NodeMotionTriggerKind = (typeof NODE_MOTION_TRIGGER_KINDS)[number];
+
+export const NODE_MOTION_DATA_OPERATORS = ["gt", "gte", "lt", "lte", "eq", "ne", "between"] as const;
+
+export type NodeMotionDataOperator = (typeof NODE_MOTION_DATA_OPERATORS)[number];
+
+export const NODE_MOTION_DATA_MAPPING_PROPERTIES = ["rotation", "position"] as const;
+
+export type NodeMotionDataMappingProperty = (typeof NODE_MOTION_DATA_MAPPING_PROPERTIES)[number];
 
 export interface NodeMotionClickTrigger {
   kind: "click";
@@ -48,7 +58,19 @@ export interface NodeMotionSceneLoadTrigger {
   kind: "scene-load";
 }
 
-export type NodeMotionTrigger = NodeMotionClickTrigger | NodeMotionSceneLoadTrigger;
+export interface NodeMotionDataConditionTrigger {
+  kind: "data-condition";
+  sourceNodeId?: string;
+  propertyKey: string;
+  operator: NodeMotionDataOperator;
+  value: DataParameterValue;
+  max?: number;
+}
+
+export type NodeMotionTrigger =
+  | NodeMotionClickTrigger
+  | NodeMotionSceneLoadTrigger
+  | NodeMotionDataConditionTrigger;
 
 export const NODE_MOTION_MATERIAL_PROPERTIES = ["color", "highlight", "opacity"] as const;
 
@@ -60,7 +82,8 @@ export const NODE_MOTION_KINDS = [
   "fixed-rotation",
   "one-way-translation",
   "material-transition",
-  "scale"
+  "scale",
+  "data-mapping"
 ] as const;
 
 export type NodeMotionKind = (typeof NODE_MOTION_KINDS)[number];
@@ -137,19 +160,34 @@ export interface ScaleMotion {
   trigger?: NodeMotionTrigger;
 }
 
+export interface DataMappingMotion {
+  id?: string;
+  kind: "data-mapping";
+  sourceNodeId?: string;
+  propertyKey: string;
+  property: NodeMotionDataMappingProperty;
+  axis: NodeMotionAxis;
+  inputMin: number;
+  inputMax: number;
+  outputMin: number;
+  outputMax: number;
+  clamp?: boolean;
+}
+
 export type BoundedNodeMotion =
   | FixedRotationMotion
   | OneWayTranslationMotion
   | MaterialTransitionMotion
   | ScaleMotion;
 
-export type NodeMotion =
+export type TriggerableNodeMotion =
   | ContinuousSpinMotion
   | PingPongTranslationMotion
-  | FixedRotationMotion
-  | OneWayTranslationMotion
-  | MaterialTransitionMotion
-  | ScaleMotion;
+  | BoundedNodeMotion;
+
+export type NodeMotion =
+  | TriggerableNodeMotion
+  | DataMappingMotion;
 
 export const DEFAULT_NODE_MOTION_PLAYBACK: Readonly<NodeMotionPlayback> = Object.freeze({
   mode: "once",
@@ -159,6 +197,13 @@ export const DEFAULT_NODE_MOTION_PLAYBACK: Readonly<NodeMotionPlayback> = Object
 
 export const DEFAULT_NODE_MOTION_TRIGGER: Readonly<NodeMotionClickTrigger> = Object.freeze({
   kind: "click"
+});
+
+export const DEFAULT_NODE_MOTION_DATA_TRIGGER: Readonly<NodeMotionDataConditionTrigger> = Object.freeze({
+  kind: "data-condition",
+  propertyKey: "",
+  operator: "gt",
+  value: 0
 });
 
 export const DEFAULT_CONTINUOUS_SPIN_MOTION: Readonly<ContinuousSpinMotion> = Object.freeze({
@@ -207,6 +252,18 @@ export const DEFAULT_SCALE_MOTION: Readonly<ScaleMotion> = Object.freeze({
   easing: "ease-out-elastic"
 });
 
+export const DEFAULT_DATA_MAPPING_MOTION: Readonly<DataMappingMotion> = Object.freeze({
+  kind: "data-mapping",
+  propertyKey: "",
+  property: "rotation",
+  axis: "y",
+  inputMin: 0,
+  inputMax: 100,
+  outputMin: 0,
+  outputMax: 90,
+  clamp: true
+});
+
 export const DEFAULT_NODE_MOTION: Readonly<NodeMotion> = DEFAULT_CONTINUOUS_SPIN_MOTION;
 
 export function createDefaultMaterialTransitionMotion(
@@ -240,6 +297,7 @@ export function createDefaultNodeMotion(kind: NodeMotionKind): NodeMotion {
   if (kind === "one-way-translation") return { ...DEFAULT_ONE_WAY_TRANSLATION_MOTION };
   if (kind === "material-transition") return createDefaultMaterialTransitionMotion("color");
   if (kind === "scale") return { ...DEFAULT_SCALE_MOTION };
+  if (kind === "data-mapping") return { ...DEFAULT_DATA_MAPPING_MOTION };
   return { ...DEFAULT_CONTINUOUS_SPIN_MOTION };
 }
 
@@ -279,6 +337,14 @@ export function supportsNodeMotionPlayback(motion: NodeMotion): motion is Bounde
     motion.kind === "scale";
 }
 
+export function isTriggerableNodeMotion(motion: NodeMotion): motion is TriggerableNodeMotion {
+  return motion.kind !== "data-mapping";
+}
+
+export function isNumericOnlyDataOperator(operator: NodeMotionDataOperator): boolean {
+  return operator !== "eq" && operator !== "ne";
+}
+
 export function getNodeMotionPropertyChannel(motion: NodeMotion): NodeMotionPropertyChannel {
   switch (motion.kind) {
     case "continuous-spin":
@@ -291,7 +357,81 @@ export function getNodeMotionPropertyChannel(motion: NodeMotion): NodeMotionProp
       return "scale";
     case "material-transition":
       return `material.${motion.property}`;
+    case "data-mapping":
+      return motion.property;
   }
+}
+
+export function resolveNodeMotionDataSourceNodeId(
+  snapshot: Pick<SceneSnapshot, "nodes">,
+  nodeId: string,
+  sourceNodeId?: string
+): string | null {
+  if (sourceNodeId !== undefined) return sourceNodeId;
+  const node = snapshot.nodes[nodeId];
+  if (!node) return null;
+  if (node.kind === "object") return node.id;
+  if (node.kind === "imported") {
+    for (const candidate of Object.values(snapshot.nodes)) {
+      if (candidate.kind === "object" && candidate.objectId === node.ownerObjectId) {
+        return candidate.id;
+      }
+    }
+  }
+  return null;
+}
+
+export type NodeMotionDataBindingRef =
+  | {
+    kind: "mapping";
+    sourceNodeId?: string;
+    propertyKey: string;
+    motion: DataMappingMotion;
+  }
+  | {
+    kind: "trigger";
+    sourceNodeId?: string;
+    propertyKey: string;
+    trigger: NodeMotionDataConditionTrigger;
+  };
+
+export function getNodeMotionDataBindingRef(motion: NodeMotion): NodeMotionDataBindingRef | null {
+  if (motion.kind === "data-mapping") {
+    return {
+      kind: "mapping",
+      ...(motion.sourceNodeId !== undefined ? { sourceNodeId: motion.sourceNodeId } : {}),
+      propertyKey: motion.propertyKey,
+      motion
+    };
+  }
+  if (motion.trigger?.kind === "data-condition") {
+    return {
+      kind: "trigger",
+      ...(motion.trigger.sourceNodeId !== undefined ? { sourceNodeId: motion.trigger.sourceNodeId } : {}),
+      propertyKey: motion.trigger.propertyKey,
+      trigger: motion.trigger
+    };
+  }
+  return null;
+}
+
+export function evaluateNodeMotionDataCondition(
+  trigger: NodeMotionDataConditionTrigger,
+  value: DataParameterValue | null | undefined
+): boolean {
+  if (value === null || value === undefined) return false;
+  return matchesDataComparison(trigger.operator, trigger.value, trigger.max, value);
+}
+
+export function evaluateNodeMotionDataMapping(
+  motion: Pick<DataMappingMotion, "inputMin" | "inputMax" | "outputMin" | "outputMax" | "clamp">,
+  value: number
+): number {
+  const span = motion.inputMax - motion.inputMin;
+  if (!Number.isFinite(value) || !Number.isFinite(span) || span === 0) return motion.outputMin;
+  const rawT = (value - motion.inputMin) / span;
+  const t = motion.clamp === false ? rawT : Math.min(Math.max(rawT, 0), 1);
+  return motion.outputMin + (motion.outputMax - motion.outputMin) * t;
 }
 
 export function getNodeMotions(node: SceneNode | undefined): readonly NodeMotion[] {
@@ -310,16 +450,30 @@ export function resolveNodeMotionPlayback(motion: BoundedNodeMotion): NodeMotion
 
 function cloneNodeMotionTrigger(trigger: NodeMotionTrigger): NodeMotionTrigger {
   if (trigger.kind === "scene-load") return { kind: "scene-load" };
+  if (trigger.kind === "data-condition") {
+    return {
+      kind: "data-condition",
+      ...(trigger.sourceNodeId !== undefined ? { sourceNodeId: trigger.sourceNodeId } : {}),
+      propertyKey: trigger.propertyKey,
+      operator: trigger.operator,
+      value: trigger.value,
+      ...(trigger.max !== undefined ? { max: trigger.max } : {})
+    };
+  }
   return trigger.targetNodeId !== undefined
     ? { kind: "click", targetNodeId: trigger.targetNodeId }
     : { kind: "click" };
 }
 
 export function resolveNodeMotionTrigger(motion: NodeMotion): NodeMotionTrigger {
+  if (motion.kind === "data-mapping") return { ...DEFAULT_NODE_MOTION_TRIGGER };
   return motion.trigger ? cloneNodeMotionTrigger(motion.trigger) : { ...DEFAULT_NODE_MOTION_TRIGGER };
 }
 
 export function cloneNodeMotion(motion: NodeMotion): NodeMotion {
+  if (motion.kind === "data-mapping") {
+    return { ...motion };
+  }
   const trigger = motion.trigger ? cloneNodeMotionTrigger(motion.trigger) : undefined;
   if (supportsNodeMotionPlayback(motion)) {
     const playback = motion.playback ? { ...motion.playback } : undefined;
@@ -354,10 +508,22 @@ export function remapNodeMotionTriggerTarget(
   idMap: Readonly<Record<string, string>>
 ): NodeMotion {
   const cloned = cloneNodeMotion(motion);
+  if (cloned.kind === "data-mapping") {
+    if (cloned.sourceNodeId && idMap[cloned.sourceNodeId]) {
+      return { ...cloned, sourceNodeId: idMap[cloned.sourceNodeId] };
+    }
+    return cloned;
+  }
   if (cloned.trigger?.kind === "click" && cloned.trigger.targetNodeId && idMap[cloned.trigger.targetNodeId]) {
     return {
       ...cloned,
       trigger: { kind: "click", targetNodeId: idMap[cloned.trigger.targetNodeId] }
+    };
+  }
+  if (cloned.trigger?.kind === "data-condition" && cloned.trigger.sourceNodeId && idMap[cloned.trigger.sourceNodeId]) {
+    return {
+      ...cloned,
+      trigger: { ...cloned.trigger, sourceNodeId: idMap[cloned.trigger.sourceNodeId] }
     };
   }
   return cloned;
@@ -405,6 +571,22 @@ export function isNodeMotionEndBehavior(value: unknown): value is NodeMotionEndB
 
 export function isNodeMotionTriggerKind(value: unknown): value is NodeMotionTriggerKind {
   return NODE_MOTION_TRIGGER_KINDS.some((kind) => kind === value);
+}
+
+export function isNodeMotionDataOperator(value: unknown): value is NodeMotionDataOperator {
+  return NODE_MOTION_DATA_OPERATORS.some((operator) => operator === value);
+}
+
+export function isNodeMotionDataMappingProperty(value: unknown): value is NodeMotionDataMappingProperty {
+  return NODE_MOTION_DATA_MAPPING_PROPERTIES.some((property) => property === value);
+}
+
+export function isValidNodeMotionDataPropertyKey(value: unknown): value is string {
+  return typeof value === "string" && !/[\u0000-\u001f\u007f]/.test(value);
+}
+
+function isValidDataConditionValue(value: unknown): value is DataParameterValue {
+  return typeof value === "string" || typeof value === "boolean" || isFiniteNumber(value);
 }
 
 export function isNodeMotionMaterialProperty(value: unknown): value is NodeMotionMaterialProperty {
@@ -481,6 +663,25 @@ export function isNodeMotionTrigger(value: unknown): value is NodeMotionTrigger 
       typeof value.targetNodeId === "string" &&
       value.targetNodeId.trim().length > 0;
   }
+  if (value.kind === "data-condition") {
+    if (!hasOnlyKeys(value, ["kind", "sourceNodeId", "propertyKey", "operator", "value", "max"])) {
+      return false;
+    }
+    if ("sourceNodeId" in value && (typeof value.sourceNodeId !== "string" || value.sourceNodeId.trim().length === 0)) {
+      return false;
+    }
+    if (!isValidNodeMotionDataPropertyKey(value.propertyKey) || !isNodeMotionDataOperator(value.operator)) {
+      return false;
+    }
+    if (value.operator === "between") {
+      return isFiniteNumber(value.value) && isFiniteNumber(value.max) && value.value <= value.max;
+    }
+    if ("max" in value) return false;
+    if (!isNumericOnlyDataOperator(value.operator)) {
+      return isValidDataConditionValue(value.value);
+    }
+    return isFiniteNumber(value.value);
+  }
   return false;
 }
 
@@ -555,6 +756,33 @@ function hasOnlyKeys(value: Record<string, unknown>, allowed: readonly string[])
 export function isNodeMotion(value: unknown): value is NodeMotion {
   if (!isPlainRecord(value)) return false;
   if ("id" in value && !isNodeMotionId(value.id)) return false;
+  if (value.kind === "data-mapping") {
+    if ("sourceNodeId" in value && (typeof value.sourceNodeId !== "string" || value.sourceNodeId.trim().length === 0)) {
+      return false;
+    }
+    if ("clamp" in value && typeof value.clamp !== "boolean") return false;
+    return isValidNodeMotionDataPropertyKey(value.propertyKey) &&
+      isNodeMotionDataMappingProperty(value.property) &&
+      isNodeMotionAxis(value.axis) &&
+      isFiniteNumber(value.inputMin) &&
+      isFiniteNumber(value.inputMax) &&
+      value.inputMin !== value.inputMax &&
+      isFiniteNumber(value.outputMin) &&
+      isFiniteNumber(value.outputMax) &&
+      hasOnlyKeys(value, [
+        "id",
+        "kind",
+        "sourceNodeId",
+        "propertyKey",
+        "property",
+        "axis",
+        "inputMin",
+        "inputMax",
+        "outputMin",
+        "outputMax",
+        "clamp"
+      ]);
+  }
   if ("trigger" in value && !isNodeMotionTrigger(value.trigger)) return false;
   if (value.kind === "material-transition") {
     if ("playback" in value && !isNodeMotionPlayback(value.playback)) return false;
@@ -639,11 +867,32 @@ function areNodeMotionTriggersEqual(
   if (left === undefined || right === undefined) return left === right;
   if (left.kind !== right.kind) return false;
   if (left.kind === "scene-load") return true;
+  if (left.kind === "data-condition") {
+    return right.kind === "data-condition" &&
+      left.sourceNodeId === right.sourceNodeId &&
+      left.propertyKey === right.propertyKey &&
+      left.operator === right.operator &&
+      left.value === right.value &&
+      left.max === right.max;
+  }
   return right.kind === "click" && left.targetNodeId === right.targetNodeId;
 }
 
 export function areNodeMotionsEqual(left: NodeMotion | undefined, right: NodeMotion | undefined): boolean {
   if (!left || !right || left.kind !== right.kind || left.id !== right.id) return false;
+  if (left.kind === "data-mapping") {
+    return right.kind === "data-mapping" &&
+      left.sourceNodeId === right.sourceNodeId &&
+      left.propertyKey === right.propertyKey &&
+      left.property === right.property &&
+      left.axis === right.axis &&
+      left.inputMin === right.inputMin &&
+      left.inputMax === right.inputMax &&
+      left.outputMin === right.outputMin &&
+      left.outputMax === right.outputMax &&
+      left.clamp === right.clamp;
+  }
+  if (right.kind === "data-mapping") return false;
   if (!areNodeMotionTriggersEqual(left.trigger, right.trigger)) return false;
   if (left.kind === "material-transition") {
     return right.kind === "material-transition" &&

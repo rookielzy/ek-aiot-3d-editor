@@ -31,6 +31,9 @@
         <p v-if="item.triggerTargetMissing" class="ek-inspector-warning" role="status">
           {{ i18n.t("inspector.motion.trigger-target-missing") }}
         </p>
+        <p v-if="item.dataProblemKey" class="ek-inspector-warning" role="status">
+          {{ i18n.t(item.dataProblemKey) }}
+        </p>
       </article>
       <div v-if="motions.length >= 2" class="ek-inspector-button-row">
         <button type="button" data-ek-discard-draft :disabled="!allPlaying && (playing || state !== 'ready')"
@@ -51,7 +54,7 @@
 <script setup lang="ts">
 import { computed, ref, useId, watch } from "vue";
 import {
-  buildNodeMotionFields, createDefaultNodeMotion, getAvailableNodeMotionKindActions, getNodeMotionFieldProblemKey, getNodeMotions, getNodeMotionTitleKey, isNodeMotionTriggerTargetMissing, resolveNodeMotionPreviewStates, updateNodeMotionField,
+  buildNodeMotionFields, createNodeMotionForNode, getAvailableNodeMotionKindActions, getNodeMotionDataProblemKey, getNodeMotionFieldProblemKey, getNodeMotions, getNodeMotionTitleKey, isNodeMotionTriggerTargetMissing, resolveNodeMotionPreviewStates, updateNodeMotionField,
   type Editor, type EditorRuntime, type NodeMotion, type NodeMotionFieldId, type NodeMotionKind, type NodeMotionPreviewState, type SceneSnapshot
 } from "@ek-aiot/3d-editor-core";
 import InspectorFieldControl from "./InspectorFieldControl.vue";
@@ -86,6 +89,7 @@ const items = computed(() => {
       itemPlaying,
       invalidField: invalidTarget.value?.index === index ? invalidTarget.value.field : null,
       triggerTargetMissing: isNodeMotionTriggerTargetMissing(props.snapshot, motion),
+      dataProblemKey: getNodeMotionDataProblemKey(props.snapshot, props.nodeId, motion),
       fields: buildNodeMotionFields(motion, currentPlaying ? "playing" : itemState, { snapshot: props.snapshot, nodeId: props.nodeId })
     };
   });
@@ -108,8 +112,9 @@ function save(next: readonly NodeMotion[]) {
 }
 
 function add(kind: NodeMotionKind) {
-  const current = getNodeMotions(props.editor.getSnapshot().nodes[props.nodeId]);
-  return save([...current, createDefaultNodeMotion(kind)]);
+  const latest = props.editor.getSnapshot();
+  const current = getNodeMotions(latest.nodes[props.nodeId]);
+  return save([...current, createNodeMotionForNode(kind, latest, props.nodeId)]);
 }
 
 function remove(index: number) {
@@ -118,10 +123,11 @@ function remove(index: number) {
 }
 
 function commit(index: number, field: NodeMotionFieldId, input: string) {
-  const currentList = getNodeMotions(props.editor.getSnapshot().nodes[props.nodeId]);
+  const latest = props.editor.getSnapshot();
+  const currentList = getNodeMotions(latest.nodes[props.nodeId]);
   const current = currentList[index];
   if (!current) return false;
-  const next = updateNodeMotionField(current, field, input, { nodeId: props.nodeId });
+  const next = updateNodeMotionField(current, field, input, { nodeId: props.nodeId, snapshot: latest });
   invalidTarget.value = next ? null : { index, field };
   if (next === null) return false;
   return save(currentList.map((entry, entryIndex) => entryIndex === index ? next : entry));

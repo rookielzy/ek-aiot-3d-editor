@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { BoxGeometry, Color, Mesh, MeshBasicMaterial, MeshStandardMaterial, Vector3 } from "three";
 import { GLTFLoader } from "three/examples/jsm/loaders/GLTFLoader.js";
-import { AssetResolverBridge, attachGlbImportManifestMetadata, createEditor, createGlbImportManifest, DEFAULT_SCALE_MOTION, getNodeMotionPropertyChannel, getNodeMotions, isNodeMotionTriggerTargetMissing, NODE_MOTION_EASINGS, NODE_MOTION_SCALE_ORIGINS, supportsNodeScaleMotion, updateNodeMotionField, validateSceneSnapshot, type Editor, type NodeMotion, type ScaleMotion } from "../index";
+import { AssetResolverBridge, attachGlbImportManifestMetadata, buildDataConfigProblems, buildSaveDataConnectionCommand, buildSaveDataObjectBindingCommand, buildSaveDataQueryCommand, buildWorkbenchModel, createDefaultDataQueryUpdatePolicy, createEditor, createGlbImportManifest, DEFAULT_DATA_MAPPING_MOTION, DEFAULT_SCALE_MOTION, evaluateNodeMotionDataCondition, evaluateNodeMotionDataMapping, getNodeMotionPropertyChannel, getNodeMotions, isNodeMotionTriggerTargetMissing, NODE_MOTION_DATA_MAPPING_PROPERTIES, NODE_MOTION_DATA_OPERATORS, NODE_MOTION_EASINGS, NODE_MOTION_SCALE_ORIGINS, NODE_MOTION_TRIGGER_KINDS, supportsNodeScaleMotion, updateNodeMotionField, validateSceneSnapshot, type DataMappingMotion, type DataRequestExecutor, type DataResponseDescriptor, type Editor, type NodeMotion, type NodeMotionDataConditionTrigger, type ScaleMotion } from "../index";
 
 describe("node motion authoring", () => {
   it("commits, validates, copies, removes, and restores motion through Editor", () => {
@@ -2311,6 +2311,693 @@ describe("node motion authoring", () => {
       expect(marker.position.y).toBeCloseTo(1, 4);
 
       runtime.setPresentationMode?.(false);
+    } finally {
+      editor.dispose();
+    }
+  });
+});
+
+describe("device data motion authoring, evaluation, and diagnostics", () => {
+  it("validates, persists, undoes, duplicates, and evaluates data-condition triggers and data-mapping motions", () => {
+    const editor = createEditor();
+    editor.dispatch({ type: "import-glb", objectId: "sensor", name: "Sensor", asset: { id: "sensor-asset" } });
+    editor.dispatch({ type: "import-glb", objectId: "valve", name: "Valve", asset: { id: "valve-asset" } });
+
+    expect(NODE_MOTION_TRIGGER_KINDS).toContain("data-condition");
+    expect(NODE_MOTION_DATA_OPERATORS).toEqual(["gt", "gte", "lt", "lte", "eq", "ne", "between"]);
+    expect(NODE_MOTION_DATA_MAPPING_PROPERTIES).toEqual(["rotation", "position"]);
+    expect(DEFAULT_DATA_MAPPING_MOTION).toEqual({
+      kind: "data-mapping",
+      propertyKey: "",
+      property: "rotation",
+      axis: "y",
+      inputMin: 0,
+      inputMax: 100,
+      outputMin: 0,
+      outputMax: 90,
+      clamp: true
+    });
+
+    const alarmTrigger: NodeMotionDataConditionTrigger = {
+      kind: "data-condition",
+      sourceNodeId: "sensor",
+      propertyKey: "temperature",
+      operator: "gt",
+      value: 80
+    };
+    const alarmMotion: NodeMotion = {
+      id: "temp-alarm",
+      kind: "material-transition",
+      property: "highlight",
+      color: "#ef4444",
+      emissiveIntensity: 1.5,
+      durationSeconds: 0.4,
+      easing: "ease-in-out",
+      trigger: alarmTrigger
+    };
+    const valveMapping: DataMappingMotion = {
+      id: "valve-angle",
+      kind: "data-mapping",
+      propertyKey: "opening",
+      property: "rotation",
+      axis: "y",
+      inputMin: 0,
+      inputMax: 100,
+      outputMin: 0,
+      outputMax: 90,
+      clamp: true
+    };
+    const sliderMapping: DataMappingMotion = {
+      id: "slider-pos",
+      kind: "data-mapping",
+      propertyKey: "stroke",
+      property: "position",
+      axis: "x",
+      inputMin: 0,
+      inputMax: 10,
+      outputMin: -2,
+      outputMax: 3,
+      clamp: false
+    };
+
+    expect(getNodeMotionPropertyChannel(valveMapping)).toBe("rotation");
+    expect(getNodeMotionPropertyChannel(sliderMapping)).toBe("position");
+
+    // Evaluation math: 0-100% -> 0-90° gives 42% -> 37.8°
+    expect(evaluateNodeMotionDataMapping(valveMapping, 42)).toBeCloseTo(37.8, 6);
+    expect(evaluateNodeMotionDataMapping(valveMapping, 0)).toBeCloseTo(0, 6);
+    expect(evaluateNodeMotionDataMapping(valveMapping, 100)).toBeCloseTo(90, 6);
+    expect(evaluateNodeMotionDataMapping(valveMapping, 150)).toBeCloseTo(90, 6);
+    expect(evaluateNodeMotionDataMapping(valveMapping, -10)).toBeCloseTo(0, 6);
+    expect(evaluateNodeMotionDataMapping(sliderMapping, 12)).toBeCloseTo(4, 6);
+
+    // Condition evaluation across operators
+    expect(evaluateNodeMotionDataCondition(alarmTrigger, 79.9)).toBe(false);
+    expect(evaluateNodeMotionDataCondition(alarmTrigger, 80)).toBe(false);
+    expect(evaluateNodeMotionDataCondition(alarmTrigger, 80.1)).toBe(true);
+    expect(evaluateNodeMotionDataCondition({ kind: "data-condition", propertyKey: "temperature", operator: "gte", value: 80 }, 80)).toBe(true);
+    expect(evaluateNodeMotionDataCondition({ kind: "data-condition", propertyKey: "temperature", operator: "between", value: 60, max: 80 }, 70)).toBe(true);
+    expect(evaluateNodeMotionDataCondition({ kind: "data-condition", propertyKey: "temperature", operator: "between", value: 60, max: 80 }, 85)).toBe(false);
+    expect(evaluateNodeMotionDataCondition({ kind: "data-condition", propertyKey: "running", operator: "eq", value: true }, true)).toBe(true);
+    expect(evaluateNodeMotionDataCondition({ kind: "data-condition", propertyKey: "mode", operator: "ne", value: "idle" }, "alarm")).toBe(true);
+
+    // Commit, undo/redo, serialize/restore
+    expect(editor.dispatch({ type: "set-node-motions", nodeId: "valve", motions: [valveMapping, alarmMotion] }).ok).toBe(true);
+    expect(getNodeMotions(editor.getSnapshot().nodes.valve)).toEqual([valveMapping, alarmMotion]);
+    expect(editor.undo().ok).toBe(true);
+    expect(getNodeMotions(editor.getSnapshot().nodes.valve)).toEqual([]);
+    expect(editor.redo().ok).toBe(true);
+    expect(getNodeMotions(editor.getSnapshot().nodes.valve)).toEqual([valveMapping, alarmMotion]);
+
+    // Invalid inputs rejected without mutating snapshot
+    const committed = editor.getSnapshot();
+    expect(editor.dispatch({ type: "set-node-motion", nodeId: "valve", motion: { ...valveMapping, inputMin: 50, inputMax: 50 } }).ok).toBe(false);
+    expect(editor.dispatch({ type: "set-node-motion", nodeId: "valve", motion: { ...valveMapping, inputMax: Number.NaN } }).ok).toBe(false);
+    expect(editor.dispatch({ type: "set-node-motion", nodeId: "valve", motion: { ...valveMapping, outputMax: Number.POSITIVE_INFINITY } }).ok).toBe(false);
+    expect(editor.dispatch({
+      type: "set-node-motion",
+      nodeId: "valve",
+      motion: { ...alarmMotion, trigger: { kind: "data-condition", propertyKey: "temperature", operator: "between", value: 90, max: 80 } }
+    }).ok).toBe(false);
+    expect(editor.dispatch({
+      type: "set-node-motion",
+      nodeId: "valve",
+      motion: { ...alarmMotion, trigger: { kind: "data-condition", propertyKey: "temperature", operator: "gt", value: "hot" as unknown as number } }
+    }).ok).toBe(false);
+    expect(editor.getSnapshot()).toBe(committed);
+
+    // Duplicate remaps sourceNodeId when both source and target are duplicated together
+    const duplicated = editor.dispatch({
+      type: "duplicate-objects",
+      objectIds: ["sensor", "valve"],
+      objectIdMap: { sensor: "sensor-copy", valve: "valve-copy" }
+    });
+    expect(duplicated.ok).toBe(true);
+    expect(getNodeMotions(duplicated.snapshot.nodes["valve-copy"])[1]).toMatchObject({
+      trigger: { kind: "data-condition", sourceNodeId: "sensor-copy", propertyKey: "temperature", operator: "gt", value: 80 }
+    });
+
+    // Serialize / restore preserves exact configuration
+    const restored = createEditor({ snapshot: JSON.parse(JSON.stringify(editor.serialize())) });
+    expect(validateSceneSnapshot(restored.getSnapshot()).ok).toBe(true);
+    expect(getNodeMotions(restored.getSnapshot().nodes.valve)).toEqual([valveMapping, alarmMotion]);
+
+    restored.dispose();
+    editor.dispose();
+  });
+
+  it("triggers alarm motion on temperature rising edge, maps valve angle 42% -> 37.8° in real time, and protects mapped channels from demo triggers", async () => {
+    const glb = encodeGlb({
+      asset: { version: "2.0" },
+      scene: 0,
+      scenes: [{ nodes: [0] }],
+      nodes: [{ name: "ValveHandle" }]
+    });
+    const frames = new Map<number, FrameRequestCallback>();
+    let handle = 0;
+    const frame = (time: number) => {
+      const pending = [...frames.values()][0];
+      expect(pending).toBeTypeOf("function");
+      frames.clear();
+      pending!(time);
+    };
+
+    let currentPayload: Record<string, unknown> = {
+      items: [{ id: "valve-01", temp: 45, opening: 42, stroke: 25 }]
+    };
+    let responseStatus = 200;
+    const executor: DataRequestExecutor = async (): Promise<DataResponseDescriptor> => ({
+      status: responseStatus,
+      body: JSON.stringify(currentPayload)
+    });
+
+    const editor = createEditor({ executor });
+    try {
+      const imported = await editor.importGlbAsset({
+        objectId: "valve",
+        name: "Valve",
+        expandImportedTargets: true,
+        asset: { id: "valve-glb", kind: "glb", label: "valve.glb", source: glb },
+        loader: { load: async () => (await new GLTFLoader().parseAsync(glb.buffer, "")).scene }
+      });
+      expect(imported.ok).toBe(true);
+      const handleId = Object.values(editor.getSnapshot().nodes).find((node) => node.name === "ValveHandle")!.id;
+
+      // Configure data connection, query, and binding on owner object "valve"
+      const connCmd = buildSaveDataConnectionCommand(editor.getSnapshot(), {
+        id: "conn-plant",
+        name: "Plant API",
+        baseUrl: "https://plant.example.test",
+        auth: { kind: "none" },
+        headers: {},
+        timeoutMs: 5_000
+      });
+      expect(connCmd.ok).toBe(true);
+      expect(editor.dispatch(connCmd.ok ? connCmd.command : { type: "select-node", nodeId: null }).ok).toBe(true);
+
+      const queryCmd = buildSaveDataQueryCommand(editor.getSnapshot(), {
+        id: "query-valve",
+        connectionId: "conn-plant",
+        name: "Valve Telemetry",
+        path: "/api/valves",
+        parameters: [],
+        updatePolicy: createDefaultDataQueryUpdatePolicy(),
+        mapping: {
+          mode: "array",
+          root: [{ kind: "key", key: "items" }],
+          identity: { kind: "path", path: [{ kind: "key", key: "id" }], valueType: "string" },
+          displayName: null,
+          observedAt: null,
+          sourceQuality: null,
+          properties: [
+            {
+              key: "temperature",
+              label: "Temperature",
+              type: "number",
+              nullable: false,
+              unit: "°C",
+              source: [{ kind: "key", key: "temp" }],
+              transform: { kind: "raw" },
+              range: null,
+              allowed: null
+            },
+            {
+              key: "opening",
+              label: "Opening",
+              type: "number",
+              nullable: false,
+              unit: "%",
+              source: [{ kind: "key", key: "opening" }],
+              transform: { kind: "raw" },
+              range: null,
+              allowed: null
+            },
+            {
+              key: "stroke",
+              label: "Stroke",
+              type: "number",
+              nullable: false,
+              unit: "%",
+              source: [{ kind: "key", key: "stroke" }],
+              transform: { kind: "raw" },
+              range: null,
+              allowed: null
+            }
+          ]
+        }
+      });
+      expect(queryCmd.ok).toBe(true);
+      expect(editor.dispatch(queryCmd.ok ? queryCmd.command : { type: "select-node", nodeId: null }).ok).toBe(true);
+
+      const bindingCmd = buildSaveDataObjectBindingCommand(editor.getSnapshot(), {
+        objectNodeId: "valve",
+        queryId: "query-valve",
+        deviceId: "valve-01",
+        enabled: true,
+        details: [{ key: "temperature" }, { key: "opening" }]
+      });
+      expect(bindingCmd.ok).toBe(true);
+      expect(editor.dispatch(bindingCmd.ok ? bindingCmd.command : { type: "select-node", nodeId: null }).ok).toBe(true);
+
+      // Attach on ValveHandle (imported child of bound object "valve"):
+      // 1) Real-time rotation mapping: 0-100% -> 0-90°
+      // 2) Competing demo click fixed-rotation on rotation (must be blocked by real-time mapping per ADR 0002)
+      // 3) Parallel click translation on position (must still work!)
+      // 4) Temperature > 80 threshold trigger -> highlight red alarm (once + reset so re-crossing can be observed)
+      expect(editor.dispatch({
+        type: "set-node-motions",
+        nodeId: handleId,
+        motions: [
+          {
+            id: "valve-rt-angle",
+            kind: "data-mapping",
+            propertyKey: "opening",
+            property: "rotation",
+            axis: "y",
+            inputMin: 0,
+            inputMax: 100,
+            outputMin: 0,
+            outputMax: 90,
+            clamp: true
+          },
+          {
+            id: "demo-rotate",
+            kind: "fixed-rotation",
+            axis: "y",
+            degrees: 90,
+            durationSeconds: 0.5,
+            easing: "linear",
+            trigger: { kind: "click" }
+          },
+          {
+            id: "demo-lift",
+            kind: "one-way-translation",
+            axis: "y",
+            distance: 1,
+            durationSeconds: 0.5,
+            easing: "linear",
+            trigger: { kind: "click" }
+          },
+          {
+            id: "temp-alarm",
+            kind: "material-transition",
+            property: "highlight",
+            color: "#ef4444",
+            emissiveIntensity: 1.5,
+            durationSeconds: 0.5,
+            easing: "linear",
+            playback: { mode: "once", delaySeconds: 0, endBehavior: "hold" },
+            trigger: { kind: "data-condition", propertyKey: "temperature", operator: "gt", value: 80 }
+          }
+        ]
+      }).ok).toBe(true);
+
+      expect(buildDataConfigProblems(editor.getSnapshot())).toEqual([]);
+
+      const runtime = editor.mountRuntime({
+        container: document.createElement("div"),
+        resolver: new AssetResolverBridge(() => ({ uri: "/valve.glb" })),
+        loader: {
+          load: async () => {
+            const scene = (await new GLTFLoader().parseAsync(glb.buffer, "")).scene;
+            const target = scene.getObjectByName("ValveHandle")!;
+            const mesh = new Mesh(new BoxGeometry(1, 1, 1), new MeshStandardMaterial({ color: "#cbd5e1" }));
+            mesh.name = target.name;
+            target.parent!.add(mesh);
+            target.parent!.remove(target);
+            return scene;
+          }
+        },
+        rendererFactory: (container) => ({
+          domElement: container.ownerDocument.createElement("canvas"),
+          setSize() {}, render() {}, dispose() {}
+        }),
+        scheduleFrame: (callback) => {
+          frames.set(++handle, callback);
+          return handle;
+        },
+        cancelFrame: (id) => { frames.delete(id); }
+      });
+      await runtime.project();
+      frame(0);
+
+      const valveHandle = runtime.getNodeTarget(handleId)! as Mesh;
+      const baseQuat = valveHandle.quaternion.clone();
+      const basePosY = valveHandle.position.y;
+      const authoredMaterial = valveHandle.material as MeshStandardMaterial;
+      const angleDegrees = () => valveHandle.quaternion.angleTo(baseQuat) * (180 / Math.PI);
+
+      // Edit preview of data-mapping sweeps and restores cleanly on Stop
+      editor.dispatch({ type: "select-node", nodeId: handleId });
+      await runtime.project();
+      frame(10);
+      expect(runtime.startNodeMotionPreview?.(handleId, 0)).toBe(true);
+      frame(100);
+      frame(1100);
+      expect(angleDegrees()).toBeGreaterThan(20);
+      runtime.stopNodeMotionPreview?.();
+      expect(angleDegrees()).toBeCloseTo(0, 4);
+
+      // Enter presentation mode -> auto-starts data preview and applies initial reading (temp=45, opening=42)
+      runtime.setPresentationMode?.(true);
+      await editor.getDataService!().refreshPreview();
+
+      // Valve opening 42% maps to 37.8°; temperature 45 <= 80 so alarm has NOT started
+      expect(angleDegrees()).toBeCloseTo(37.8, 2);
+      expect(valveHandle.material).toBe(authoredMaterial);
+      expect((valveHandle.material as MeshStandardMaterial).emissive.getHexString()).toBe("000000");
+
+      // Demo trigger on valve: rotation must stay controlled by real-time mapping (37.8°),
+      // while position (demo-lift) runs in parallel!
+      expect(runtime.triggerPresentationNode?.(handleId, "demo-rotate")).toBe(false);
+      expect(runtime.triggerPresentationNode?.(handleId, "demo-lift")).toBe(true);
+      frame(2000);
+      frame(2500);
+      expect(angleDegrees()).toBeCloseTo(37.8, 2);
+      expect(valveHandle.position.y).toBeCloseTo(basePosY + 1, 3);
+
+      // New reading arrives: opening changes 42% -> 80% (72°), temperature rises 45 -> 85 (> 80 triggers alarm!)
+      currentPayload = { items: [{ id: "valve-01", temp: 85, opening: 80, stroke: 75 }] };
+      await editor.getDataService!().refreshPreview();
+      expect(angleDegrees()).toBeCloseTo(72, 2);
+      expect(valveHandle.position.y).toBeCloseTo(basePosY + 1, 3);
+      frame(3000);
+      frame(3500);
+      const alarmMaterial = valveHandle.material as MeshStandardMaterial;
+      expect(alarmMaterial.emissive.getHexString()).toBe("ef4444");
+      expect(alarmMaterial.emissiveIntensity).toBeCloseTo(1.5, 3);
+
+      // Staying above threshold (temp=92) does not re-trigger / reset the held alarm
+      currentPayload = { items: [{ id: "valve-01", temp: 92, opening: 10, stroke: 75 }] };
+      await editor.getDataService!().refreshPreview();
+      expect(angleDegrees()).toBeCloseTo(9, 2);
+      expect((valveHandle.material as MeshStandardMaterial).emissiveIntensity).toBeCloseTo(1.5, 3);
+
+      // Transport error restores mapped angle to base pose; recovery re-applies live reading
+      responseStatus = 500;
+      await editor.getDataService!().refreshPreview();
+      expect(angleDegrees()).toBeCloseTo(0, 2);
+
+      responseStatus = 200;
+      currentPayload = { items: [{ id: "valve-01", temp: 50, opening: 50, stroke: 50 }] };
+      await editor.getDataService!().refreshPreview();
+      expect(angleDegrees()).toBeCloseTo(45, 2);
+
+      // Exit presentation mode restores edit pose, authored material, and stops auto-started preview
+      runtime.setPresentationMode?.(false);
+      expect(angleDegrees()).toBeCloseTo(0, 4);
+      expect(valveHandle.position.y).toBeCloseTo(basePosY, 4);
+      expect(valveHandle.material).toBe(authoredMaterial);
+      expect(editor.getDataService!().getObjectDataState().preview.enabled).toBe(false);
+    } finally {
+      editor.dispose();
+    }
+  });
+
+  it("round-trips device-linked motions through .ek3d and resumes live readings after host credential reconnect", async () => {
+    const glb = encodeGlb({
+      asset: { version: "2.0" },
+      scene: 0,
+      scenes: [{ nodes: [0] }],
+      nodes: [{ name: "ValveHandle" }]
+    });
+    const author = createEditor({
+      credentials: [{ ref: "plant-token", label: "Plant Token", available: true }]
+    });
+    const imported = await author.importGlbAsset({
+      objectId: "valve",
+      name: "Valve",
+      expandImportedTargets: true,
+      asset: { id: "valve-glb", kind: "glb", label: "valve.glb", source: glb },
+      loader: { load: async () => (await new GLTFLoader().parseAsync(glb.buffer, "")).scene }
+    });
+    expect(imported.ok).toBe(true);
+    const handleId = Object.values(author.getSnapshot().nodes).find((node) => node.name === "ValveHandle")!.id;
+
+    const connCmd = buildSaveDataConnectionCommand(author.getSnapshot(), {
+      id: "conn-plant",
+      name: "Plant API",
+      baseUrl: "https://plant.example.test",
+      auth: { kind: "bearer", credentialRef: "plant-token" },
+      headers: {},
+      timeoutMs: 5_000
+    });
+    expect(connCmd.ok).toBe(true);
+    expect(author.dispatch(connCmd.ok ? connCmd.command : { type: "select-node", nodeId: null }).ok).toBe(true);
+
+    const queryCmd = buildSaveDataQueryCommand(author.getSnapshot(), {
+      id: "query-valve",
+      connectionId: "conn-plant",
+      name: "Valve Telemetry",
+      path: "/api/valves",
+      parameters: [],
+      updatePolicy: createDefaultDataQueryUpdatePolicy(),
+      mapping: {
+        mode: "array",
+        root: [{ kind: "key", key: "items" }],
+        identity: { kind: "path", path: [{ kind: "key", key: "id" }], valueType: "string" },
+        displayName: null,
+        observedAt: null,
+        sourceQuality: null,
+        properties: [
+          {
+            key: "opening",
+            label: "Opening",
+            type: "number",
+            nullable: false,
+            unit: "%",
+            source: [{ kind: "key", key: "opening" }],
+            transform: { kind: "raw" },
+            range: null,
+            allowed: null
+          }
+        ]
+      }
+    });
+    expect(queryCmd.ok).toBe(true);
+    expect(author.dispatch(queryCmd.ok ? queryCmd.command : { type: "select-node", nodeId: null }).ok).toBe(true);
+
+    const bindingCmd = buildSaveDataObjectBindingCommand(author.getSnapshot(), {
+      objectNodeId: "valve",
+      queryId: "query-valve",
+      deviceId: "valve-01",
+      enabled: true,
+      details: [{ key: "opening" }]
+    });
+    expect(bindingCmd.ok).toBe(true);
+    expect(author.dispatch(bindingCmd.ok ? bindingCmd.command : { type: "select-node", nodeId: null }).ok).toBe(true);
+
+    expect(author.dispatch({
+      type: "set-node-motion",
+      nodeId: handleId,
+      motion: {
+        kind: "data-mapping",
+        propertyKey: "opening",
+        property: "rotation",
+        axis: "y",
+        inputMin: 0,
+        inputMax: 100,
+        outputMin: 0,
+        outputMax: 90,
+        clamp: true
+      }
+    }).ok).toBe(true);
+
+    const exported = author.exportProject();
+    expect(exported.ok).toBe(true);
+    const packageBytes = new Uint8Array(exported.packageBytes!);
+    author.dispose();
+
+    // Reopen without credentials -> host reconnect outcome, saved field config intact
+    const reopened = createEditor();
+    try {
+      const restored = reopened.importProject(packageBytes);
+      expect(restored.ok).toBe(true);
+      expect(restored.outcome).toEqual({ kind: "reconnect", missingCredentialCount: 1 });
+      expect(getNodeMotions(reopened.getSnapshot().nodes[handleId])).toEqual([
+        {
+          kind: "data-mapping",
+          propertyKey: "opening",
+          property: "rotation",
+          axis: "y",
+          inputMin: 0,
+          inputMax: 100,
+          outputMin: 0,
+          outputMax: 90,
+          clamp: true
+        }
+      ]);
+
+      // Host supplies credentials and executor, mounts runtime, enters presentation mode -> live angle restores!
+      reopened.getDataService!().setHostCapabilities({
+        executor: async () => ({
+          status: 200,
+          body: JSON.stringify({ items: [{ id: "valve-01", opening: 42 }] })
+        }),
+        credentials: [{ ref: "plant-token", label: "Plant Token", available: true }],
+        authRevision: 1
+      });
+      const harness = createMotionRuntimeHarness(glb, "/valve.glb");
+      const runtime = harness.mount(reopened);
+      await runtime.project();
+      harness.frame(0);
+      const valveHandle = runtime.getNodeTarget(handleId)!;
+      const baseQuat = valveHandle.quaternion.clone();
+
+      runtime.setPresentationMode?.(true);
+      await reopened.getDataService!().refreshPreview();
+      expect(valveHandle.quaternion.angleTo(baseQuat) * (180 / Math.PI)).toBeCloseTo(37.8, 2);
+      runtime.setPresentationMode?.(false);
+    } finally {
+      reopened.dispose();
+    }
+  });
+
+  it("stops auto-started preview on runtime unmount, avoids auto-starting for non-data-motion scenes, and retries condition triggers once projection settles", async () => {
+    const glb = encodeGlb({
+      asset: { version: "2.0" },
+      scene: 0,
+      scenes: [{ nodes: [0] }],
+      nodes: [{ name: "AlarmHead" }]
+    });
+    let resolveLoad!: () => void;
+    let loadGate: Promise<void> = Promise.resolve();
+    const executor: DataRequestExecutor = async () => ({
+      status: 200,
+      body: JSON.stringify({ items: [{ id: "sensor-1", temp: 95 }] })
+    });
+
+    const editor = createEditor({ executor });
+    try {
+      const imported = await editor.importGlbAsset({
+        objectId: "sensor",
+        name: "Sensor",
+        expandImportedTargets: true,
+        asset: { id: "sensor-glb", kind: "glb", label: "sensor.glb", source: glb },
+        loader: { load: async () => (await new GLTFLoader().parseAsync(glb.buffer, "")).scene }
+      });
+      expect(imported.ok).toBe(true);
+      const headId = Object.values(editor.getSnapshot().nodes).find((node) => node.name === "AlarmHead")!.id;
+
+      const connCmd = buildSaveDataConnectionCommand(editor.getSnapshot(), {
+        id: "conn-1",
+        name: "Plant",
+        baseUrl: "https://plant.example.test",
+        auth: { kind: "none" },
+        headers: {},
+        timeoutMs: 5_000
+      });
+      expect(connCmd.ok && editor.dispatch(connCmd.command).ok).toBe(true);
+      const queryCmd = buildSaveDataQueryCommand(editor.getSnapshot(), {
+        id: "query-1",
+        connectionId: "conn-1",
+        name: "Telemetry",
+        path: "/api/telemetry",
+        parameters: [],
+        updatePolicy: createDefaultDataQueryUpdatePolicy(),
+        mapping: {
+          mode: "array",
+          root: [{ kind: "key", key: "items" }],
+          identity: { kind: "path", path: [{ kind: "key", key: "id" }], valueType: "string" },
+          displayName: null,
+          observedAt: null,
+          sourceQuality: null,
+          properties: [{
+            key: "temperature",
+            label: "Temperature",
+            type: "number",
+            nullable: false,
+            unit: "°C",
+            source: [{ kind: "key", key: "temp" }],
+            transform: { kind: "raw" },
+            range: null,
+            allowed: null
+          }]
+        }
+      });
+      expect(queryCmd.ok && editor.dispatch(queryCmd.command).ok).toBe(true);
+      const bindingCmd = buildSaveDataObjectBindingCommand(editor.getSnapshot(), {
+        objectNodeId: "sensor",
+        queryId: "query-1",
+        deviceId: "sensor-1",
+        enabled: true,
+        details: [{ key: "temperature" }]
+      });
+      expect(bindingCmd.ok && editor.dispatch(bindingCmd.command).ok).toBe(true);
+
+      // 1. Without any data-linked motions, entering presentation mode must NOT auto-start data preview
+      const frames = new Map<number, FrameRequestCallback>();
+      let handle = 0;
+      const mount = () => editor.mountRuntime({
+        container: document.createElement("div"),
+        resolver: new AssetResolverBridge(() => ({ uri: "/sensor.glb" })),
+        loader: {
+          load: async () => {
+            await loadGate;
+            const scene = (await new GLTFLoader().parseAsync(glb.buffer, "")).scene;
+            const target = scene.getObjectByName("AlarmHead")!;
+            const mesh = new Mesh(new BoxGeometry(1, 1, 1), new MeshStandardMaterial());
+            mesh.name = target.name;
+            target.parent!.add(mesh);
+            target.parent!.remove(target);
+            return scene;
+          }
+        },
+        rendererFactory: (container) => ({
+          domElement: container.ownerDocument.createElement("canvas"),
+          setSize() {}, render() {}, dispose() {}
+        }),
+        scheduleFrame: (cb) => { frames.set(++handle, cb); return handle; },
+        cancelFrame: (id) => { frames.delete(id); }
+      });
+
+      const runtime1 = mount();
+      await runtime1.project();
+      runtime1.setPresentationMode?.(true);
+      expect(editor.getDataService!().getObjectDataState().preview.enabled).toBe(false);
+      runtime1.setPresentationMode?.(false);
+
+      // 2. With a data-condition motion, if a high reading arrives while projection is still pending,
+      //    it must NOT prematurely latch true; once projection settles, the trigger fires cleanly!
+      expect(editor.dispatch({
+        type: "set-node-motion",
+        nodeId: headId,
+        motion: {
+          kind: "fixed-rotation",
+          axis: "y",
+          degrees: 90,
+          durationSeconds: 0.2,
+          easing: "linear",
+          trigger: { kind: "data-condition", propertyKey: "temperature", operator: "gt", value: 80 }
+        }
+      }).ok).toBe(true);
+
+      loadGate = new Promise<void>((resolve) => { resolveLoad = resolve; });
+      const runtime2 = mount();
+      const pendingProject = runtime2.project();
+      runtime2.setPresentationMode?.(true);
+      await editor.getDataService!().refreshPreview(); // temp=95 arrives while projection is still pending!
+      expect(editor.getDataService!().getObjectDataState().preview.enabled).toBe(true);
+
+      resolveLoad();
+      await pendingProject;
+      const head = runtime2.getNodeTarget(headId)!;
+      const baseQuat = head.quaternion.clone();
+      const step = (time: number) => {
+        const pending = [...frames.values()][0];
+        expect(pending).toBeTypeOf("function");
+        frames.clear();
+        pending!(time);
+      };
+      step(100);
+      step(300);
+      expect(head.quaternion.angleTo(baseQuat) * (180 / Math.PI)).toBeCloseTo(90, 1);
+
+      // 3. Remounting / unmounting runtime during presentation stops auto-started preview cleanly
+      loadGate = Promise.resolve();
+      const runtime3 = mount();
+      expect(editor.getDataService!().getObjectDataState().preview.enabled).toBe(false);
+      await runtime3.project();
     } finally {
       editor.dispose();
     }

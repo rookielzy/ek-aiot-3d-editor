@@ -18,8 +18,11 @@ import {
   supportsNodeMotionKind,
   supportsNodeMotionPlayback,
   type NodeMotion,
-  type NodeMotionAxis
+  type NodeMotionAxis,
+  type NodeMotionDataMappingProperty,
+  type NodeMotionPropertyChannel
 } from "../snapshot/node-motion";
+import type { NodeMotionDataMappingAssignment } from "./node-motion-data";
 import { NodeMotionMaterialController, type ActiveMaterialMotionTrack } from "./node-motion-material";
 import { computeLocalScalePivot, computeScaleLocalOffset, rotateScaleLocalOffset } from "./node-motion-scale";
 import type { AuthoredCameraView, AuthoredCameraViewInput } from "../cameras/types";
@@ -120,6 +123,7 @@ export interface EditorRuntime {
   captureCameraView(input?: Pick<AuthoredCameraViewInput, "id" | "name" | "metadata">): RuntimeCameraViewCaptureResult;
   applyCameraView(view: AuthoredCameraView): void;
   setDataColors?(assignments: readonly DataColorAssignment[]): readonly DataColorObjectCapability[];
+  setDataMotionMappings?(assignments: readonly NodeMotionDataMappingAssignment[]): void;
   setDataDisplayValues?(values: ReadonlyMap<string, string>, problems?: readonly Problem[]): void;
   startDataDisplayAnchorPick?(onComplete: (nodeId: string | null) => void): (() => void) | null;
   subscribeProjection?(subscriber: RuntimeProjectionSubscriber): Unsubscribe;
@@ -264,6 +268,8 @@ export class ThreeEditorRuntime implements EditorRuntime {
   #presentationTracks = new Map<string, RuntimeMotionTrack>();
   #presentationMaterials: NodeMotionMaterialController;
   #presentationModeSubscribers = new Set<RuntimeProjectionSubscriber>();
+  #dataMappings = new Map<string, NodeMotionDataMappingAssignment>();
+  #editDataMappingBases = new Map<string, RuntimeNodeMotionBase>();
   #projectedSnapshot: SceneSnapshot | null = null;
   #unsubscribe: (() => void) | null = null;
   #unsubscribeSnap: (() => void) | null = null;
@@ -434,6 +440,7 @@ export class ThreeEditorRuntime implements EditorRuntime {
     if (this.#motionPreview) this.stopNodeMotionPreview();
     else this.#notifyMotionPreview();
     this.#restorePresentationMotions();
+    this.#restoreEditDataMappings();
     this.#cancelMarquee();
     this.#pointerStart = null;
     // Authored materials must be clean before the material projector reads them;
@@ -479,6 +486,92 @@ export class ThreeEditorRuntime implements EditorRuntime {
     this.#resyncMotionMaterialTracks();
     this.invalidateRender();
     return capabilities;
+  }
+
+  setDataMotionMappings(assignments: readonly NodeMotionDataMappingAssignment[]): void {
+    this.#assertActive();
+    const previous = this.#dataMappings;
+    const next = new Map<string, NodeMotionDataMappingAssignment>();
+    for (const assignment of assignments) {
+      next.set(`${assignment.nodeId}\0${assignment.property}`, assignment);
+    }
+    this.#dataMappings = next;
+    if (!this.#projectedSnapshot || this.#motionPreview) {
+      return;
+    }
+    if (!this.#presentationMode && next.size === 0) {
+      if (this.#editDataMappingBases.size > 0) {
+        this.#restoreEditDataMappings();
+        this.#syncSelectionVisuals();
+        this.#syncRendererShadowMap();
+        this.invalidateRender();
+      }
+      return;
+    }
+    const bases = this.#presentationMode ? this.#presentationNodeBases : this.#editDataMappingBases;
+    const updatedObjects = new Set<Object3D>();
+    for (const [key, prev] of previous) {
+      if (!next.has(key)) {
+        const base = bases.get(prev.nodeId);
+        if (base) {
+          restoreDataMappingChannelValue(base, prev.property);
+          updatedObjects.add(base.object);
+        }
+      }
+    }
+    for (const [key, assignment] of next) {
+      if (this.#presentationMode) {
+        this.#presentationTracks.delete(key);
+      }
+      const object = this.getNodeTarget(assignment.nodeId);
+      if (!object) continue;
+      if (assignment.value === null) {
+        const base = bases.get(assignment.nodeId);
+        if (base) {
+          restoreDataMappingChannelValue(base, assignment.property);
+          updatedObjects.add(base.object);
+        }
+        continue;
+      }
+      let base = bases.get(assignment.nodeId);
+      if (!base) {
+        base = createRuntimeNodeMotionBase(assignment.nodeId, object);
+        bases.set(assignment.nodeId, base);
+      }
+      applyDataMappingChannelValue(base, assignment.property, assignment.axis, assignment.value);
+      updatedObjects.add(base.object);
+    }
+    if (updatedObjects.size > 0) {
+      for (const object of updatedObjects) {
+        object.updateMatrix();
+        object.updateWorldMatrix(true, true);
+      }
+      if (!this.#presentationMode) {
+        this.#syncSelectionVisuals();
+      }
+      this.#syncRendererShadowMap();
+      this.invalidateRender();
+    }
+  }
+
+  #hasDataMappingForChannel(nodeId: string, channel: NodeMotionPropertyChannel): boolean {
+    if (channel !== "rotation" && channel !== "position") return false;
+    if (this.#dataMappings.has(`${nodeId}\0${channel}`)) return true;
+    const node = this.#projectedSnapshot?.nodes[nodeId];
+    return getNodeMotions(node).some(
+      (motion) => motion.kind === "data-mapping" && motion.property === channel
+    );
+  }
+
+  #restoreEditDataMappings(): void {
+    for (const base of this.#editDataMappingBases.values()) {
+      base.object.position.copy(base.basePosition);
+      base.object.quaternion.copy(base.baseQuaternion);
+      base.object.scale.copy(base.baseScale);
+      base.object.updateMatrix();
+      base.object.updateWorldMatrix(true, true);
+    }
+    this.#editDataMappingBases.clear();
   }
 
   #hasActiveDataColor(nodeId: string): boolean {
@@ -609,6 +702,7 @@ export class ThreeEditorRuntime implements EditorRuntime {
       : motions.map((motion, index) => ({ index, motion }));
     if (selectedEntries.length === 0) return false;
 
+    this.#restoreEditDataMappings();
     const base = createRuntimeNodeMotionBase(nodeId, object);
     const channelTracks = new Map<string, RuntimeMotionTrack>();
     for (const entry of selectedEntries) {
@@ -665,6 +759,9 @@ export class ThreeEditorRuntime implements EditorRuntime {
     this.#syncSelectionVisuals();
     this.#syncRendererShadowMap();
     this.setTransformEnabled(this.#transformEnabled, this.#allowDataDisplays);
+    if (this.#dataMappings.size > 0 && !this.#presentationMode) {
+      this.setDataMotionMappings([...this.#dataMappings.values()]);
+    }
     this.invalidateRender();
     this.#notifyMotionPreview();
   }
@@ -675,9 +772,12 @@ export class ThreeEditorRuntime implements EditorRuntime {
 
   setPresentationMode(enabled: boolean): void {
     if (this.#disposed || this.#presentationMode === enabled) return;
-    this.#presentationMode = enabled;
     if (enabled) {
       this.stopNodeMotionPreview();
+      this.#restoreEditDataMappings();
+    }
+    this.#presentationMode = enabled;
+    if (enabled) {
       this.#finishAnchorPick(null);
       this.#cancelMarquee();
       this.#pointerStart = null;
@@ -767,22 +867,27 @@ export class ThreeEditorRuntime implements EditorRuntime {
   }
 
   #triggerPresentationMotion(nodeId: string, motionIndex: number, motion: NodeMotion): boolean {
+    if (motion.kind === "data-mapping") return false;
     if (this.#getNodeMotionTargetState(nodeId, motion) !== "ready") return false;
     const object = this.getNodeTarget(nodeId);
     if (!object) return false;
+
+    const channel = getNodeMotionPropertyChannel(motion);
+    const trackKey = `${nodeId}\0${channel}`;
+    // Per ADR 0002, real-time data mapping and data color hold control of their channels.
+    if (this.#hasDataMappingForChannel(nodeId, channel)) {
+      this.#presentationTracks.delete(trackKey);
+      return false;
+    }
+    if (motion.kind === "material-transition" && motion.property === "color" && this.#hasActiveDataColor(nodeId)) {
+      this.#presentationTracks.delete(trackKey);
+      return false;
+    }
 
     let base = this.#presentationNodeBases.get(nodeId);
     if (!base) {
       base = createRuntimeNodeMotionBase(nodeId, object);
       this.#presentationNodeBases.set(nodeId, base);
-    }
-
-    const channel = getNodeMotionPropertyChannel(motion);
-    const trackKey = `${nodeId}\0${channel}`;
-    // Per ADR 0002, real-time data color holds control of material.color.
-    if (motion.kind === "material-transition" && motion.property === "color" && this.#hasActiveDataColor(nodeId)) {
-      this.#presentationTracks.delete(trackKey);
-      return false;
     }
     const existing = this.#presentationTracks.get(trackKey);
     if (existing && existing.motionIndex === motionIndex) {
@@ -848,6 +953,7 @@ export class ThreeEditorRuntime implements EditorRuntime {
         const motions = getNodeMotions(candidate);
         for (let motionIndex = 0; motionIndex < motions.length; motionIndex += 1) {
           const motion = motions[motionIndex]!;
+          if (motion.kind === "data-mapping") continue;
           const trigger = resolveNodeMotionTrigger(motion);
           if (trigger.kind !== "click") continue;
           if (candidateSet.has(trigger.targetNodeId ?? candidate.id)) {
@@ -892,6 +998,7 @@ export class ThreeEditorRuntime implements EditorRuntime {
       const motions = getNodeMotions(node);
       for (let motionIndex = 0; motionIndex < motions.length; motionIndex += 1) {
         const motion = motions[motionIndex]!;
+        if (motion.kind === "data-mapping") continue;
         if (resolveNodeMotionTrigger(motion).kind === "scene-load") {
           this.#triggerPresentationMotion(node.id, motionIndex, motion);
         }
@@ -1120,6 +1227,8 @@ export class ThreeEditorRuntime implements EditorRuntime {
     this.#disposed = true;
     this.stopNodeMotionPreview();
     this.#restorePresentationMotions();
+    this.#restoreEditDataMappings();
+    this.#dataMappings.clear();
     this.#syncPresentationPointerListeners(false);
     this.#presentationMode = false;
     this.#motionPreviewSubscribers.clear();
@@ -1644,6 +1753,37 @@ interface CreateRuntimeMotionTrackOptions {
   isChannelHandoff: boolean;
 }
 
+function applyDataMappingChannelValue(
+  base: RuntimeNodeMotionBase,
+  property: NodeMotionDataMappingProperty,
+  axis: NodeMotionAxis,
+  value: number
+): void {
+  if (property === "rotation") {
+    base.object.quaternion.copy(base.baseQuaternion);
+    base.object.rotateOnAxis(MOTION_AXES[axis], value * DEG_TO_RAD);
+    base.currentAxisRotation = { axis, degrees: value };
+    resyncScalePivotPosition(base);
+    return;
+  }
+  base.currentAnimatedPosition.copy(base.basePosition).addScaledVector(MOTION_AXES[axis], value);
+  syncNodeMotionObjectPosition(base);
+}
+
+function restoreDataMappingChannelValue(
+  base: RuntimeNodeMotionBase,
+  property: NodeMotionDataMappingProperty
+): void {
+  if (property === "rotation") {
+    base.object.quaternion.copy(base.baseQuaternion);
+    base.currentAxisRotation = null;
+    resyncScalePivotPosition(base);
+    return;
+  }
+  base.currentAnimatedPosition.copy(base.basePosition);
+  syncNodeMotionObjectPosition(base);
+}
+
 function createRuntimeMotionTrack(
   nodeId: string,
   motionIndex: number,
@@ -1663,7 +1803,9 @@ function createRuntimeMotionTrack(
   let targetScaleLocalOffset = new Vector3(0, 0, 0);
   let materialTrack: ActiveMaterialMotionTrack | null = null;
 
-  if (cloned.kind === "material-transition") {
+  if (cloned.kind === "data-mapping") {
+    // Edit preview sweeps outputMin <-> outputMax dynamically in applyNodeMotionFrame.
+  } else if (cloned.kind === "material-transition") {
     materialTrack = options.materials.beginTrack(nodeId, base.object, cloned);
     if (!materialTrack) return null;
   } else if (cloned.kind === "scale") {
@@ -1711,6 +1853,12 @@ function applyNodeMotionFrame(
 ): boolean {
   const start = track.firstFrame ?? time;
   const elapsedMs = Math.max(0, time - start);
+  if (track.motion.kind === "data-mapping") {
+    const { progress } = evaluateBoundedMotionFrame(elapsedMs, 2, "ease-in-out", LEGACY_PING_PONG_PLAYBACK);
+    const mapped = track.motion.outputMin + (track.motion.outputMax - track.motion.outputMin) * progress;
+    applyDataMappingChannelValue(track.base, track.motion.property, track.motion.axis, mapped);
+    return true;
+  }
   if (track.motion.kind === "continuous-spin") {
     const period = 360_000 / Math.abs(track.motion.degreesPerSecond);
     const elapsed = elapsedMs % period;

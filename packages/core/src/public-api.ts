@@ -195,12 +195,14 @@ export {
   buildDataConfigProblems,
   classifyDataConfigProblems,
   DATA_CONFIG_PROBLEM_CODES,
+  inspectNodeMotionDataConfig,
   isDataConfigProblemCode
 } from "./data-sources/config-problems";
 export type {
   DataConfigProblemCode,
   DataRestoreOutcome,
-  DataRestoreOutcomeKind
+  DataRestoreOutcomeKind,
+  NodeMotionDataConfigInspection
 } from "./data-sources/config-problems";
 export type {
   DataQueryDraftExecutionOptions,
@@ -530,6 +532,7 @@ export type {
   RuntimeProblemSnapshot,
   RuntimeProblemSubscriber
 } from "./runtime/editor-runtime";
+export type { NodeMotionDataMappingAssignment } from "./runtime/node-motion-data";
 export type { RuntimeCameraViewCaptureResult } from "./runtime/authored-camera-view";
 export type {
   GltfDecoderConfiguration,
@@ -801,11 +804,16 @@ export { createEmptySnapshot, createTransform } from "./snapshot/defaults";
 export type {
   BoundedNodeMotion,
   ContinuousSpinMotion,
+  DataMappingMotion,
   FixedRotationMotion,
   MaterialTransitionMotion,
   NodeMotion,
   NodeMotionAxis,
   NodeMotionClickTrigger,
+  NodeMotionDataBindingRef,
+  NodeMotionDataConditionTrigger,
+  NodeMotionDataMappingProperty,
+  NodeMotionDataOperator,
   NodeMotionEasing,
   NodeMotionEndBehavior,
   NodeMotionKind,
@@ -819,20 +827,28 @@ export type {
   NodeMotionTriggerKind,
   OneWayTranslationMotion,
   PingPongTranslationMotion,
-  ScaleMotion
+  ScaleMotion,
+  TriggerableNodeMotion
 } from "./snapshot/node-motion";
 export {
   createDefaultMaterialTransitionMotion,
   createDefaultNodeMotion,
+  DEFAULT_DATA_MAPPING_MOTION,
   DEFAULT_FIXED_ROTATION_MOTION,
   DEFAULT_MATERIAL_TRANSITION_MOTION,
   DEFAULT_NODE_MOTION,
+  DEFAULT_NODE_MOTION_DATA_TRIGGER,
   DEFAULT_NODE_MOTION_PLAYBACK,
   DEFAULT_ONE_WAY_TRANSLATION_MOTION,
   DEFAULT_SCALE_MOTION,
+  evaluateNodeMotionDataCondition,
+  evaluateNodeMotionDataMapping,
+  getNodeMotionDataBindingRef,
   getNodeMotionPropertyChannel,
   getNodeMotions,
   hasNodeMotions,
+  NODE_MOTION_DATA_MAPPING_PROPERTIES,
+  NODE_MOTION_DATA_OPERATORS,
   NODE_MOTION_EASINGS,
   NODE_MOTION_END_BEHAVIORS,
   NODE_MOTION_KINDS,
@@ -840,6 +856,7 @@ export {
   NODE_MOTION_PLAYBACK_MODES,
   NODE_MOTION_SCALE_ORIGINS,
   NODE_MOTION_TRIGGER_KINDS,
+  resolveNodeMotionDataSourceNodeId,
   resolveNodeMotionPlayback,
   resolveNodeMotionTrigger,
   supportsNodeMaterialMotion,
@@ -848,7 +865,9 @@ export {
 export type { BuildNodeMotionFieldsOptions, NodeMotionFieldId, ResolvedNodeMotionPreviewState } from "./inspector/node-motion";
 export {
   buildNodeMotionFields,
+  createNodeMotionForNode,
   getAvailableNodeMotionKindActions,
+  getNodeMotionDataProblemKey,
   getNodeMotionFieldProblemKey,
   getNodeMotionTitleKey,
   getSelectedNodeForMotion,

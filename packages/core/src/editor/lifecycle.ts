@@ -27,6 +27,7 @@ import { replaceProjectAsset } from "../project/replace-asset";
 import type { ProjectAssetPayloadSummary, ProjectAssetSourceInput } from "../project/project-api";
 import type { ProjectExportOptions, ProjectExportResult, ProjectImportOptions, ProjectImportResult, ProjectRestoreOutcome, ReplaceAssetInput, ReplaceAssetResult } from "../project/project-api";
 import { ThreeEditorRuntime, type EditorRuntime } from "../runtime/editor-runtime";
+import { CoreNodeMotionDataController } from "../runtime/node-motion-data";
 import { disposeObjectTree } from "../runtime/disposal";
 import { GlbImportError, ThreeGltfLoaderAdapter } from "../runtime/gltf-loader-adapter";
 import { EditorTransformModeState, type TransformModeSubscriber } from "../runtime/transform/transform-mode";
@@ -59,6 +60,7 @@ export class CoreEditor implements EditorWithGlbImport {
   #dataCredentials: readonly DataCredentialDescriptor[] = [];
   #dataService: CoreDataService;
   #dataColorService: CoreDataColorService;
+  #nodeMotionDataController: CoreNodeMotionDataController;
   #unsubscribePreviewLock: (() => void) | null = null;
   #disposed = false;
 
@@ -86,6 +88,11 @@ export class CoreEditor implements EditorWithGlbImport {
       maxResponseBytes: options.maxResponseBytes
     });
     this.#dataColorService = new CoreDataColorService({
+      getSnapshot: () => this.store.getSnapshot(),
+      subscribeSnapshot: (listener) => this.store.subscribe(() => listener()),
+      dataService: this.#dataService
+    });
+    this.#nodeMotionDataController = new CoreNodeMotionDataController({
       getSnapshot: () => this.store.getSnapshot(),
       subscribeSnapshot: (listener) => this.store.subscribe(() => listener()),
       dataService: this.#dataService
@@ -547,6 +554,7 @@ export class CoreEditor implements EditorWithGlbImport {
     this.#assertActive();
     this.#dataColorService.setSink(null);
     this.#dataColorService.endTrial();
+    this.#nodeMotionDataController.setSink(null);
     if (this.#runtime) {
       this.#runtime.dispose();
       this.#runtime = null;
@@ -569,6 +577,13 @@ export class CoreEditor implements EditorWithGlbImport {
       setDataColors: (assignments) => runtime.setDataColors?.(assignments) ?? [],
       subscribeProjection: (subscriber) => runtime.subscribeProjection?.(subscriber) ?? (() => {})
     });
+    this.#nodeMotionDataController.setSink({
+      isPresentationMode: () => Boolean(runtime.isPresentationMode?.()),
+      setDataMotionMappings: (assignments) => { runtime.setDataMotionMappings?.(assignments); },
+      triggerPresentationNode: (nodeId, motionIndex) => Boolean(runtime.triggerPresentationNode?.(nodeId, motionIndex)),
+      subscribeProjection: (subscriber) => runtime.subscribeProjection?.(subscriber) ?? (() => {}),
+      subscribePresentationMode: (subscriber) => runtime.subscribePresentationMode?.(subscriber) ?? (() => {})
+    });
     runtime.setTransformEnabled?.(!this.#dataService.getObjectDataState().preview.enabled, true);
     this.#notifyRuntimeSubscribers();
     return this.#runtime;
@@ -586,6 +601,7 @@ export class CoreEditor implements EditorWithGlbImport {
     this.#disposed = true;
     this.#unsubscribePreviewLock?.();
     this.#unsubscribePreviewLock = null;
+    this.#nodeMotionDataController.dispose();
     this.#dataColorService.dispose();
     this.#dataService.dispose();
     this.#runtime?.dispose();

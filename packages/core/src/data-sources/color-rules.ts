@@ -26,39 +26,48 @@ export function evaluateDataColorRules(
   return null;
 }
 
-export function matchesDataColorRule(rule: DataColorRule, value: DataParameterValue): boolean {
+export function matchesDataComparison(
+  operator: DataColorOperator,
+  expected: DataParameterValue,
+  max: number | null | undefined,
+  value: DataParameterValue
+): boolean {
   if (typeof value === "number" && !Number.isFinite(value)) {
     return false;
   }
-  switch (rule.operator) {
+  switch (operator) {
     case "eq":
-      return typeof value === typeof rule.value && value === rule.value;
+      return typeof value === typeof expected && value === expected;
     case "ne":
-      return typeof value === typeof rule.value && value !== rule.value;
+      return typeof value === typeof expected && value !== expected;
     case "between":
       return typeof value === "number" &&
-        typeof rule.value === "number" &&
-        typeof rule.max === "number" &&
-        value >= rule.value &&
-        value <= rule.max;
+        typeof expected === "number" &&
+        typeof max === "number" &&
+        value >= expected &&
+        value <= max;
     default: {
-      if (typeof value !== "number" || typeof rule.value !== "number") {
+      if (typeof value !== "number" || typeof expected !== "number") {
         return false;
       }
-      switch (rule.operator) {
+      switch (operator) {
         case "gt":
-          return value > rule.value;
+          return value > expected;
         case "gte":
-          return value >= rule.value;
+          return value >= expected;
         case "lt":
-          return value < rule.value;
+          return value < expected;
         case "lte":
-          return value <= rule.value;
+          return value <= expected;
         default:
           return false;
       }
     }
   }
+}
+
+export function matchesDataColorRule(rule: DataColorRule, value: DataParameterValue): boolean {
+  return matchesDataComparison(rule.operator, rule.value, rule.max, value);
 }
 
 export function dataColorOperatorsForType(type: DataMappedValueType): readonly DataColorOperator[] {

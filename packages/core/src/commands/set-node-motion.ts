@@ -3,6 +3,7 @@ import {
   cloneNodeMotion,
   cloneNodeMotions,
   getNodeMotions,
+  isTriggerableNodeMotion,
   supportsNodeMotion,
   supportsNodeMotionKind,
   supportsNodeMotionTriggerTarget,
@@ -27,7 +28,9 @@ export function applySetNodeMotions(snapshot: SceneSnapshot, command: SetNodeMot
   const previousMotions = getNodeMotions(node);
   const previousTargetIds = new Set<string>(
     previousMotions.flatMap((motion) =>
-      motion.trigger?.kind === "click" && motion.trigger.targetNodeId ? [motion.trigger.targetNodeId] : []
+      isTriggerableNodeMotion(motion) && motion.trigger?.kind === "click" && motion.trigger.targetNodeId
+        ? [motion.trigger.targetNodeId]
+        : []
     )
   );
   for (const motion of command.motions) {
@@ -55,7 +58,9 @@ function validateMotionTriggerTarget(
   motion: NodeMotion,
   previousTargetIds: ReadonlySet<string>
 ): void {
-  const nextTargetId = motion.trigger?.kind === "click" ? motion.trigger.targetNodeId : undefined;
+  const nextTargetId = isTriggerableNodeMotion(motion) && motion.trigger?.kind === "click"
+    ? motion.trigger.targetNodeId
+    : undefined;
   if (nextTargetId !== undefined && !previousTargetIds.has(nextTargetId)) {
     const triggerTarget = snapshot.nodes[nextTargetId];
     if (!supportsNodeMotionTriggerTarget(triggerTarget)) {

@@ -1,6 +1,6 @@
 import { useId, useLayoutEffect, useState } from "react";
 import {
-  buildNodeMotionFields, createDefaultNodeMotion, getAvailableNodeMotionKindActions, getNodeMotionFieldProblemKey, getNodeMotions, getNodeMotionTitleKey, isNodeMotionTriggerTargetMissing, resolveNodeMotionPreviewStates, updateNodeMotionField,
+  buildNodeMotionFields, createNodeMotionForNode, getAvailableNodeMotionKindActions, getNodeMotionDataProblemKey, getNodeMotionFieldProblemKey, getNodeMotions, getNodeMotionTitleKey, isNodeMotionTriggerTargetMissing, resolveNodeMotionPreviewStates, updateNodeMotionField,
   type Editor, type EditorRuntime, type NodeMotion, type NodeMotionFieldId, type NodeMotionKind, type NodeMotionPreviewState, type SceneSnapshot
 } from "@ek-aiot/3d-editor-core";
 import { InspectorFieldControl } from "./InspectorFieldControl";
@@ -32,8 +32,9 @@ export function NodeMotionInspector({ editor, snapshot, runtime, nodeId, motions
   }
 
   function add(kind: NodeMotionKind) {
-    const current = getNodeMotions(editor.getSnapshot().nodes[nodeId]);
-    return save([...current, createDefaultNodeMotion(kind)]);
+    const latest = editor.getSnapshot();
+    const current = getNodeMotions(latest.nodes[nodeId]);
+    return save([...current, createNodeMotionForNode(kind, latest, nodeId)]);
   }
 
   function remove(index: number) {
@@ -42,10 +43,11 @@ export function NodeMotionInspector({ editor, snapshot, runtime, nodeId, motions
   }
 
   function commit(index: number, field: NodeMotionFieldId, input: string) {
-    const currentList = getNodeMotions(editor.getSnapshot().nodes[nodeId]);
+    const latest = editor.getSnapshot();
+    const currentList = getNodeMotions(latest.nodes[nodeId]);
     const current = currentList[index];
     if (!current) return false;
-    const next = updateNodeMotionField(current, field, input, { nodeId });
+    const next = updateNodeMotionField(current, field, input, { nodeId, snapshot: latest });
     setInvalidTarget(next ? null : { index, field });
     if (next === null) return false;
     return save(currentList.map((entry, entryIndex) => entryIndex === index ? next : entry));
@@ -59,6 +61,7 @@ export function NodeMotionInspector({ editor, snapshot, runtime, nodeId, motions
             const { itemState, itemPlaying } = previewItems[index]!;
             const fields = buildNodeMotionFields(motion, playing ? "playing" : itemState, { snapshot, nodeId });
             const fieldError = invalidTarget?.index === index ? invalidTarget.field : null;
+            const dataProblemKey = getNodeMotionDataProblemKey(snapshot, nodeId, motion);
             return (
               <article key={motion.id ?? `${index}:${motion.kind}`} className="ek-motion-item" data-motion-index={index}>
                 <header className="ek-inspector-section__header">
@@ -94,6 +97,9 @@ export function NodeMotionInspector({ editor, snapshot, runtime, nodeId, motions
                 ) : null}
                 {isNodeMotionTriggerTargetMissing(snapshot, motion) ? (
                   <p className="ek-inspector-warning" role="status">{i18n.t("inspector.motion.trigger-target-missing")}</p>
+                ) : null}
+                {dataProblemKey ? (
+                  <p className="ek-inspector-warning" role="status">{i18n.t(dataProblemKey)}</p>
                 ) : null}
               </article>
             );

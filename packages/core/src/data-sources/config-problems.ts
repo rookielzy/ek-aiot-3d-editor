@@ -1,8 +1,16 @@
 import { createDisplayMessageDescriptor } from "../i18n/display-messages";
 import type { JsonValue } from "../snapshot/json";
+import {
+  getNodeMotionDataBindingRef,
+  getNodeMotions,
+  isNumericOnlyDataOperator,
+  resolveNodeMotionDataSourceNodeId,
+  supportsNodeMotion,
+  type NodeMotion
+} from "../snapshot/node-motion";
 import type { Problem, ProblemTarget } from "../problems/types";
-import type { SceneSnapshot } from "../snapshot/types";
-import type { DataCredentialDescriptor } from "./types";
+import type { SceneNode, SceneSnapshot } from "../snapshot/types";
+import type { DataCredentialDescriptor, DataPropertyMapping } from "./types";
 
 /**
  * Durable references that cannot resolve are configuration damage, not a
@@ -28,6 +36,21 @@ const CONFIG_PROBLEM_CODES = {
     title: "Data query points to a missing connection",
     detail: "Query {queryId} references connection {connectionId}, which is not part of the saved data configuration.",
     severity: "error"
+  },
+  "config-motion-binding-missing": {
+    title: "Motion references a missing device data binding",
+    detail: "Motion on node {nodeId} requires a device data binding on object {sourceNodeId}.",
+    severity: "error"
+  },
+  "config-motion-field-missing": {
+    title: "Motion references a missing device field",
+    detail: "Motion on node {nodeId} references field {propertyKey}, which is not mapped by query {queryId}.",
+    severity: "error"
+  },
+  "config-motion-field-type-mismatch": {
+    title: "Motion references an incompatible device field",
+    detail: "Motion on node {nodeId} cannot use field {propertyKey} ({actualType}) as {expectedType}.",
+    severity: "error"
   }
 } as const;
 
@@ -52,6 +75,96 @@ export interface DataRestoreOutcome {
   configProblems: readonly Problem[];
   /** Connections whose credential the host does not currently provide. */
   missingCredentialCount: number;
+}
+
+export type NodeMotionDataConfigInspection =
+  | {
+    status: "ok";
+    sourceObjectNodeId: string;
+    queryId: string;
+    property: DataPropertyMapping;
+  }
+  | {
+    status: "binding-missing";
+    sourceObjectNodeId: string | null;
+  }
+  | {
+    status: "query-missing";
+    sourceObjectNodeId: string;
+    queryId: string;
+  }
+  | {
+    status: "field-missing";
+    sourceObjectNodeId: string;
+    queryId: string;
+    propertyKey: string;
+  }
+  | {
+    status: "field-type-mismatch";
+    sourceObjectNodeId: string;
+    queryId: string;
+    propertyKey: string;
+    expectedType: string;
+    actualType: string;
+  };
+
+export function inspectNodeMotionDataConfig(
+  snapshot: Pick<SceneSnapshot, "nodes" | "dataSources">,
+  nodeId: string,
+  motion: NodeMotion
+): NodeMotionDataConfigInspection | null {
+  const ref = getNodeMotionDataBindingRef(motion);
+  if (!ref) return null;
+  const sourceObjectNodeId = resolveNodeMotionDataSourceNodeId(snapshot, nodeId, ref.sourceNodeId);
+  const binding = sourceObjectNodeId ? snapshot.dataSources.bindings[sourceObjectNodeId] : undefined;
+  if (!sourceObjectNodeId || !binding) {
+    return { status: "binding-missing", sourceObjectNodeId };
+  }
+  const query = snapshot.dataSources.queries[binding.queryId];
+  if (!query) {
+    return { status: "query-missing", sourceObjectNodeId, queryId: binding.queryId };
+  }
+  const propertyKey = ref.propertyKey.trim();
+  const property = propertyKey
+    ? query.mapping.properties.find((candidate) => candidate.key === propertyKey)
+    : undefined;
+  if (!property) {
+    return { status: "field-missing", sourceObjectNodeId, queryId: binding.queryId, propertyKey };
+  }
+  if (ref.kind === "mapping") {
+    if (property.type !== "number") {
+      return {
+        status: "field-type-mismatch",
+        sourceObjectNodeId,
+        queryId: binding.queryId,
+        propertyKey,
+        expectedType: "number",
+        actualType: property.type
+      };
+    }
+    return { status: "ok", sourceObjectNodeId, queryId: binding.queryId, property };
+  }
+  if (isNumericOnlyDataOperator(ref.trigger.operator) && property.type !== "number") {
+    return {
+      status: "field-type-mismatch",
+      sourceObjectNodeId,
+      queryId: binding.queryId,
+      propertyKey,
+      expectedType: "number",
+      actualType: property.type
+    };
+  }
+  if (typeof ref.trigger.value !== property.type) {
+    return {
+      status: "field-type-mismatch",
+      sourceObjectNodeId,
+      queryId: binding.queryId,
+      propertyKey,
+      expectedType: property.type,
+      actualType: typeof ref.trigger.value
+    };
+  }
+  return { status: "ok", sourceObjectNodeId, queryId: binding.queryId, property };
 }
 
 /**
@@ -95,7 +208,91 @@ export function buildDataConfigProblems(
     }
   }
 
+  for (const node of Object.values(snapshot.nodes)) {
+    if (!supportsNodeMotion(node)) continue;
+    const motions = getNodeMotions(node);
+    for (let motionIndex = 0; motionIndex < motions.length; motionIndex += 1) {
+      const inspection = inspectNodeMotionDataConfig(snapshot, node.id, motions[motionIndex]!);
+      if (!inspection || inspection.status === "ok" || inspection.status === "query-missing") {
+        continue;
+      }
+      if (inspection.status === "binding-missing") {
+        const target = motionConfigTarget(node, null, null, null);
+        problems.push(createConfigProblem(
+          "config-motion-binding-missing",
+          target,
+          {
+            nodeId: node.id,
+            sourceNodeId: inspection.sourceObjectNodeId ?? node.id,
+            motionIndex
+          },
+          `data:config:motion:${node.id}:${motionIndex}:config-motion-binding-missing`
+        ));
+        continue;
+      }
+      if (inspection.status === "field-missing") {
+        const target = motionConfigTarget(node, inspection.sourceObjectNodeId, inspection.queryId, inspection.propertyKey);
+        problems.push(createConfigProblem(
+          "config-motion-field-missing",
+          target,
+          {
+            nodeId: node.id,
+            sourceNodeId: inspection.sourceObjectNodeId,
+            queryId: inspection.queryId,
+            propertyKey: inspection.propertyKey || "(empty)",
+            motionIndex
+          },
+          `data:config:motion:${node.id}:${motionIndex}:config-motion-field-missing`
+        ));
+        continue;
+      }
+      const target = motionConfigTarget(node, inspection.sourceObjectNodeId, inspection.queryId, inspection.propertyKey);
+      problems.push(createConfigProblem(
+        "config-motion-field-type-mismatch",
+        target,
+        {
+          nodeId: node.id,
+          sourceNodeId: inspection.sourceObjectNodeId,
+          queryId: inspection.queryId,
+          propertyKey: inspection.propertyKey,
+          expectedType: inspection.expectedType,
+          actualType: inspection.actualType,
+          motionIndex
+        },
+        `data:config:motion:${node.id}:${motionIndex}:config-motion-field-type-mismatch`
+      ));
+    }
+  }
+
   return problems.sort((left, right) => left.id.localeCompare(right.id));
+}
+
+function motionConfigTarget(
+  node: SceneNode,
+  sourceObjectNodeId: string | null,
+  queryId: string | null,
+  propertyKey: string | null
+): ProblemTarget {
+  if (node.kind === "imported") {
+    return {
+      kind: "imported-target",
+      objectId: node.ownerObjectId,
+      nodeId: node.id,
+      importKey: node.importKey
+    };
+  }
+  if (node.kind === "object" && sourceObjectNodeId === node.id && queryId && propertyKey !== null) {
+    return {
+      kind: "data-field",
+      nodeId: node.id,
+      queryId,
+      propertyKey
+    };
+  }
+  if (node.kind === "object") {
+    return { kind: "object", objectId: node.objectId };
+  }
+  return { kind: "scene", sceneId: node.id };
 }
 
 /**
@@ -125,18 +322,24 @@ export function classifyDataConfigProblems(
 function createConfigProblem(
   code: DataConfigProblemCode,
   target: ProblemTarget,
-  values: Record<string, JsonValue>
+  values: Record<string, JsonValue>,
+  explicitId?: string
 ): Problem {
   const definition = CONFIG_PROBLEM_CODES[code];
   const message = formatDetail(definition.detail, values);
+  const objectId = target.kind === "data-object" || target.kind === "data-field"
+    ? target.nodeId
+    : target.kind === "object" || target.kind === "imported-target"
+      ? target.objectId
+      : undefined;
   return Object.freeze({
-    id: configProblemId(target, code),
+    id: explicitId ?? configProblemId(target, code),
     severity: definition.severity,
     code,
     source: "data" as const,
     target,
     message,
-    objectId: target.kind === "data-object" ? target.nodeId : undefined,
+    objectId,
     recoverability: "user-action" as const,
     display: Object.freeze({
       title: definition.title,

@@ -2,6 +2,7 @@ import { DOMWrapper, mount } from "@vue/test-utils";
 import { markRaw } from "vue";
 import { it } from "vitest";
 import {
+  verifyWorkbenchDeviceDataMotion,
   verifyWorkbenchMultiMotionAndMaterial,
   verifyWorkbenchNodeMotion,
   verifyWorkbenchOneWayMotionAndTriggers,
@@ -48,6 +49,15 @@ it("authors multiple motions and material transitions with parallel playback in 
 
 it("authors scale motion with origin, elastic easing, and parallel color playback in the Vue Workbench", async () => {
   await verifyWorkbenchScaleMotion(
+    "zh-CN",
+    (props, host) =>
+      mount(EditorWorkbench, { attachTo: host, props: { ...props, editor: markRaw(props.editor), resolver: markRaw(props.resolver) } }),
+    (trigger, value) => selectInspectorOption(new DOMWrapper(trigger), value)
+  );
+});
+
+it("authors device data-condition triggers and real-time mapping with channel control in the Vue Workbench", async () => {
+  await verifyWorkbenchDeviceDataMotion(
     "zh-CN",
     (props, host) =>
       mount(EditorWorkbench, { attachTo: host, props: { ...props, editor: markRaw(props.editor), resolver: markRaw(props.resolver) } }),

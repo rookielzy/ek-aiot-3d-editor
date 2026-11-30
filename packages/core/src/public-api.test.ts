@@ -76,13 +76,22 @@ import {
   snapNumber,
   validateDataConnectionDraft,
   validateSceneSnapshot,
+  DEFAULT_DATA_MAPPING_MOTION,
   DEFAULT_FIXED_ROTATION_MOTION,
   DEFAULT_MATERIAL_TRANSITION_MOTION,
+  DEFAULT_NODE_MOTION_DATA_TRIGGER,
   DEFAULT_NODE_MOTION_PLAYBACK,
   DEFAULT_ONE_WAY_TRANSLATION_MOTION,
   DEFAULT_SCALE_MOTION,
+  createNodeMotionForNode,
+  evaluateNodeMotionDataCondition,
+  evaluateNodeMotionDataMapping,
+  getNodeMotionDataProblemKey,
   getNodeMotionPropertyChannel,
   getNodeMotions,
+  inspectNodeMotionDataConfig,
+  NODE_MOTION_DATA_MAPPING_PROPERTIES,
+  NODE_MOTION_DATA_OPERATORS,
   NODE_MOTION_EASINGS,
   NODE_MOTION_END_BEHAVIORS,
   NODE_MOTION_KINDS,
@@ -92,8 +101,12 @@ import {
   NODE_MOTION_TRIGGER_KINDS,
   supportsNodeScaleMotion,
   type ActiveNodeMotionPreviewRef,
+  type DataMappingMotion,
   type FixedRotationMotion,
   type MaterialTransitionMotion,
+  type NodeMotionDataConditionTrigger,
+  type NodeMotionDataConfigInspection,
+  type NodeMotionDataMappingAssignment,
   type NodeMotionEasing,
   type NodeMotionPlayback,
   type NodeMotionScaleOrigin,
@@ -937,9 +950,24 @@ describe("core public API", () => {
     expect(problems).toEqual([]);
     expect(outcome).toMatchObject({ kind: "none", missingCredentialCount: 0 });
     expect(DATA_CONFIG_PROBLEM_CODES).toContain("config-query-missing");
+    expect(DATA_CONFIG_PROBLEM_CODES).toContain("config-motion-field-missing");
     expect(isDataConfigProblemCode("config-query-missing")).toBe(true);
+    expect(isDataConfigProblemCode("config-motion-field-missing")).toBe(true);
     expect(isDataConfigProblemCode("query-missing")).toBe(false);
     expect(restoreOutcome.kind).toBe("none");
+
+    const mapping: DataMappingMotion = { ...DEFAULT_DATA_MAPPING_MOTION, propertyKey: "opening" };
+    const mappingAssignment: NodeMotionDataMappingAssignment = { nodeId: "missing-node", motionIndex: 0, property: "rotation", axis: "y", value: 37.8 };
+    const trigger: NodeMotionDataConditionTrigger = { ...DEFAULT_NODE_MOTION_DATA_TRIGGER, propertyKey: "temperature", value: 80 };
+    const inspection: NodeMotionDataConfigInspection | null = inspectNodeMotionDataConfig(snapshot, "missing-node", mapping);
+    expect(mappingAssignment.value).toBe(37.8);
+    expect(NODE_MOTION_DATA_OPERATORS).toContain("gt");
+    expect(NODE_MOTION_DATA_MAPPING_PROPERTIES).toEqual(["rotation", "position"]);
+    expect(evaluateNodeMotionDataMapping(mapping, 42)).toBeCloseTo(37.8, 5);
+    expect(evaluateNodeMotionDataCondition(trigger, 85)).toBe(true);
+    expect(inspection?.status).toBe("binding-missing");
+    expect(getNodeMotionDataProblemKey(snapshot, "missing-node", mapping)).toBe("inspector.motion.data-binding-missing");
+    expect(createNodeMotionForNode("data-mapping", snapshot, "missing-node").kind).toBe("data-mapping");
   });
 
   it("exports shared inspector contracts without exposing runtime internals", () => {    const snapshot = createEmptySnapshot("scene-a");

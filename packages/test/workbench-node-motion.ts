@@ -2,8 +2,8 @@ import { act, fireEvent, waitFor, within } from "@testing-library/react";
 import { BoxGeometry, Group, Mesh, MeshBasicMaterial, MeshStandardMaterial, Vector3 } from "three";
 import { expect } from "vitest";
 import {
-  AssetResolverBridge, attachGlbImportManifestMetadata, createEditor, createGlbImportManifest, getNodeMotions,
-  type Editor, type GltfLoaderAdapter, type NodeMotion, type RendererLike, type SupportedLocale
+  AssetResolverBridge, attachGlbImportManifestMetadata, buildSaveDataConnectionCommand, buildSaveDataObjectBindingCommand, buildSaveDataQueryCommand, createDefaultDataQueryUpdatePolicy, createEditor, createGlbImportManifest, getNodeMotions,
+  type DataRequestExecutor, type DataResponseDescriptor, type Editor, type GltfLoaderAdapter, type NodeMotion, type RendererLike, type SupportedLocale
 } from "@ek-aiot/3d-editor-core";
 
 export async function verifyWorkbenchNodeMotion(
@@ -1225,6 +1225,277 @@ export async function verifyWorkbenchScaleMotion(
     view.unmount();
     editor.dispose();
     beaconMat.dispose();
+    host.remove();
+  }
+}
+
+export async function verifyWorkbenchDeviceDataMotion(
+  locale: SupportedLocale,
+  mountWorkbench: (props: {
+    editor: Editor;
+    resolver: AssetResolverBridge;
+    loader: GltfLoaderAdapter;
+    rendererFactory(container: HTMLElement): RendererLike;
+    defaultLocale: SupportedLocale;
+  }, host: HTMLElement) => { unmount(): void },
+  selectOption: (trigger: HTMLElement, value: string) => void | Promise<void>
+) {
+  window.localStorage.removeItem("ek-aiot.workbench.locale");
+  let payload = { items: [{ id: "valve-01", temp: 45, opening: 42 }] };
+  const executor: DataRequestExecutor = async (): Promise<DataResponseDescriptor> => ({
+    status: 200,
+    body: JSON.stringify(payload)
+  });
+
+  const editor = createEditor({ executor });
+  editor.dispatch({
+    type: "import-glb",
+    objectId: "valve",
+    name: "Valve",
+    expandImportedTargets: true,
+    asset: { id: "valve-asset", metadata: glbMetadata(["ValveHandle"]) }
+  });
+  const handleId = Object.values(editor.getSnapshot().nodes).find((node) => node.name === "ValveHandle")!.id;
+
+  const connCmd = buildSaveDataConnectionCommand(editor.getSnapshot(), {
+    id: "conn-plant",
+    name: "Plant API",
+    baseUrl: "https://plant.example.test",
+    auth: { kind: "none" },
+    headers: {},
+    timeoutMs: 5_000
+  });
+  expect(connCmd.ok).toBe(true);
+  expect(editor.dispatch(connCmd.ok ? connCmd.command : { type: "select-node", nodeId: null }).ok).toBe(true);
+
+  const queryCmd = buildSaveDataQueryCommand(editor.getSnapshot(), {
+    id: "query-valve",
+    connectionId: "conn-plant",
+    name: "Valve Telemetry",
+    path: "/api/valves",
+    parameters: [],
+    updatePolicy: createDefaultDataQueryUpdatePolicy(),
+    mapping: {
+      mode: "array",
+      root: [{ kind: "key", key: "items" }],
+      identity: { kind: "path", path: [{ kind: "key", key: "id" }], valueType: "string" },
+      displayName: null,
+      observedAt: null,
+      sourceQuality: null,
+      properties: [
+        {
+          key: "temperature",
+          label: "Temperature",
+          type: "number",
+          nullable: false,
+          unit: "°C",
+          source: [{ kind: "key", key: "temp" }],
+          transform: { kind: "raw" },
+          range: null,
+          allowed: null
+        },
+        {
+          key: "opening",
+          label: "Opening",
+          type: "number",
+          nullable: false,
+          unit: "%",
+          source: [{ kind: "key", key: "opening" }],
+          transform: { kind: "raw" },
+          range: null,
+          allowed: null
+        }
+      ]
+    }
+  });
+  expect(queryCmd.ok).toBe(true);
+  expect(editor.dispatch(queryCmd.ok ? queryCmd.command : { type: "select-node", nodeId: null }).ok).toBe(true);
+
+  const bindingCmd = buildSaveDataObjectBindingCommand(editor.getSnapshot(), {
+    objectNodeId: "valve",
+    queryId: "query-valve",
+    deviceId: "valve-01",
+    enabled: true,
+    details: [{ key: "temperature" }, { key: "opening" }]
+  });
+  expect(bindingCmd.ok).toBe(true);
+  expect(editor.dispatch(bindingCmd.ok ? bindingCmd.command : { type: "select-node", nodeId: null }).ok).toBe(true);
+
+  const valveMat = new MeshStandardMaterial({ color: "#cbd5e1" });
+  const host = document.createElement("div");
+  document.body.append(host);
+  const view = mountWorkbench({
+    editor,
+    resolver: new AssetResolverBridge((asset) => ({ uri: `/${asset.id}.glb` })),
+    loader: {
+      load: async () => {
+        const model = new Group();
+        const handle = new Mesh(new BoxGeometry(1.5, 1.5, 1.5), valveMat);
+        handle.name = "ValveHandle";
+        model.add(handle);
+        return model;
+      }
+    },
+    rendererFactory: (container) => {
+      container.getBoundingClientRect = () => new DOMRect(0, 0, 240, 240);
+      Object.defineProperty(container, "clientWidth", { configurable: true, value: 240 });
+      Object.defineProperty(container, "clientHeight", { configurable: true, value: 240 });
+      const canvas = container.ownerDocument.createElement("canvas");
+      Object.defineProperty(canvas, "clientWidth", { configurable: true, value: 240 });
+      Object.defineProperty(canvas, "clientHeight", { configurable: true, value: 240 });
+      canvas.setPointerCapture = () => {};
+      canvas.releasePointerCapture = () => {};
+      return { domElement: canvas, setSize() {}, render() {}, dispose() {} };
+    },
+    defaultLocale: locale
+  }, host);
+
+  const labels = locale === "en"
+    ? {
+      inspector: "Scene inspector",
+      tab: "Motion",
+      addDataMapping: "Add real-time mapping",
+      addMaterial: "Add material transition",
+      addFixedRotation: "Add fixed-angle rotation",
+      dataProperty: "Device field",
+      dataOperator: "Condition",
+      dataValue: "Threshold",
+      inputMin: "Input min",
+      inputMax: "Input max",
+      outputMin: "Output min",
+      outputMax: "Output max",
+      materialProperty: "Material property",
+      duration: "Duration (s)",
+      trigger: "Trigger",
+      invalidDataRange: "Enter a finite input range where min and max differ.",
+      missingBinding: "The referenced device data binding is missing. Bind the object or choose another data source.",
+      enterPresentation: "Presentation mode",
+      exitPresentation: "Exit presentation"
+    }
+    : {
+      inspector: "场景检查器",
+      tab: "动效",
+      addDataMapping: "添加实时映射",
+      addMaterial: "添加材质过渡",
+      addFixedRotation: "添加定角旋转",
+      dataProperty: "设备字段",
+      dataOperator: "比较条件",
+      dataValue: "阈值",
+      inputMin: "输入最小值",
+      inputMax: "输入最大值",
+      outputMin: "输出最小值",
+      outputMax: "输出最大值",
+      materialProperty: "材质属性",
+      duration: "时长 (秒)",
+      trigger: "触发方式",
+      invalidDataRange: "请输入有限的输入范围，且最小值与最大值不能相等。",
+      missingBinding: "引用的设备数据绑定缺失，请先为对象绑定数据或选择其他数据来源。",
+      enterPresentation: "展示模式",
+      exitPresentation: "退出展示"
+    };
+
+  try {
+    const ui = within(host);
+    const inspector = within(ui.getByRole("complementary", { name: labels.inspector, exact: true }));
+    const tree = within(ui.getByRole("tree"));
+    await waitFor(() => expect(editor.getRuntime()?.getNodeMotionPreviewState?.(handleId)).toBe("ready"));
+    fireEvent.click(tree.getByRole("treeitem", { name: "ValveHandle" }));
+    fireEvent.click(await inspector.findByRole("tab", { name: labels.tab, exact: true }));
+    const motionPanel = await inspector.findByRole("tabpanel", { name: labels.tab, exact: true });
+    const motion = within(motionPanel);
+
+    // 1. Add real-time mapping and configure opening 0-100 -> 0-90°
+    fireEvent.click(motion.getByRole("button", { name: labels.addDataMapping, exact: true }));
+    await waitFor(() => expect(getNodeMotions(editor.getSnapshot().nodes[handleId])).toHaveLength(1));
+    const cards = () => [...motionPanel.querySelectorAll<HTMLElement>("[data-motion-index]")];
+    const mapCard = within(cards()[0]!);
+    await selectOption(mapCard.getByRole("combobox", { name: labels.dataProperty, exact: true }), "opening");
+    await waitFor(() => expect(getNodeMotions(editor.getSnapshot().nodes[handleId])[0]).toMatchObject({
+      kind: "data-mapping",
+      propertyKey: "opening",
+      property: "rotation",
+      axis: "y",
+      inputMin: 0,
+      inputMax: 100,
+      outputMin: 0,
+      outputMax: 90
+    }));
+
+    // Reject degenerate input range (inputMax === inputMin)
+    const inputMax = mapCard.getByRole<HTMLInputElement>("spinbutton", { name: labels.inputMax, exact: true });
+    fireEvent.input(inputMax, { target: { value: "0" } });
+    fireEvent.keyDown(inputMax, { key: "Enter" });
+    expect((await mapCard.findByRole("alert")).textContent).toBe(labels.invalidDataRange);
+    expect(getNodeMotions(editor.getSnapshot().nodes[handleId])[0]).toMatchObject({ inputMax: 100 });
+
+    // 2. Add temperature > 80 alarm highlight transition
+    fireEvent.click(motion.getByRole("button", { name: labels.addMaterial, exact: true }));
+    await waitFor(() => expect(getNodeMotions(editor.getSnapshot().nodes[handleId])).toHaveLength(2));
+    const alarmCard = within(cards()[1]!);
+    await selectOption(alarmCard.getByRole("combobox", { name: labels.materialProperty, exact: true }), "highlight");
+    const durationInput = alarmCard.getByRole<HTMLInputElement>("spinbutton", { name: labels.duration, exact: true });
+    fireEvent.input(durationInput, { target: { value: "0.1" } });
+    fireEvent.keyDown(durationInput, { key: "Enter" });
+    await selectOption(alarmCard.getByRole("combobox", { name: labels.trigger, exact: true }), "data-condition");
+    await selectOption(alarmCard.getByRole("combobox", { name: labels.dataProperty, exact: true }), "temperature");
+    await selectOption(alarmCard.getByRole("combobox", { name: labels.dataOperator, exact: true }), "gt");
+    const threshold = alarmCard.getByRole<HTMLInputElement>("spinbutton", { name: labels.dataValue, exact: true });
+    fireEvent.input(threshold, { target: { value: "80" } });
+    fireEvent.keyDown(threshold, { key: "Enter" });
+    await waitFor(() => expect(getNodeMotions(editor.getSnapshot().nodes[handleId])[1]).toMatchObject({
+      kind: "material-transition",
+      property: "highlight",
+      trigger: { kind: "data-condition", propertyKey: "temperature", operator: "gt", value: 80 }
+    }));
+
+    // 3. Add competing click fixed-rotation on rotation
+    fireEvent.click(motion.getByRole("button", { name: labels.addFixedRotation, exact: true }));
+    await waitFor(() => expect(getNodeMotions(editor.getSnapshot().nodes[handleId])).toHaveLength(3));
+
+    // 4. Deleting binding surfaces missing-binding inline warning; undo restores it cleanly
+    act(() => {
+      editor.dispatch({ type: "delete-data-object-binding", objectNodeId: "valve" });
+    });
+    await waitFor(() => expect(motionPanel.textContent).toContain(labels.missingBinding));
+    act(() => {
+      editor.undo();
+    });
+    await waitFor(() => expect(motionPanel.textContent).not.toContain(labels.missingBinding));
+
+    // 5. Enter presentation mode -> observe live reading 42% -> 37.8°, click blocked on rotation, then temp=85 triggers alarm
+    const runtime = editor.getRuntime()!;
+    const handleObj = runtime.getNodeTarget(handleId) as Mesh;
+    const baseQuat = handleObj.quaternion.clone();
+    const angleDeg = () => handleObj.quaternion.angleTo(baseQuat) * (180 / Math.PI);
+
+    fireEvent.click(ui.getByRole("button", { name: labels.enterPresentation, exact: true }));
+    await waitFor(() => expect(runtime.isPresentationMode?.()).toBe(true));
+    await waitFor(() => expect(angleDeg()).toBeCloseTo(37.8, 1), { timeout: 3000 });
+    expect(handleObj.material).toBe(valveMat);
+
+    // Clicking the valve handle does not override mapped rotation
+    const canvas = host.querySelector("canvas")!;
+    fireEvent.pointerDown(canvas, { clientX: 120, clientY: 120, button: 0, pointerId: 41 });
+    fireEvent.pointerUp(canvas, { clientX: 120, clientY: 120, button: 0, pointerId: 41 });
+    expect(angleDeg()).toBeCloseTo(37.8, 1);
+
+    // New reading arrives: temp crosses > 80 and opening moves to 80% (72°)
+    payload = { items: [{ id: "valve-01", temp: 85, opening: 80 }] };
+    await act(async () => {
+      await editor.getDataService!().refreshPreview();
+    });
+    await waitFor(() => expect(angleDeg()).toBeCloseTo(72, 1), { timeout: 3000 });
+    await waitFor(() => expect((handleObj.material as MeshStandardMaterial).emissive.getHex()).toBe(0xf59e0b), { timeout: 3000 });
+
+    // Exit presentation mode restores pose and material
+    fireEvent.click(ui.getByRole("button", { name: labels.exitPresentation, exact: true }));
+    await waitFor(() => expect(runtime.isPresentationMode?.()).toBe(false));
+    expect(angleDeg()).toBeCloseTo(0, 2);
+    expect(handleObj.material).toBe(valveMat);
+  } finally {
+    view.unmount();
+    editor.dispose();
+    valveMat.dispose();
     host.remove();
   }
 }

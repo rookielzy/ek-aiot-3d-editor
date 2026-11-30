@@ -4,6 +4,7 @@ import { createEmptySnapshot } from "../snapshot/defaults";
 import type { SceneSnapshot } from "../snapshot/types";
 import type { DataCredentialDescriptor } from "./types";
 import { buildDataConfigProblems, classifyDataConfigProblems } from "./config-problems";
+import { buildWorkbenchModel } from "../workbench/workbench-model";
 
 describe("data config problems", () => {
   it("reports a binding to an unknown query as a config error", () => {
@@ -58,6 +59,160 @@ describe("data config problems", () => {
     );
 
     expect(buildDataConfigProblems(snapshot)).toEqual([]);
+  });
+
+  it("reports missing bindings, missing fields, and incompatible field types for data-linked node motions", () => {
+    const base = withBindings(
+      withQueries(withConnections(withObject(createEmptySnapshot("scene-a")), { "connection-a": connection() }), {
+        "query-a": {
+          ...query(),
+          mapping: {
+            ...query().mapping,
+            properties: [
+              {
+                key: "temperature",
+                label: "Temperature",
+                type: "number",
+                nullable: false,
+                unit: "°C",
+                source: [{ kind: "key", key: "temp" }],
+                transform: { kind: "raw" },
+                range: null,
+                allowed: null
+              },
+              {
+                key: "statusText",
+                label: "Status",
+                type: "string",
+                nullable: false,
+                unit: null,
+                source: [{ kind: "key", key: "status" }],
+                transform: { kind: "raw" },
+                range: null,
+                allowed: null
+              }
+            ]
+          }
+        }
+      }),
+      { "object-a": binding("object-a", "query-a") }
+    );
+
+    const withValidMotion: SceneSnapshot = {
+      ...base,
+      nodes: {
+        ...base.nodes,
+        "object-a": {
+          ...base.nodes["object-a"] as Extract<SceneSnapshot["nodes"][string], { kind: "object" }>,
+          motions: [
+            {
+              kind: "data-mapping",
+              propertyKey: "temperature",
+              property: "rotation",
+              axis: "y",
+              inputMin: 0,
+              inputMax: 100,
+              outputMin: 0,
+              outputMax: 90
+            },
+            {
+              kind: "material-transition",
+              property: "highlight",
+              color: "#ef4444",
+              emissiveIntensity: 1,
+              durationSeconds: 0.5,
+              easing: "ease-in-out",
+              trigger: { kind: "data-condition", propertyKey: "temperature", operator: "gt", value: 80 }
+            }
+          ]
+        }
+      }
+    };
+    expect(buildDataConfigProblems(withValidMotion)).toEqual([]);
+    expect(classifyDataConfigProblems(withValidMotion, [credential(false)])).toMatchObject({
+      kind: "reconnect",
+      missingCredentialCount: 1
+    });
+
+    const withMissingField: SceneSnapshot = {
+      ...base,
+      nodes: {
+        ...base.nodes,
+        "object-a": {
+          ...base.nodes["object-a"] as Extract<SceneSnapshot["nodes"][string], { kind: "object" }>,
+          motions: [
+            {
+              kind: "data-mapping",
+              propertyKey: "valveOpening",
+              property: "rotation",
+              axis: "y",
+              inputMin: 0,
+              inputMax: 100,
+              outputMin: 0,
+              outputMax: 90
+            },
+            {
+              kind: "data-mapping",
+              propertyKey: "statusText",
+              property: "position",
+              axis: "x",
+              inputMin: 0,
+              inputMax: 10,
+              outputMin: 0,
+              outputMax: 2
+            }
+          ]
+        }
+      }
+    };
+    const fieldProblems = buildDataConfigProblems(withMissingField);
+    expect(fieldProblems.map((problem) => problem.code)).toEqual([
+      "config-motion-field-missing",
+      "config-motion-field-type-mismatch"
+    ]);
+    expect(fieldProblems[0]).toMatchObject({
+      code: "config-motion-field-missing",
+      target: { kind: "data-field", nodeId: "object-a", queryId: "query-a", propertyKey: "valveOpening" }
+    });
+    const workbenchModel = buildWorkbenchModel(withMissingField);
+    expect(workbenchModel.hierarchy.rows.find((row) => row.id === "object-a")?.problemCount).toBe(2);
+
+    const withoutBinding = withBindings(withMissingField, {});
+    expect(buildDataConfigProblems(withoutBinding).map((problem) => problem.code)).toEqual([
+      "config-motion-binding-missing",
+      "config-motion-binding-missing"
+    ]);
+
+    // Cross-object missing field targets the motion owner object instead of pairing a foreign queryId
+    const crossObject: SceneSnapshot = {
+      ...base,
+      nodes: {
+        ...base.nodes,
+        "object-b": {
+          id: "object-b",
+          kind: "object",
+          name: "Beacon",
+          objectId: "object-b",
+          parentId: null,
+          children: [],
+          transform: { position: [0, 0, 0], rotation: [0, 0, 0], scale: [1, 1, 1] },
+          motion: {
+            kind: "material-transition",
+            property: "highlight",
+            color: "#ef4444",
+            emissiveIntensity: 1,
+            durationSeconds: 0.5,
+            easing: "ease-in-out",
+            trigger: { kind: "data-condition", sourceNodeId: "object-a", propertyKey: "missingField", operator: "gt", value: 80 }
+          }
+        }
+      },
+      rootNodeIds: ["object-a", "object-b"]
+    };
+    expect(buildDataConfigProblems(crossObject)).toMatchObject([{
+      code: "config-motion-field-missing",
+      target: { kind: "object", objectId: "object-b" }
+    }]);
   });
 });
 

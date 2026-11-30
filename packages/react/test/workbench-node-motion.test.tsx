@@ -1,6 +1,7 @@
 import { render } from "@testing-library/react";
 import { it } from "vitest";
 import {
+  verifyWorkbenchDeviceDataMotion,
   verifyWorkbenchMultiMotionAndMaterial,
   verifyWorkbenchNodeMotion,
   verifyWorkbenchOneWayMotionAndTriggers,
@@ -43,6 +44,14 @@ it("authors multiple motions and material transitions with parallel playback in 
 
 it("authors scale motion with origin, elastic easing, and parallel color playback in the React Workbench", async () => {
   await verifyWorkbenchScaleMotion(
+    "en",
+    (props, host) => render(<EditorWorkbench {...props} />, { container: host }),
+    (trigger, value) => selectInspectorOption(trigger, value)
+  );
+});
+
+it("authors device data-condition triggers and real-time mapping with channel control in the React Workbench", async () => {
+  await verifyWorkbenchDeviceDataMotion(
     "en",
     (props, host) => render(<EditorWorkbench {...props} />, { container: host }),
     (trigger, value) => selectInspectorOption(trigger, value)

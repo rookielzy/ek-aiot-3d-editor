@@ -1,5 +1,6 @@
 import type { SceneSnapshot } from "../snapshot/types";
 import { evaluateDataColorRules } from "./color-rules";
+import { readUsableObjectDataField } from "./field-reading";
 import type { DataObjectRuntimeState } from "./object-data";
 import type { EditorDataService } from "./service";
 import type {
@@ -411,43 +412,18 @@ function evaluateBindingColor(
   runtime: DataObjectRuntimeState | null
 ): BindingColorEvaluation {
   const color = binding.color;
-  if (!color || !binding.enabled) {
+  if (!color) {
     return inactive("disabled");
   }
-  if (!runtime) {
-    return inactive("loading");
+  const reading = readUsableObjectDataField(binding, runtime, color.propertyKey);
+  if (!reading.ok) {
+    return inactive(reading.reason);
   }
-  if (runtime.status === "missing-device") {
-    return inactive("missing-device");
-  }
-  if (runtime.status === "empty") {
-    return inactive("empty");
-  }
-  if (runtime.status === "error") {
-    return inactive("error");
-  }
-  if (runtime.status !== "ready" && runtime.status !== "partial") {
-    return inactive("loading");
-  }
-  // Fresh values can remain readable despite an invalid configured sample time.
-  if (runtime.observedAtProblem) {
-    return inactive("error");
-  }
-  if (!runtime.freshness.fresh) {
-    return inactive("stale");
-  }
-  if (runtime.sourceQuality === "bad" || runtime.sourceQuality === "uncertain") {
-    return inactive("quality");
-  }
-  const field = runtime.fields.find((candidate) => candidate.key === color.propertyKey);
-  if (!field || field.status !== "ok" || field.value === null) {
-    return inactive("no-value");
-  }
-  const match = evaluateDataColorRules(color, field.value);
+  const match = evaluateDataColorRules(color, reading.value);
   return {
     color: match?.color ?? null,
     ruleIndex: match?.ruleIndex ?? null,
-    value: field.value,
+    value: reading.value,
     reason: match ? null : "default"
   };
 }

@@ -1,9 +1,14 @@
+import { inspectNodeMotionDataConfig } from "../data-sources/config-problems";
+import type { DataParameterValue, DataPropertyMapping } from "../data-sources/types";
 import { createDisplayMessageDescriptor } from "../i18n/display-messages";
 import type { EditorRuntime, NodeMotionPreviewState } from "../runtime/editor-runtime";
 import {
   createDefaultMaterialTransitionMotion,
   createDefaultNodeMotion,
+  DEFAULT_NODE_MOTION_DATA_TRIGGER,
   isNodeMotionAxis,
+  isNodeMotionDataMappingProperty,
+  isNodeMotionDataOperator,
   isNodeMotionDegrees,
   isNodeMotionDelay,
   isNodeMotionDistance,
@@ -20,7 +25,12 @@ import {
   isNodeMotionScaleOrigin,
   isNodeMotionSpeed,
   isNodeMotionTriggerKind,
+  isNumericOnlyDataOperator,
+  isTriggerableNodeMotion,
+  isValidNodeMotionDataPropertyKey,
   NODE_MOTION_AXES,
+  NODE_MOTION_DATA_MAPPING_PROPERTIES,
+  NODE_MOTION_DATA_OPERATORS,
   NODE_MOTION_EASINGS,
   NODE_MOTION_END_BEHAVIORS,
   NODE_MOTION_KINDS,
@@ -28,6 +38,7 @@ import {
   NODE_MOTION_PLAYBACK_MODES,
   NODE_MOTION_SCALE_ORIGINS,
   NODE_MOTION_TRIGGER_KINDS,
+  resolveNodeMotionDataSourceNodeId,
   resolveNodeMotionPlayback,
   resolveNodeMotionTrigger,
   supportsNodeMotion,
@@ -35,7 +46,11 @@ import {
   supportsNodeMotionPlayback,
   supportsNodeMotionTriggerTarget,
   type BoundedNodeMotion,
+  type DataMappingMotion,
   type NodeMotion,
+  type NodeMotionDataConditionTrigger,
+  type NodeMotionDataMappingProperty,
+  type NodeMotionDataOperator,
   type NodeMotionEasing,
   type NodeMotionEndBehavior,
   type NodeMotionKind,
@@ -45,9 +60,9 @@ import {
   type NodeMotionScaleOrigin,
   type NodeMotionTriggerKind
 } from "../snapshot/node-motion";
-import { isColorString } from "../snapshot/primitives";
+import { isColorString, isFiniteNumber } from "../snapshot/primitives";
 import type { SceneSnapshot } from "../snapshot/types";
-import { colorField, numberField, selectField } from "./fields";
+import { checkboxField, colorField, numberField, selectField, textField } from "./fields";
 
 export type NodeMotionFieldId =
   | "motion.kind"
@@ -69,7 +84,18 @@ export type NodeMotionFieldId =
   | "motion.delay"
   | "motion.endBehavior"
   | "motion.trigger"
-  | "motion.triggerTarget";
+  | "motion.triggerTarget"
+  | "motion.dataSourceNode"
+  | "motion.dataProperty"
+  | "motion.dataOperator"
+  | "motion.dataValue"
+  | "motion.dataMax"
+  | "motion.dataMappingProperty"
+  | "motion.inputMin"
+  | "motion.inputMax"
+  | "motion.outputMin"
+  | "motion.outputMax"
+  | "motion.clamp";
 
 export interface BuildNodeMotionFieldsOptions {
   snapshot?: SceneSnapshot;
@@ -82,8 +108,26 @@ export const NODE_MOTION_KIND_ACTIONS = [
   { kind: "fixed-rotation", titleKey: "inspector.motion.fixedRotation", addKey: "inspector.motion.addFixedRotation" },
   { kind: "one-way-translation", titleKey: "inspector.motion.oneWayTranslation", addKey: "inspector.motion.addOneWayTranslation" },
   { kind: "material-transition", titleKey: "inspector.motion.materialTransition", addKey: "inspector.motion.addMaterialTransition" },
-  { kind: "scale", titleKey: "inspector.motion.scale", addKey: "inspector.motion.addScale" }
+  { kind: "scale", titleKey: "inspector.motion.scale", addKey: "inspector.motion.addScale" },
+  { kind: "data-mapping", titleKey: "inspector.motion.dataMapping", addKey: "inspector.motion.addDataMapping" }
 ] as const;
+
+export function createNodeMotionForNode(
+  kind: NodeMotionKind,
+  snapshot?: SceneSnapshot,
+  nodeId?: string
+): NodeMotion {
+  const base = createDefaultNodeMotion(kind);
+  if (kind !== "data-mapping" || !snapshot || !nodeId) {
+    return base;
+  }
+  const picked = pickDefaultDataSourceAndProperty(snapshot, nodeId, true);
+  return {
+    ...(base as DataMappingMotion),
+    ...(picked.sourceNodeId !== undefined ? { sourceNodeId: picked.sourceNodeId } : {}),
+    propertyKey: picked.property?.key ?? ""
+  };
+}
 
 export function getNodeMotionTitleKey(kind: NodeMotionKind) {
   return (NODE_MOTION_KIND_ACTIONS.find((action) => action.kind === kind) ?? NODE_MOTION_KIND_ACTIONS[0]).titleKey;
@@ -143,6 +187,30 @@ export function buildNodeMotionFields(
     ...selectField("motion.kind", "Motion type", motion.kind, allowedKinds.map(motionKindOption), locked),
     id: "motion.kind" as const
   };
+  if (motion.kind === "data-mapping") {
+    return [
+      kindField,
+      ...buildDataSourceAndPropertyFields(motion.sourceNodeId, motion.propertyKey, locked, options, true),
+      {
+        ...selectField(
+          "motion.dataMappingProperty",
+          "Target property",
+          motion.property,
+          NODE_MOTION_DATA_MAPPING_PROPERTIES.map(motionDataMappingPropertyOption),
+          locked
+        ),
+        id: "motion.dataMappingProperty" as const
+      },
+      motion.property === "position"
+        ? { ...selectField("motion.parentAxis", "Parent axis", motion.axis, axisOptions, locked), id: "motion.parentAxis" as const }
+        : { ...selectField("motion.axis", "Local axis", motion.axis, axisOptions, locked), id: "motion.axis" as const },
+      { ...numberField("motion.inputMin", "Input min", motion.inputMin, { disabled: locked, step: 1 }), id: "motion.inputMin" as const },
+      { ...numberField("motion.inputMax", "Input max", motion.inputMax, { disabled: locked, step: 1 }), id: "motion.inputMax" as const },
+      { ...numberField("motion.outputMin", "Output min", motion.outputMin, { disabled: locked, step: 1 }), id: "motion.outputMin" as const },
+      { ...numberField("motion.outputMax", "Output max", motion.outputMax, { disabled: locked, step: 1 }), id: "motion.outputMax" as const },
+      { ...checkboxField("motion.clamp", "Clamp to range", motion.clamp !== false, locked), id: "motion.clamp" as const }
+    ];
+  }
   const triggerFields = buildTriggerFields(motion, locked, options);
   if (motion.kind === "ping-pong-translation") {
     return [
@@ -236,13 +304,16 @@ export function updateNodeMotionField(
   motion: NodeMotion,
   field: NodeMotionFieldId,
   input: string,
-  options?: { nodeId?: string }
+  options?: { nodeId?: string; snapshot?: SceneSnapshot }
 ): NodeMotion | null {
   if (field === "motion.kind") {
     if (!isNodeMotionKind(input)) return null;
     if (input === motion.kind) return motion;
-    const next = createDefaultNodeMotion(input);
+    const next = createNodeMotionForNode(input, options?.snapshot, options?.nodeId);
     return motion.id !== undefined ? { ...next, id: motion.id } : next;
+  }
+  if (motion.kind === "data-mapping") {
+    return updateDataMappingField(motion, field, input, options);
   }
   if (field === "motion.trigger") {
     if (!isNodeMotionTriggerKind(input)) return null;
@@ -251,6 +322,11 @@ export function updateNodeMotionField(
       return current.kind === "scene-load" && motion.trigger?.kind === "scene-load"
         ? motion
         : { ...motion, trigger: { kind: "scene-load" } };
+    }
+    if (input === "data-condition") {
+      if (current.kind === "data-condition" && motion.trigger?.kind === "data-condition") return motion;
+      const trigger = createDefaultDataConditionTrigger(options?.snapshot, options?.nodeId);
+      return { ...motion, trigger };
     }
     return current.kind === "click"
       ? motion
@@ -267,6 +343,18 @@ export function updateNodeMotionField(
     return current.targetNodeId === input
       ? motion
       : { ...motion, trigger: { kind: "click", targetNodeId: input } };
+  }
+  if (
+    field === "motion.dataSourceNode" ||
+    field === "motion.dataProperty" ||
+    field === "motion.dataOperator" ||
+    field === "motion.dataValue" ||
+    field === "motion.dataMax"
+  ) {
+    const current = resolveNodeMotionTrigger(motion);
+    if (current.kind !== "data-condition") return null;
+    const nextTrigger = updateDataConditionTriggerField(current, field, input, options);
+    return nextTrigger ? { ...motion, trigger: nextTrigger } : null;
   }
   if (supportsNodeMotionPlayback(motion)) {
     if (field === "motion.easing") {
@@ -377,7 +465,26 @@ export function getNodeMotionFieldProblemKey(field: NodeMotionFieldId, motion?: 
   if (field === "motion.emissiveIntensity") return "inspector.motion.invalidEmissiveIntensity" as const;
   if (field === "motion.opacity") return "inspector.motion.invalidOpacity" as const;
   if (field === "motion.fromScale" || field === "motion.toScale") return "inspector.motion.invalidScale" as const;
+  if (field === "motion.inputMin" || field === "motion.inputMax") return "inspector.motion.invalidDataRange" as const;
+  if (field === "motion.outputMin" || field === "motion.outputMax") return "inspector.motion.invalidDataOutput" as const;
+  if (field === "motion.dataValue") return "inspector.motion.invalidDataValue" as const;
+  if (field === "motion.dataMax") return "inspector.motion.invalidDataMax" as const;
+  if (field === "motion.dataProperty") return "inspector.motion.invalidDataProperty" as const;
   return "inspector.motion.invalidSpeed" as const;
+}
+
+export function getNodeMotionDataProblemKey(
+  snapshot: SceneSnapshot,
+  nodeId: string,
+  motion: NodeMotion | undefined
+) {
+  if (!motion) return null;
+  const inspection = inspectNodeMotionDataConfig(snapshot, nodeId, motion);
+  if (!inspection || inspection.status === "ok") return null;
+  if (inspection.status === "binding-missing") return "inspector.motion.data-binding-missing" as const;
+  if (inspection.status === "query-missing") return "inspector.motion.data-query-missing" as const;
+  if (inspection.status === "field-missing") return "inspector.motion.data-field-missing" as const;
+  return "inspector.motion.data-field-type-mismatch" as const;
 }
 
 function patchNodeMotionPlayback(
@@ -398,7 +505,8 @@ function patchNodeMotionPlayback(
 }
 
 export function isNodeMotionTriggerTargetMissing(snapshot: SceneSnapshot, motion: NodeMotion | undefined): boolean {
-  if (!motion?.trigger || motion.trigger.kind !== "click" || !motion.trigger.targetNodeId) return false;
+  if (!motion || !isTriggerableNodeMotion(motion)) return false;
+  if (!motion.trigger || motion.trigger.kind !== "click" || !motion.trigger.targetNodeId) return false;
   return !supportsNodeMotionTriggerTarget(snapshot.nodes[motion.trigger.targetNodeId]);
 }
 
@@ -442,8 +550,50 @@ function buildTriggerFields(motion: NodeMotion, locked: boolean, options?: Build
     ...selectField("motion.trigger", "Trigger", trigger.kind, NODE_MOTION_TRIGGER_KINDS.map(motionTriggerOption), locked),
     id: "motion.trigger" as const
   };
-  if (trigger.kind !== "click") {
+  if (trigger.kind === "scene-load") {
     return [triggerField];
+  }
+  if (trigger.kind === "data-condition") {
+    const property = resolveBoundProperty(options?.snapshot, options?.nodeId, trigger.sourceNodeId, trigger.propertyKey);
+    const allowedOperators = property && property.type !== "number"
+      ? (["eq", "ne"] as const)
+      : NODE_MOTION_DATA_OPERATORS;
+    const operators = allowedOperators.includes(trigger.operator as never)
+      ? allowedOperators
+      : [...allowedOperators, trigger.operator];
+    const valueKind = resolveDataConditionValueKind(trigger, property);
+    const valueField = valueKind === "boolean"
+      ? {
+        ...selectField("motion.dataValue", "Threshold", String(Boolean(trigger.value)), [
+          motionDescriptorOption("boolean", "true", "True", "value"),
+          motionDescriptorOption("boolean", "false", "False", "value")
+        ], locked),
+        id: "motion.dataValue" as const
+      }
+      : valueKind === "number"
+        ? {
+          ...numberField("motion.dataValue", "Threshold", typeof trigger.value === "number" ? trigger.value : 0, { disabled: locked, step: 1 }),
+          id: "motion.dataValue" as const
+        }
+        : {
+          ...textField("motion.dataValue", "Threshold", String(trigger.value), locked),
+          id: "motion.dataValue" as const
+        };
+    return [
+      triggerField,
+      ...buildDataSourceAndPropertyFields(trigger.sourceNodeId, trigger.propertyKey, locked, options, false),
+      {
+        ...selectField("motion.dataOperator", "Condition", trigger.operator, operators.map(motionDataOperatorOption), locked),
+        id: "motion.dataOperator" as const
+      },
+      valueField,
+      ...(trigger.operator === "between"
+        ? [{
+          ...numberField("motion.dataMax", "Upper bound", trigger.max ?? (typeof trigger.value === "number" ? trigger.value : 0), { disabled: locked, step: 1 }),
+          id: "motion.dataMax" as const
+        }]
+        : [])
+    ];
   }
   const currentTargetId = trigger.targetNodeId && trigger.targetNodeId !== options?.nodeId ? trigger.targetNodeId : "";
   const targetOptions = buildTriggerTargetOptions(options?.snapshot, options?.nodeId, currentTargetId);
@@ -454,6 +604,339 @@ function buildTriggerFields(motion: NodeMotion, locked: boolean, options?: Build
       id: "motion.triggerTarget" as const
     }
   ];
+}
+
+function buildDataSourceAndPropertyFields(
+  sourceNodeId: string | undefined,
+  propertyKey: string,
+  locked: boolean,
+  options: BuildNodeMotionFieldsOptions | undefined,
+  numericOnly: boolean
+) {
+  const defaultSourceId = options?.snapshot && options.nodeId
+    ? resolveNodeMotionDataSourceNodeId(options.snapshot, options.nodeId)
+    : null;
+  const currentSourceValue = sourceNodeId && sourceNodeId !== defaultSourceId ? sourceNodeId : "";
+  const sourceOptions = buildDataSourceNodeOptions(options?.snapshot, defaultSourceId, currentSourceValue);
+  const properties = resolveBoundQueryProperties(options?.snapshot, options?.nodeId, sourceNodeId);
+  const filteredProperties = numericOnly
+    ? properties.filter((property) => property.type === "number")
+    : properties;
+  const propertyField = filteredProperties.length > 0
+    ? {
+      ...selectField(
+        "motion.dataProperty",
+        "Device field",
+        propertyKey,
+        buildDataPropertyOptions(filteredProperties, propertyKey),
+        locked
+      ),
+      id: "motion.dataProperty" as const
+    }
+    : {
+      ...textField("motion.dataProperty", "Device field", propertyKey, locked),
+      id: "motion.dataProperty" as const
+    };
+  return [
+    {
+      ...selectField("motion.dataSourceNode", "Data source object", currentSourceValue, sourceOptions, locked),
+      id: "motion.dataSourceNode" as const
+    },
+    propertyField
+  ];
+}
+
+function buildDataSourceNodeOptions(
+  snapshot: SceneSnapshot | undefined,
+  defaultSourceId: string | null,
+  currentSourceValue: string
+) {
+  const options: {
+    value: string;
+    label: string;
+    labelDescriptor?: ReturnType<typeof createDisplayMessageDescriptor>;
+  }[] = [
+    {
+      value: "",
+      label: "Current object",
+      labelDescriptor: createDisplayMessageDescriptor({
+        namespace: "inspector",
+        path: "option.motion.triggerTarget.self",
+        field: "label",
+        fallback: "Current object"
+      })
+    }
+  ];
+  if (snapshot) {
+    for (const objectNodeId of Object.keys(snapshot.dataSources.bindings)) {
+      if (objectNodeId === defaultSourceId) continue;
+      options.push({ value: objectNodeId, label: formatNodePath(snapshot, objectNodeId) });
+    }
+  }
+  if (currentSourceValue && !options.some((option) => option.value === currentSourceValue)) {
+    options.push({ value: currentSourceValue, label: currentSourceValue });
+  }
+  return options;
+}
+
+function buildDataPropertyOptions(properties: readonly DataPropertyMapping[], currentKey: string) {
+  const options = properties.map((property) => ({
+    value: property.key,
+    label: property.unit ? `${property.label} (${property.unit})` : property.label
+  }));
+  if (currentKey && !options.some((option) => option.value === currentKey)) {
+    options.unshift({ value: currentKey, label: currentKey });
+  }
+  return options;
+}
+
+function resolveBoundQueryProperties(
+  snapshot: SceneSnapshot | undefined,
+  nodeId: string | undefined,
+  sourceNodeId?: string
+): readonly DataPropertyMapping[] {
+  if (!snapshot || !nodeId) return [];
+  const resolvedSourceId = resolveNodeMotionDataSourceNodeId(snapshot, nodeId, sourceNodeId);
+  if (!resolvedSourceId) return [];
+  const binding = snapshot.dataSources.bindings[resolvedSourceId];
+  if (!binding) return [];
+  return snapshot.dataSources.queries[binding.queryId]?.mapping.properties ?? [];
+}
+
+function resolveBoundProperty(
+  snapshot: SceneSnapshot | undefined,
+  nodeId: string | undefined,
+  sourceNodeId: string | undefined,
+  propertyKey: string
+): DataPropertyMapping | null {
+  if (!propertyKey) return null;
+  return resolveBoundQueryProperties(snapshot, nodeId, sourceNodeId).find((candidate) => candidate.key === propertyKey) ?? null;
+}
+
+function pickDefaultDataSourceAndProperty(
+  snapshot: SceneSnapshot | undefined,
+  nodeId: string | undefined,
+  numericOnly: boolean
+): { sourceNodeId?: string; property: DataPropertyMapping | null } {
+  if (!snapshot || !nodeId) return { property: null };
+  const defaultSourceId = resolveNodeMotionDataSourceNodeId(snapshot, nodeId);
+  const pickFrom = (objectNodeId: string) => {
+    const binding = snapshot.dataSources.bindings[objectNodeId];
+    if (!binding) return null;
+    const properties = snapshot.dataSources.queries[binding.queryId]?.mapping.properties ?? [];
+    if (numericOnly) {
+      return properties.find((property) => property.type === "number") ?? null;
+    }
+    return properties.find((property) => property.type === "number") ?? properties[0] ?? null;
+  };
+  if (defaultSourceId) {
+    const property = pickFrom(defaultSourceId);
+    if (property) return { property };
+  }
+  for (const objectNodeId of Object.keys(snapshot.dataSources.bindings)) {
+    const property = pickFrom(objectNodeId);
+    if (property) {
+      return {
+        ...(objectNodeId !== defaultSourceId ? { sourceNodeId: objectNodeId } : {}),
+        property
+      };
+    }
+  }
+  return { property: null };
+}
+
+function createDefaultDataConditionTrigger(
+  snapshot: SceneSnapshot | undefined,
+  nodeId: string | undefined
+): NodeMotionDataConditionTrigger {
+  const picked = pickDefaultDataSourceAndProperty(snapshot, nodeId, false);
+  if (!picked.property) {
+    return { ...DEFAULT_NODE_MOTION_DATA_TRIGGER };
+  }
+  const source = picked.sourceNodeId !== undefined ? { sourceNodeId: picked.sourceNodeId } : {};
+  if (picked.property.type === "number") {
+    return { kind: "data-condition", ...source, propertyKey: picked.property.key, operator: "gt", value: 0 };
+  }
+  if (picked.property.type === "boolean") {
+    return { kind: "data-condition", ...source, propertyKey: picked.property.key, operator: "eq", value: true };
+  }
+  return { kind: "data-condition", ...source, propertyKey: picked.property.key, operator: "eq", value: "" };
+}
+
+function resolveUpdatedDataSourceNodeId(
+  input: string,
+  options?: { nodeId?: string; snapshot?: SceneSnapshot }
+): { ok: true; sourceNodeId: string | undefined } | { ok: false } {
+  const defaultSourceId = options?.snapshot && options.nodeId
+    ? resolveNodeMotionDataSourceNodeId(options.snapshot, options.nodeId)
+    : null;
+  if (input === "" || input === defaultSourceId) {
+    return { ok: true, sourceNodeId: undefined };
+  }
+  const trimmed = input.trim();
+  return trimmed.length > 0 ? { ok: true, sourceNodeId: trimmed } : { ok: false };
+}
+
+function updateDataMappingField(
+  motion: DataMappingMotion,
+  field: NodeMotionFieldId,
+  input: string,
+  options?: { nodeId?: string; snapshot?: SceneSnapshot }
+): DataMappingMotion | null {
+  if (field === "motion.dataSourceNode") {
+    const resolved = resolveUpdatedDataSourceNodeId(input, options);
+    if (!resolved.ok) return null;
+    const nextProperties = resolveBoundQueryProperties(options?.snapshot, options?.nodeId, resolved.sourceNodeId)
+      .filter((property) => property.type === "number");
+    const hasCurrent = nextProperties.some((property) => property.key === motion.propertyKey);
+    const nextPropertyKey = hasCurrent ? motion.propertyKey : (nextProperties[0]?.key ?? motion.propertyKey);
+    const next: DataMappingMotion = { ...motion, propertyKey: nextPropertyKey };
+    if (resolved.sourceNodeId === undefined) delete next.sourceNodeId;
+    else next.sourceNodeId = resolved.sourceNodeId;
+    return next;
+  }
+  if (field === "motion.dataProperty") {
+    const trimmed = input.trim();
+    return isValidNodeMotionDataPropertyKey(trimmed) ? { ...motion, propertyKey: trimmed } : null;
+  }
+  if (field === "motion.dataMappingProperty") {
+    return isNodeMotionDataMappingProperty(input) ? { ...motion, property: input } : null;
+  }
+  if (field === "motion.axis" || field === "motion.parentAxis") {
+    return isNodeMotionAxis(input) ? { ...motion, axis: input } : null;
+  }
+  if (field === "motion.clamp") {
+    return { ...motion, clamp: input === "true" };
+  }
+  if (input.trim() === "") return null;
+  const value = Number(input);
+  if (!isFiniteNumber(value)) return null;
+  if (field === "motion.inputMin") {
+    return value !== motion.inputMax ? { ...motion, inputMin: value } : null;
+  }
+  if (field === "motion.inputMax") {
+    return value !== motion.inputMin ? { ...motion, inputMax: value } : null;
+  }
+  if (field === "motion.outputMin") {
+    return { ...motion, outputMin: value };
+  }
+  if (field === "motion.outputMax") {
+    return { ...motion, outputMax: value };
+  }
+  return null;
+}
+
+function updateDataConditionTriggerField(
+  trigger: NodeMotionDataConditionTrigger,
+  field: "motion.dataSourceNode" | "motion.dataProperty" | "motion.dataOperator" | "motion.dataValue" | "motion.dataMax",
+  input: string,
+  options?: { nodeId?: string; snapshot?: SceneSnapshot }
+): NodeMotionDataConditionTrigger | null {
+  if (field === "motion.dataSourceNode") {
+    const resolved = resolveUpdatedDataSourceNodeId(input, options);
+    if (!resolved.ok) return null;
+    const properties = resolveBoundQueryProperties(options?.snapshot, options?.nodeId, resolved.sourceNodeId);
+    const matching = properties.find((property) => property.key === trigger.propertyKey) ?? properties[0] ?? null;
+    const next: NodeMotionDataConditionTrigger = normalizeTriggerForProperty(
+      { ...trigger, propertyKey: matching?.key ?? trigger.propertyKey },
+      matching
+    );
+    if (resolved.sourceNodeId === undefined) delete next.sourceNodeId;
+    else next.sourceNodeId = resolved.sourceNodeId;
+    return next;
+  }
+  if (field === "motion.dataProperty") {
+    const trimmed = input.trim();
+    if (!isValidNodeMotionDataPropertyKey(trimmed)) return null;
+    const property = resolveBoundProperty(options?.snapshot, options?.nodeId, trigger.sourceNodeId, trimmed);
+    return normalizeTriggerForProperty({ ...trigger, propertyKey: trimmed }, property);
+  }
+  if (field === "motion.dataOperator") {
+    if (!isNodeMotionDataOperator(input)) return null;
+    if (input === "between") {
+      const lower = typeof trigger.value === "number" && Number.isFinite(trigger.value) ? trigger.value : 0;
+      const upper = trigger.max !== undefined && trigger.max >= lower ? trigger.max : lower + 10;
+      return { ...trigger, operator: "between", value: lower, max: upper };
+    }
+    const next: NodeMotionDataConditionTrigger = { ...trigger, operator: input };
+    delete next.max;
+    if (isNumericOnlyDataOperator(input) && (typeof next.value !== "number" || !Number.isFinite(next.value))) {
+      next.value = 0;
+    }
+    return next;
+  }
+  if (field === "motion.dataMax") {
+    if (trigger.operator !== "between" || input.trim() === "") return null;
+    const max = Number(input);
+    const lower = typeof trigger.value === "number" ? trigger.value : Number.NaN;
+    return isFiniteNumber(max) && isFiniteNumber(lower) && max >= lower
+      ? { ...trigger, max }
+      : null;
+  }
+  const property = resolveBoundProperty(options?.snapshot, options?.nodeId, trigger.sourceNodeId, trigger.propertyKey);
+  const parsed = parseDataConditionValueInput(input, trigger, property);
+  if (parsed === null) return null;
+  if (trigger.operator === "between") {
+    if (typeof parsed !== "number" || trigger.max === undefined || parsed > trigger.max) {
+      return null;
+    }
+  }
+  return { ...trigger, value: parsed };
+}
+
+function resolveDataConditionValueKind(
+  trigger: NodeMotionDataConditionTrigger,
+  property: DataPropertyMapping | null
+): "boolean" | "number" | "string" {
+  if (property?.type === "boolean" || (property === null && typeof trigger.value === "boolean")) {
+    return "boolean";
+  }
+  if (isNumericOnlyDataOperator(trigger.operator) || property?.type === "number" || (property === null && typeof trigger.value === "number")) {
+    return "number";
+  }
+  return "string";
+}
+
+function normalizeTriggerForProperty(
+  trigger: NodeMotionDataConditionTrigger,
+  property: DataPropertyMapping | null
+): NodeMotionDataConditionTrigger {
+  if (!property) return trigger;
+  if (property.type === "number") {
+    const numericValue = typeof trigger.value === "number" && Number.isFinite(trigger.value) ? trigger.value : 0;
+    return trigger.operator === "between"
+      ? { ...trigger, value: numericValue, max: Math.max(numericValue, trigger.max ?? numericValue + 10) }
+      : { ...trigger, value: numericValue };
+  }
+  const operator = trigger.operator === "ne" ? "ne" : "eq";
+  const next: NodeMotionDataConditionTrigger = {
+    ...trigger,
+    operator,
+    value: property.type === "boolean"
+      ? (typeof trigger.value === "boolean" ? trigger.value : true)
+      : (typeof trigger.value === "string" ? trigger.value : "")
+  };
+  delete next.max;
+  return next;
+}
+
+function parseDataConditionValueInput(
+  input: string,
+  trigger: NodeMotionDataConditionTrigger,
+  property: DataPropertyMapping | null
+): DataParameterValue | null {
+  const kind = resolveDataConditionValueKind(trigger, property);
+  if (kind === "boolean") {
+    if (input === "true") return true;
+    if (input === "false") return false;
+    return null;
+  }
+  if (kind === "number") {
+    if (input.trim() === "") return null;
+    const num = Number(input);
+    return isFiniteNumber(num) ? num : null;
+  }
+  return input;
 }
 
 function buildTriggerTargetOptions(
@@ -523,9 +1006,31 @@ function motionKindOption(kind: NodeMotionKind) {
     "fixed-rotation": "Fixed-angle rotation",
     "one-way-translation": "One-way translation",
     "material-transition": "Material transition",
-    scale: "Scale"
+    scale: "Scale",
+    "data-mapping": "Real-time mapping"
   };
   return motionDescriptorOption("kind", kind, labels[kind], "kind");
+}
+
+function motionDataMappingPropertyOption(property: NodeMotionDataMappingProperty) {
+  const labels: Record<NodeMotionDataMappingProperty, string> = {
+    rotation: "Rotation angle (°)",
+    position: "Position offset (units)"
+  };
+  return motionDescriptorOption("dataMappingProperty", property, labels[property], "property");
+}
+
+function motionDataOperatorOption(operator: NodeMotionDataOperator) {
+  const labels: Record<NodeMotionDataOperator, string> = {
+    gt: "Greater than (>)",
+    gte: "At least (≥)",
+    lt: "Less than (<)",
+    lte: "At most (≤)",
+    eq: "Equals (=)",
+    ne: "Not equals (≠)",
+    between: "Between"
+  };
+  return motionDescriptorOption("dataOperator", operator, labels[operator], "operator");
 }
 
 function motionMaterialPropertyOption(property: NodeMotionMaterialProperty) {
@@ -579,7 +1084,8 @@ function motionEndBehaviorOption(behavior: NodeMotionEndBehavior) {
 function motionTriggerOption(kind: NodeMotionTriggerKind) {
   const labels: Record<NodeMotionTriggerKind, string> = {
     click: "Click object",
-    "scene-load": "On presentation enter"
+    "scene-load": "On presentation enter",
+    "data-condition": "Device data condition"
   };
   return motionDescriptorOption("trigger", kind, labels[kind], "kind");
 }
@@ -593,12 +1099,14 @@ export const NODE_MOTION_INSPECTOR_MESSAGES = {
     "inspector.motion.addOneWayTranslation": "Add one-way translation",
     "inspector.motion.addMaterialTransition": "Add material transition",
     "inspector.motion.addScale": "Add scale",
+    "inspector.motion.addDataMapping": "Add real-time mapping",
     "inspector.motion.spin": "Continuous spin",
     "inspector.motion.pingPong": "Ping-pong translation",
     "inspector.motion.fixedRotation": "Fixed-angle rotation",
     "inspector.motion.oneWayTranslation": "One-way translation",
     "inspector.motion.materialTransition": "Material transition",
     "inspector.motion.scale": "Scale",
+    "inspector.motion.dataMapping": "Real-time mapping",
     "inspector.motion.remove": "Remove",
     "inspector.motion.preview": "Preview",
     "inspector.motion.previewAll": "Preview all",
@@ -611,6 +1119,10 @@ export const NODE_MOTION_INSPECTOR_MESSAGES = {
     "inspector.motion.target-not-transformable": "The GLB target cannot be transformed independently.",
     "inspector.motion.material-unsupported": "This object has no compatible mesh material for the selected material transition.",
     "inspector.motion.trigger-target-missing": "The configured trigger object is missing. Choose another object or restore it.",
+    "inspector.motion.data-binding-missing": "The referenced device data binding is missing. Bind the object or choose another data source.",
+    "inspector.motion.data-query-missing": "The data query for this device binding is missing.",
+    "inspector.motion.data-field-missing": "The configured device field is missing from the data query. Choose another field or restore it.",
+    "inspector.motion.data-field-type-mismatch": "The selected device field type is not compatible with this condition or mapping.",
     "inspector.motion.invalidSpeed": "Enter a finite, nonzero speed. Use a negative value to reverse direction.",
     "inspector.motion.invalidDegrees": "Enter a finite target angle. Use 0 to return to the edit pose or a negative value to rotate in the opposite direction.",
     "inspector.motion.invalidDistance": "Enter a finite, nonzero distance. Use a negative value to move in the opposite direction.",
@@ -621,6 +1133,11 @@ export const NODE_MOTION_INSPECTOR_MESSAGES = {
     "inspector.motion.invalidEmissiveIntensity": "Enter a finite highlight intensity of zero or greater.",
     "inspector.motion.invalidOpacity": "Enter a finite opacity between 0 and 1.",
     "inspector.motion.invalidScale": "Enter a finite scale factor of zero or greater.",
+    "inspector.motion.invalidDataRange": "Enter a finite input range where min and max differ.",
+    "inspector.motion.invalidDataOutput": "Enter a finite output bound.",
+    "inspector.motion.invalidDataValue": "Enter a valid comparison value for the selected field.",
+    "inspector.motion.invalidDataMax": "Enter a finite upper bound greater than or equal to the lower bound.",
+    "inspector.motion.invalidDataProperty": "Enter a valid device field key.",
     "inspector.motion.editFailed": "Could not apply the motion edit.",
     "inspector.field.motion.kind.label": "Motion type",
     "inspector.field.motion.axis.label": "Local axis",
@@ -643,12 +1160,35 @@ export const NODE_MOTION_INSPECTOR_MESSAGES = {
     "inspector.field.motion.endBehavior.label": "End behavior",
     "inspector.field.motion.trigger.label": "Trigger",
     "inspector.field.motion.triggerTarget.label": "Trigger object",
+    "inspector.field.motion.dataSourceNode.label": "Data source object",
+    "inspector.field.motion.dataProperty.label": "Device field",
+    "inspector.field.motion.dataOperator.label": "Condition",
+    "inspector.field.motion.dataValue.label": "Threshold",
+    "inspector.field.motion.dataMax.label": "Upper bound",
+    "inspector.field.motion.dataMappingProperty.label": "Target property",
+    "inspector.field.motion.inputMin.label": "Input min",
+    "inspector.field.motion.inputMax.label": "Input max",
+    "inspector.field.motion.outputMin.label": "Output min",
+    "inspector.field.motion.outputMax.label": "Output max",
+    "inspector.field.motion.clamp.label": "Clamp to range",
     "inspector.option.motion.kind.continuous-spin.label": "Continuous spin",
     "inspector.option.motion.kind.ping-pong-translation.label": "Ping-pong translation",
     "inspector.option.motion.kind.fixed-rotation.label": "Fixed-angle rotation",
     "inspector.option.motion.kind.one-way-translation.label": "One-way translation",
     "inspector.option.motion.kind.material-transition.label": "Material transition",
     "inspector.option.motion.kind.scale.label": "Scale",
+    "inspector.option.motion.kind.data-mapping.label": "Real-time mapping",
+    "inspector.option.motion.dataMappingProperty.rotation.label": "Rotation angle (°)",
+    "inspector.option.motion.dataMappingProperty.position.label": "Position offset (units)",
+    "inspector.option.motion.dataOperator.gt.label": "Greater than (>)",
+    "inspector.option.motion.dataOperator.gte.label": "At least (≥)",
+    "inspector.option.motion.dataOperator.lt.label": "Less than (<)",
+    "inspector.option.motion.dataOperator.lte.label": "At most (≤)",
+    "inspector.option.motion.dataOperator.eq.label": "Equals (=)",
+    "inspector.option.motion.dataOperator.ne.label": "Not equals (≠)",
+    "inspector.option.motion.dataOperator.between.label": "Between",
+    "inspector.option.motion.boolean.true.label": "True",
+    "inspector.option.motion.boolean.false.label": "False",
     "inspector.option.motion.materialProperty.color.label": "Color",
     "inspector.option.motion.materialProperty.highlight.label": "Highlight",
     "inspector.option.motion.materialProperty.opacity.label": "Opacity",
@@ -669,7 +1209,11 @@ export const NODE_MOTION_INSPECTOR_MESSAGES = {
     "inspector.option.motion.endBehavior.reset.label": "Reset to start",
     "inspector.option.motion.trigger.click.label": "Click object",
     "inspector.option.motion.trigger.scene-load.label": "On presentation enter",
-    "inspector.option.motion.triggerTarget.self.label": "Current object"
+    "inspector.option.motion.trigger.data-condition.label": "Device data condition",
+    "inspector.option.motion.triggerTarget.self.label": "Current object",
+    "problem.dataConfigProblem.configMotionBindingMissing.detail": "Motion on node {nodeId} requires a device data binding on object {sourceNodeId}.",
+    "problem.dataConfigProblem.configMotionFieldMissing.detail": "Motion on node {nodeId} references field {propertyKey}, which is not mapped by query {queryId}.",
+    "problem.dataConfigProblem.configMotionFieldTypeMismatch.detail": "Motion on node {nodeId} cannot use field {propertyKey} ({actualType}) as {expectedType}."
   },
   "zh-CN": {
     "inspector.motion.tab": "动效",
@@ -679,12 +1223,14 @@ export const NODE_MOTION_INSPECTOR_MESSAGES = {
     "inspector.motion.addOneWayTranslation": "添加单程移动",
     "inspector.motion.addMaterialTransition": "添加材质过渡",
     "inspector.motion.addScale": "添加缩放",
+    "inspector.motion.addDataMapping": "添加实时映射",
     "inspector.motion.spin": "持续自转",
     "inspector.motion.pingPong": "往返移动",
     "inspector.motion.fixedRotation": "定角旋转",
     "inspector.motion.oneWayTranslation": "单程移动",
     "inspector.motion.materialTransition": "材质过渡",
     "inspector.motion.scale": "缩放",
+    "inspector.motion.dataMapping": "实时映射",
     "inspector.motion.remove": "移除",
     "inspector.motion.preview": "预览",
     "inspector.motion.previewAll": "预览全部",
@@ -697,6 +1243,10 @@ export const NODE_MOTION_INSPECTOR_MESSAGES = {
     "inspector.motion.target-not-transformable": "此 GLB 子节点无法独立变换。",
     "inspector.motion.material-unsupported": "该对象没有支持当前材质过渡的网格材质。",
     "inspector.motion.trigger-target-missing": "已配置的触发对象暂时缺失，请恢复该对象或重新选择触发对象。",
+    "inspector.motion.data-binding-missing": "引用的设备数据绑定缺失，请先为对象绑定数据或选择其他数据来源。",
+    "inspector.motion.data-query-missing": "该设备绑定指向的数据查询已缺失。",
+    "inspector.motion.data-field-missing": "已配置的设备字段在数据查询中缺失，请恢复该字段或重新选择。",
+    "inspector.motion.data-field-type-mismatch": "所选设备字段的类型与当前比较条件或映射不兼容。",
     "inspector.motion.invalidSpeed": "请输入有限的非零转速。负值表示反向旋转。",
     "inspector.motion.invalidDegrees": "请输入有限的目标角度。0 表示回到编辑姿态，负值表示反方向旋转。",
     "inspector.motion.invalidDistance": "请输入有限的非零位移。负值表示沿该轴反方向移动。",
@@ -707,6 +1257,11 @@ export const NODE_MOTION_INSPECTOR_MESSAGES = {
     "inspector.motion.invalidEmissiveIntensity": "请输入有限且大于等于零的高亮强度。",
     "inspector.motion.invalidOpacity": "请输入 0 到 1 之间的有限不透明度。",
     "inspector.motion.invalidScale": "请输入有限且大于等于零的缩放倍率。",
+    "inspector.motion.invalidDataRange": "请输入有限的输入范围，且最小值与最大值不能相等。",
+    "inspector.motion.invalidDataOutput": "请输入有限的输出范围值。",
+    "inspector.motion.invalidDataValue": "请输入与所选字段类型匹配的比较值。",
+    "inspector.motion.invalidDataMax": "请输入有限且大于等于下限的上限值。",
+    "inspector.motion.invalidDataProperty": "请输入有效的设备字段键。",
     "inspector.motion.editFailed": "无法应用动效修改。",
     "inspector.field.motion.kind.label": "动效类型",
     "inspector.field.motion.axis.label": "局部轴",
@@ -729,12 +1284,35 @@ export const NODE_MOTION_INSPECTOR_MESSAGES = {
     "inspector.field.motion.endBehavior.label": "末帧行为",
     "inspector.field.motion.trigger.label": "触发方式",
     "inspector.field.motion.triggerTarget.label": "触发对象",
+    "inspector.field.motion.dataSourceNode.label": "数据来源对象",
+    "inspector.field.motion.dataProperty.label": "设备字段",
+    "inspector.field.motion.dataOperator.label": "比较条件",
+    "inspector.field.motion.dataValue.label": "阈值",
+    "inspector.field.motion.dataMax.label": "区间上限",
+    "inspector.field.motion.dataMappingProperty.label": "目标属性",
+    "inspector.field.motion.inputMin.label": "输入最小值",
+    "inspector.field.motion.inputMax.label": "输入最大值",
+    "inspector.field.motion.outputMin.label": "输出最小值",
+    "inspector.field.motion.outputMax.label": "输出最大值",
+    "inspector.field.motion.clamp.label": "限制在输出范围",
     "inspector.option.motion.kind.continuous-spin.label": "持续自转",
     "inspector.option.motion.kind.ping-pong-translation.label": "往返移动",
     "inspector.option.motion.kind.fixed-rotation.label": "定角旋转",
     "inspector.option.motion.kind.one-way-translation.label": "单程移动",
     "inspector.option.motion.kind.material-transition.label": "材质过渡",
     "inspector.option.motion.kind.scale.label": "缩放",
+    "inspector.option.motion.kind.data-mapping.label": "实时映射",
+    "inspector.option.motion.dataMappingProperty.rotation.label": "旋转角度 (°)",
+    "inspector.option.motion.dataMappingProperty.position.label": "位置偏移 (场景单位)",
+    "inspector.option.motion.dataOperator.gt.label": "大于 (>)",
+    "inspector.option.motion.dataOperator.gte.label": "大于等于 (≥)",
+    "inspector.option.motion.dataOperator.lt.label": "小于 (<)",
+    "inspector.option.motion.dataOperator.lte.label": "小于等于 (≤)",
+    "inspector.option.motion.dataOperator.eq.label": "等于 (=)",
+    "inspector.option.motion.dataOperator.ne.label": "不等于 (≠)",
+    "inspector.option.motion.dataOperator.between.label": "区间内",
+    "inspector.option.motion.boolean.true.label": "是 (true)",
+    "inspector.option.motion.boolean.false.label": "否 (false)",
     "inspector.option.motion.materialProperty.color.label": "颜色",
     "inspector.option.motion.materialProperty.highlight.label": "高亮",
     "inspector.option.motion.materialProperty.opacity.label": "不透明度",
@@ -755,6 +1333,10 @@ export const NODE_MOTION_INSPECTOR_MESSAGES = {
     "inspector.option.motion.endBehavior.reset.label": "复位到起点",
     "inspector.option.motion.trigger.click.label": "点击对象",
     "inspector.option.motion.trigger.scene-load.label": "进入展示模式",
-    "inspector.option.motion.triggerTarget.self.label": "当前对象"
+    "inspector.option.motion.trigger.data-condition.label": "设备数据条件",
+    "inspector.option.motion.triggerTarget.self.label": "当前对象",
+    "problem.dataConfigProblem.configMotionBindingMissing.detail": "节点 {nodeId} 的动效需要对象 {sourceNodeId} 配置设备数据绑定。",
+    "problem.dataConfigProblem.configMotionFieldMissing.detail": "节点 {nodeId} 的动效引用了字段 {propertyKey}，但查询 {queryId} 未映射该字段。",
+    "problem.dataConfigProblem.configMotionFieldTypeMismatch.detail": "节点 {nodeId} 的动效无法将字段 {propertyKey} ({actualType}) 用作 {expectedType}。"
   }
 } as const;
