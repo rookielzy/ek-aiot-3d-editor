@@ -17,12 +17,14 @@ import {
   getNodeMotionPropertyChannels,
   getNodeMotions,
   isExplodeMotion,
+  isFlowDataMappingProperty,
   isGlbClipMotion,
   isNodeMotionExplodePartResolved,
   isNodeMotionFollowTargetResolved,
   isTargetConstraintMotion,
   resolveGlbAnimationClip,
   resolveNodeMotionExplodeAction,
+  resolveNodeMotionFlowTarget,
   resolveNodeMotionPathTarget,
   resolveNodeMotionPlayback,
   resolveNodeMotionTrigger,
@@ -33,6 +35,7 @@ import {
   supportsNodeMotionPlayback,
   type ExplodeMotion,
   type ExplodePhase,
+  type FlowIndicatorMotion,
   type GlbAnimationClipInfo,
   type GlbClipMotion,
   type NodeMotion,
@@ -47,6 +50,11 @@ import {
   yieldExplodeTrackParts,
   type ActiveExplodeTrack
 } from "./node-motion-explode";
+import {
+  NodeMotionFlowIndicatorController,
+  type ActiveFlowIndicatorTrack,
+  type FlowIndicatorLiveOverrides
+} from "./node-motion-flow";
 import { computeDampingAlpha, computeFollowLocalPosition, computeLookAtLocalQuaternion } from "./node-motion-follow";
 import {
   glbClipBindingKey,
@@ -57,6 +65,7 @@ import {
 import { NodeMotionMaterialController, type ActiveMaterialMotionTrack } from "./node-motion-material";
 import { computePathOrientationQuaternion } from "./node-motion-path";
 import { computeLocalScalePivot, computeScaleLocalOffset, rotateScaleLocalOffset } from "./node-motion-scale";
+import { NodeMotionScanLightController, type ActiveScanLightTrack } from "./node-motion-scan-light";
 import { createMotionExplodePartUnresolvedProblem, createMotionGlbClipMissingProblem } from "./problems";
 import type { AuthoredCameraView, AuthoredCameraViewInput } from "../cameras/types";
 import type { GltfLoaderAdapter } from "./gltf-loader-adapter";
@@ -180,7 +189,7 @@ export interface EditorRuntime {
 export type RuntimeProjectionSubscriber = () => void;
 export type NodeMotionExplodePartStatus = "loading" | "missing" | "unresolved" | "not-transformable" | "ready";
 export type NodeMotionPreviewState = "unavailable" | "loading" | "asset-unavailable" |
-  "target-unresolved" | "target-not-transformable" | "material-unsupported" | "path-missing" | "target-missing" | "clip-missing" | "part-missing" | "ready" | "playing";
+  "target-unresolved" | "target-not-transformable" | "material-unsupported" | "mesh-unsupported" | "path-missing" | "flow-missing" | "target-missing" | "clip-missing" | "part-missing" | "ready" | "playing";
 
 export interface ActiveNodeMotionPreviewRef {
   nodeId: string;
@@ -226,6 +235,11 @@ interface RuntimeMotionTrack {
   materialTrack: ActiveMaterialMotionTrack | null;
   glbClipTrack: ActiveGlbClipTrack | null;
   explodeTrack: ActiveExplodeTrack<RuntimeNodeMotionBase> | null;
+  scanLightTrack: ActiveScanLightTrack | null;
+  flowTrack: ActiveFlowIndicatorTrack | null;
+  flowMotion: FlowIndicatorMotion | null;
+  flowMotionIndex: number | null;
+  ownsFlowTrack: boolean;
   firstFrame: number | null;
   lastFrame: number | null;
   active: boolean;
@@ -310,6 +324,8 @@ export class ThreeEditorRuntime implements EditorRuntime {
   #motionPreview: ActiveNodeMotionPreviewSession | null = null;
   #previewMaterials: NodeMotionMaterialController;
   #previewGlbClips: NodeMotionGlbClipController;
+  #previewScanLights: NodeMotionScanLightController;
+  #previewFlowIndicators: NodeMotionFlowIndicatorController;
   #motionPreviewSubscribers = new Set<RuntimeProjectionSubscriber>();
   #presentationMode = false;
   #presentationPointerListenersMounted = false;
@@ -317,8 +333,11 @@ export class ThreeEditorRuntime implements EditorRuntime {
   #presentationTracks = new Map<string, RuntimeMotionTrack>();
   #presentationMaterials: NodeMotionMaterialController;
   #presentationGlbClips: NodeMotionGlbClipController;
+  #presentationScanLights: NodeMotionScanLightController;
+  #presentationFlowIndicators: NodeMotionFlowIndicatorController;
   #presentationModeSubscribers = new Set<RuntimeProjectionSubscriber>();
   #dataMappings = new Map<string, NodeMotionDataMappingAssignment>();
+  #flowDataOverrides = new Map<string, { speed?: number; color?: string }>();
   #editDataMappingBases = new Map<string, RuntimeNodeMotionBase>();
   #projectedSnapshot: SceneSnapshot | null = null;
   #unsubscribe: (() => void) | null = null;
@@ -470,8 +489,12 @@ export class ThreeEditorRuntime implements EditorRuntime {
     this.#dataColors = new DataColorProjector({ objects: this.projector.objects });
     this.#previewMaterials = new NodeMotionMaterialController(this.projector.objects);
     this.#previewGlbClips = new NodeMotionGlbClipController(this.projector.objects);
+    this.#previewScanLights = new NodeMotionScanLightController(this.scene, this.projector.objects);
+    this.#previewFlowIndicators = new NodeMotionFlowIndicatorController(this.scene, this.projector.objects);
     this.#presentationMaterials = new NodeMotionMaterialController(this.projector.objects);
     this.#presentationGlbClips = new NodeMotionGlbClipController(this.projector.objects);
+    this.#presentationScanLights = new NodeMotionScanLightController(this.scene, this.projector.objects);
+    this.#presentationFlowIndicators = new NodeMotionFlowIndicatorController(this.scene, this.projector.objects);
     this.#transformController = new TransformController(this.projector.objects, options.dispatcher);
     this.camera.position.set(0, 2, 5);
     this.camera.lookAt(0, 0, 0);
@@ -546,14 +569,41 @@ export class ThreeEditorRuntime implements EditorRuntime {
     this.#assertActive();
     const previous = this.#dataMappings;
     const next = new Map<string, NodeMotionDataMappingAssignment>();
+    const nextFlowOverrides = new Map<string, { speed?: number; color?: string }>();
     for (const assignment of assignments) {
+      if (isFlowDataMappingProperty(assignment.property)) {
+        if (assignment.flowMotionIndex !== undefined && assignment.flowMotionIndex !== null) {
+          const flowKey = `${assignment.nodeId}\0${assignment.flowMotionIndex}`;
+          const existing = nextFlowOverrides.get(flowKey) ?? {};
+          if (assignment.property === "flow-speed" && assignment.value !== null) {
+            existing.speed = assignment.value;
+          } else if (assignment.property === "flow-color" && assignment.colorValue) {
+            existing.color = assignment.colorValue;
+          }
+          nextFlowOverrides.set(flowKey, existing);
+        }
+        continue;
+      }
       for (const channel of dataMappingAssignmentChannels(assignment)) {
         next.set(`${assignment.nodeId}\0${channel}`, assignment);
       }
     }
     this.#dataMappings = next;
+    this.#flowDataOverrides = nextFlowOverrides;
     if (!this.#projectedSnapshot || this.#motionPreview) {
       return;
+    }
+    let flowUpdated = false;
+    if (this.#presentationMode) {
+      for (const track of this.#presentationTracks.values()) {
+        if (track.motion.kind !== "flow-indicator" || !track.flowTrack) continue;
+        const override = this.#flowDataOverrides.get(`${track.nodeId}\0${track.motionIndex}`);
+        this.#presentationFlowIndicators.updateOverrides(track.flowTrack, {
+          speed: override?.speed ?? null,
+          color: override?.color ?? null
+        });
+        flowUpdated = true;
+      }
     }
     if (!this.#presentationMode && next.size === 0) {
       if (this.#editDataMappingBases.size > 0) {
@@ -618,6 +668,8 @@ export class ThreeEditorRuntime implements EditorRuntime {
       }
       this.#syncRendererShadowMap();
       this.invalidateRender();
+    } else if (flowUpdated) {
+      this.invalidateRender();
     }
   }
 
@@ -671,6 +723,12 @@ export class ThreeEditorRuntime implements EditorRuntime {
         track.rotationYielded = true;
         track.channels = track.channels.filter((channel) => channel !== "rotation");
       } else {
+        if (track.scanLightTrack) {
+          this.#presentationScanLights.disposeTrack(track.scanLightTrack);
+        }
+        if (track.flowTrack && track.ownsFlowTrack) {
+          this.#presentationFlowIndicators.disposeTrack(track.flowTrack);
+        }
         this.#presentationTracks.delete(key);
       }
     }
@@ -915,6 +973,24 @@ export class ThreeEditorRuntime implements EditorRuntime {
         ? "ready"
         : "material-unsupported";
     }
+    if (motion?.kind === "scan-light") {
+      return this.#previewScanLights.supportsTarget(nodeId, target.object)
+        ? "ready"
+        : "mesh-unsupported";
+    }
+    if (motion?.kind === "flow-indicator") {
+      return this.#previewFlowIndicators.supportsTarget(nodeId, target.object)
+        ? "ready"
+        : "mesh-unsupported";
+    }
+    if (motion?.kind === "data-mapping" && isFlowDataMappingProperty(motion.property)) {
+      if (!resolveNodeMotionFlowTarget(node, motion.flowMotionId)) {
+        return "flow-missing";
+      }
+      return this.#previewFlowIndicators.supportsTarget(nodeId, target.object)
+        ? "ready"
+        : "mesh-unsupported";
+    }
     if (motion?.kind === "data-mapping" && motion.property === "path-progress") {
       if (!resolveNodeMotionPathTarget(node, motion.pathMotionId)) {
         return "path-missing";
@@ -972,7 +1048,12 @@ export class ThreeEditorRuntime implements EditorRuntime {
 
     const selectedEntries: { index: number; motion: NodeMotion }[] = motionIndex !== undefined
       ? (motions[motionIndex] ? [{ index: motionIndex, motion: motions[motionIndex]! }] : [])
-      : motions.map((motion, index) => ({ index, motion }));
+      : [
+        ...motions.map((motion, index) => ({ index, motion }))
+          .filter((entry) => !(entry.motion.kind === "data-mapping" && isFlowDataMappingProperty(entry.motion.property))),
+        ...motions.map((motion, index) => ({ index, motion }))
+          .filter((entry) => entry.motion.kind === "data-mapping" && isFlowDataMappingProperty(entry.motion.property))
+      ];
     if (selectedEntries.length === 0) return false;
 
     this.#restoreEditDataMappings();
@@ -988,10 +1069,24 @@ export class ThreeEditorRuntime implements EditorRuntime {
       return created;
     };
     const channelTracks = new Map<string, RuntimeMotionTrack>();
+    const restorePreviewControllers = () => {
+      this.#previewMaterials.restoreAll();
+      this.#previewGlbClips.restoreAll();
+      this.#previewScanLights.restoreAll();
+      this.#previewFlowIndicators.restoreAll();
+    };
+    const findExistingPreviewFlowTrack = (targetFlowIndex: number): ActiveFlowIndicatorTrack | null => {
+      for (const existing of channelTracks.values()) {
+        if (existing.flowTrack && existing.flowMotionIndex === targetFlowIndex) {
+          return existing.flowTrack;
+        }
+      }
+      return null;
+    };
     for (const entry of selectedEntries) {
       if (this.#getNodeMotionTargetState(nodeId, entry.motion) !== "ready") {
         if (motionIndex !== undefined) {
-          this.#previewMaterials.restoreAll();
+          restorePreviewControllers();
           return false;
         }
         continue;
@@ -1011,8 +1106,7 @@ export class ThreeEditorRuntime implements EditorRuntime {
         });
         if (!explodeTrack) {
           if (motionIndex !== undefined) {
-            this.#previewMaterials.restoreAll();
-            this.#previewGlbClips.restoreAll();
+            restorePreviewControllers();
             return false;
           }
           continue;
@@ -1062,8 +1156,7 @@ export class ThreeEditorRuntime implements EditorRuntime {
         const clip = this.#resolveRuntimeGlbClip(nodeId, entry.motion);
         if (!clip) {
           if (motionIndex !== undefined) {
-            this.#previewMaterials.restoreAll();
-            this.#previewGlbClips.restoreAll();
+            restorePreviewControllers();
             return false;
           }
           continue;
@@ -1080,8 +1173,7 @@ export class ThreeEditorRuntime implements EditorRuntime {
         });
         if (!glbClipTrack) {
           if (motionIndex !== undefined) {
-            this.#previewMaterials.restoreAll();
-            this.#previewGlbClips.restoreAll();
+            restorePreviewControllers();
             return false;
           }
           continue;
@@ -1155,15 +1247,17 @@ export class ThreeEditorRuntime implements EditorRuntime {
         entry.motion,
         {
           materials: this.#previewMaterials,
+          scanLights: this.#previewScanLights,
+          flowIndicators: this.#previewFlowIndicators,
           objects: this.projector.objects,
           isChannelHandoff: false,
-          node
+          node,
+          findExistingFlowTrack: findExistingPreviewFlowTrack
         }
       );
       if (!track) {
         if (motionIndex !== undefined) {
-          this.#previewMaterials.restoreAll();
-          this.#previewGlbClips.restoreAll();
+          restorePreviewControllers();
           return false;
         }
         continue;
@@ -1196,14 +1290,25 @@ export class ThreeEditorRuntime implements EditorRuntime {
           continue;
         }
         if (existingTrack.channels.some((channel) => track.channels.includes(channel))) {
+          if (existingTrack.scanLightTrack) {
+            this.#previewScanLights.disposeTrack(existingTrack.scanLightTrack);
+          }
+          if (existingTrack.flowTrack && existingTrack.ownsFlowTrack) {
+            const disposedFlow = existingTrack.flowTrack;
+            this.#previewFlowIndicators.disposeTrack(disposedFlow);
+            for (const [borrowerKey, borrower] of [...channelTracks]) {
+              if (borrower !== existingTrack && borrower.flowTrack === disposedFlow) {
+                channelTracks.delete(borrowerKey);
+              }
+            }
+          }
           channelTracks.delete(existingKey);
         }
       }
       channelTracks.set(getNodeMotionPropertyChannel(entry.motion), track);
     }
     if (channelTracks.size === 0) {
-      this.#previewMaterials.restoreAll();
-      this.#previewGlbClips.restoreAll();
+      restorePreviewControllers();
       return false;
     }
 
@@ -1233,6 +1338,8 @@ export class ThreeEditorRuntime implements EditorRuntime {
     }
     this.#previewMaterials.restoreAll();
     this.#previewGlbClips.restoreAll();
+    this.#previewScanLights.restoreAll();
+    this.#previewFlowIndicators.restoreAll();
     this.#syncSelectionVisuals();
     this.#syncRendererShadowMap();
     this.setTransformEnabled(this.#transformEnabled, this.#allowDataDisplays);
@@ -1377,6 +1484,9 @@ export class ThreeEditorRuntime implements EditorRuntime {
       base = createRuntimeNodeMotionBase(nodeId, object, this.#presentationGlbClips.getOriginalState(object));
       this.#presentationNodeBases.set(nodeId, base);
     }
+    const flowOverrides = motion.kind === "flow-indicator"
+      ? this.#flowDataOverrides.get(`${nodeId}\0${motionIndex}`)
+      : undefined;
     const existing = this.#presentationTracks.get(trackKey);
     if (existing && existing.motionIndex === motionIndex) {
       if (existing.active) {
@@ -1390,10 +1500,13 @@ export class ThreeEditorRuntime implements EditorRuntime {
           motion,
           {
             materials: this.#presentationMaterials,
+            scanLights: this.#presentationScanLights,
+            flowIndicators: this.#presentationFlowIndicators,
             objects: this.projector.objects,
             isChannelHandoff: false,
             node,
-            rotationYielded
+            rotationYielded,
+            flowOverrides
           }
         );
         if (!restarted) return false;
@@ -1412,10 +1525,13 @@ export class ThreeEditorRuntime implements EditorRuntime {
       motion,
       {
         materials: this.#presentationMaterials,
+        scanLights: this.#presentationScanLights,
+        flowIndicators: this.#presentationFlowIndicators,
         objects: this.projector.objects,
         isChannelHandoff,
         node,
-        rotationYielded
+        rotationYielded,
+        flowOverrides
       }
     );
     if (!nextTrack) return false;
@@ -1791,6 +1907,8 @@ export class ThreeEditorRuntime implements EditorRuntime {
       base.object.updateWorldMatrix(true, true);
     }
     this.#presentationMaterials.restoreAll();
+    this.#presentationScanLights.restoreAll();
+    this.#presentationFlowIndicators.restoreAll();
     this.#presentationNodeBases.clear();
     this.#presentationTracks.clear();
   }
@@ -1935,6 +2053,8 @@ export class ThreeEditorRuntime implements EditorRuntime {
           time,
           this.#previewMaterials,
           this.#previewGlbClips,
+          this.#previewScanLights,
+          this.#previewFlowIndicators,
           this.projector.objects
         );
         continueMotion = stepped.continueMotion;
@@ -1948,6 +2068,8 @@ export class ThreeEditorRuntime implements EditorRuntime {
           time,
           this.#presentationMaterials,
           this.#presentationGlbClips,
+          this.#presentationScanLights,
+          this.#presentationFlowIndicators,
           this.projector.objects,
           this.#presentationNodeBases
         );
@@ -2021,8 +2143,13 @@ export class ThreeEditorRuntime implements EditorRuntime {
     this.#disposed = true;
     this.stopNodeMotionPreview();
     this.#restorePresentationMotions();
+    this.#previewScanLights.dispose();
+    this.#previewFlowIndicators.dispose();
+    this.#presentationScanLights.dispose();
+    this.#presentationFlowIndicators.dispose();
     this.#restoreEditDataMappings();
     this.#dataMappings.clear();
+    this.#flowDataOverrides.clear();
     this.#syncPresentationPointerListeners(false);
     this.#presentationMode = false;
     this.#motionPreviewSubscribers.clear();
@@ -2617,6 +2744,8 @@ function stepMotionTracks(
   time: number,
   materials: NodeMotionMaterialController,
   glbClips: NodeMotionGlbClipController,
+  scanLights: NodeMotionScanLightController,
+  flowIndicators: NodeMotionFlowIndicatorController,
   objects: ThreeEditorRuntime["projector"]["objects"],
   bases?: ReadonlyMap<string, RuntimeNodeMotionBase>
 ): { continueMotion: boolean; updatedObjects: Set<Object3D> } {
@@ -2624,11 +2753,20 @@ function stepMotionTracks(
   const updatedObjects = new Set<Object3D>();
   const primaryUpdated = new Set<Object3D>();
   const constraintTracks: RuntimeMotionTrack[] = [];
+  const overlayTracks: RuntimeMotionTrack[] = [];
 
   for (const track of tracks) {
     if (!track.active) continue;
     if (isTargetConstraintMotion(track.motion)) {
       constraintTracks.push(track);
+      continue;
+    }
+    if (
+      track.motion.kind === "scan-light" ||
+      track.motion.kind === "flow-indicator" ||
+      (track.motion.kind === "data-mapping" && isFlowDataMappingProperty(track.motion.property))
+    ) {
+      overlayTracks.push(track);
       continue;
     }
     track.firstFrame ??= time;
@@ -2657,7 +2795,7 @@ function stepMotionTracks(
       if (track.active) continueMotion = true;
       continue;
     }
-    track.active = applyNodeMotionFrame(track, time, materials, objects);
+    track.active = applyNodeMotionFrame(track, time, materials, scanLights, flowIndicators, objects);
     track.lastFrame = time;
     if (track.motion.kind !== "material-transition") {
       primaryUpdated.add(track.base.object);
@@ -2673,11 +2811,19 @@ function stepMotionTracks(
 
   for (const track of orderConstraintTracks(constraintTracks, objects)) {
     track.firstFrame ??= time;
-    track.active = applyNodeMotionFrame(track, time, materials, objects);
+    track.active = applyNodeMotionFrame(track, time, materials, scanLights, flowIndicators, objects);
     track.lastFrame = time;
     track.base.object.updateMatrix();
     track.base.object.updateWorldMatrix(true, true);
     updatedObjects.add(track.base.object);
+    if (track.active) continueMotion = true;
+  }
+
+  // Step visual overlay tracks last so their world matrices lock to the current frame's transforms.
+  for (const track of overlayTracks) {
+    track.firstFrame ??= time;
+    track.active = applyNodeMotionFrame(track, time, materials, scanLights, flowIndicators, objects);
+    track.lastFrame = time;
     if (track.active) continueMotion = true;
   }
 
@@ -2722,12 +2868,16 @@ function resyncScalePivotPosition(base: RuntimeNodeMotionBase): void {
 
 interface CreateRuntimeMotionTrackOptions {
   materials: NodeMotionMaterialController;
+  scanLights?: NodeMotionScanLightController;
+  flowIndicators?: NodeMotionFlowIndicatorController;
   objects: ThreeEditorRuntime["projector"]["objects"];
   isChannelHandoff: boolean;
   node?: SceneNode;
   rotationYielded?: boolean;
   glbClipTrack?: ActiveGlbClipTrack | null;
   explodeTrack?: ActiveExplodeTrack<RuntimeNodeMotionBase> | null;
+  flowOverrides?: FlowIndicatorLiveOverrides;
+  findExistingFlowTrack?: (flowMotionIndex: number) => ActiveFlowIndicatorTrack | null;
 }
 
 const TEMP_PATH_QUATERNION = new Quaternion();
@@ -2749,6 +2899,9 @@ function parseChannelKey(key: string): "position" | "rotation" | null {
 }
 
 function dataMappingAssignmentChannels(assignment: NodeMotionDataMappingAssignment): readonly ("position" | "rotation")[] {
+  if (isFlowDataMappingProperty(assignment.property)) {
+    return [];
+  }
   if (assignment.property === "path-progress") {
     return assignment.pathMotion?.orientToPath ? ["position", "rotation"] : ["position"];
   }
@@ -2856,6 +3009,11 @@ function createRuntimeMotionTrack(
   let pathHandoffOffset: Vector3 | null = null;
   let pathHandoffRotation = false;
   let materialTrack: ActiveMaterialMotionTrack | null = null;
+  let scanLightTrack: ActiveScanLightTrack | null = null;
+  let flowTrack: ActiveFlowIndicatorTrack | null = null;
+  let flowMotion: FlowIndicatorMotion | null = null;
+  let flowMotionIndex: number | null = null;
+  let ownsFlowTrack = false;
   const glbClipTrack = options.glbClipTrack ?? null;
   const explodeTrack = options.explodeTrack ?? null;
 
@@ -2863,8 +3021,31 @@ function createRuntimeMotionTrack(
     if (!glbClipTrack) return null;
   } else if (cloned.kind === "explode") {
     if (!explodeTrack) return null;
+  } else if (cloned.kind === "scan-light") {
+    scanLightTrack = options.scanLights?.beginTrack(nodeId, motionIndex, base.object, cloned) ?? null;
+    if (!scanLightTrack) return null;
+  } else if (cloned.kind === "flow-indicator") {
+    flowTrack = options.flowIndicators?.beginTrack(nodeId, motionIndex, base.object, cloned, options.flowOverrides) ?? null;
+    if (!flowTrack) return null;
+    flowMotion = cloned;
+    flowMotionIndex = motionIndex;
+    ownsFlowTrack = true;
   } else if (cloned.kind === "data-mapping") {
-    if (cloned.property === "path-progress") {
+    if (isFlowDataMappingProperty(cloned.property)) {
+      const resolved = resolveNodeMotionFlowTarget(options.node, cloned.flowMotionId);
+      if (!resolved) return null;
+      flowMotion = cloneNodeMotion(resolved.motion) as FlowIndicatorMotion;
+      flowMotionIndex = resolved.motionIndex;
+      const existingFlow = options.findExistingFlowTrack?.(resolved.motionIndex) ?? null;
+      if (existingFlow) {
+        flowTrack = existingFlow;
+        ownsFlowTrack = false;
+      } else {
+        flowTrack = options.flowIndicators?.beginTrack(nodeId, resolved.motionIndex, base.object, flowMotion) ?? null;
+        if (!flowTrack) return null;
+        ownsFlowTrack = true;
+      }
+    } else if (cloned.property === "path-progress") {
       const resolved = resolveNodeMotionPathTarget(options.node, cloned.pathMotionId);
       if (!resolved) return null;
       pathMotion = cloneNodeMotion(resolved) as PathMotion;
@@ -2924,6 +3105,11 @@ function createRuntimeMotionTrack(
     materialTrack,
     glbClipTrack,
     explodeTrack,
+    scanLightTrack,
+    flowTrack,
+    flowMotion,
+    flowMotionIndex,
+    ownsFlowTrack,
     firstFrame: null,
     lastFrame: null,
     active: true
@@ -2935,12 +3121,27 @@ function applyNodeMotionFrame(
   track: RuntimeMotionTrack,
   time: number,
   materials: NodeMotionMaterialController,
+  scanLights: NodeMotionScanLightController,
+  flowIndicators: NodeMotionFlowIndicatorController,
   objects: ThreeEditorRuntime["projector"]["objects"]
 ): boolean {
   const start = track.firstFrame ?? time;
   const elapsedMs = Math.max(0, time - start);
   if (track.motion.kind === "glb-clip" || track.motion.kind === "explode") {
     return false;
+  }
+  if (track.motion.kind === "scan-light") {
+    if (track.scanLightTrack) {
+      scanLights.applyTrack(track.scanLightTrack, elapsedMs);
+    }
+    return true;
+  }
+  if (track.motion.kind === "flow-indicator") {
+    if (track.flowTrack) {
+      const dtSeconds = track.lastFrame === null ? 0 : Math.max(0, (time - track.lastFrame) / 1000);
+      flowIndicators.applyTrack(track.flowTrack, dtSeconds);
+    }
+    return true;
   }
   if (isTargetConstraintMotion(track.motion)) {
     const targetObject = track.motion.targetNodeId ? objects.get(track.motion.targetNodeId) : undefined;
@@ -2987,6 +3188,33 @@ function applyNodeMotionFrame(
     return true;
   }
   if (track.motion.kind === "data-mapping") {
+    if (track.motion.property === "flow-speed") {
+      if (track.flowTrack) {
+        const { progress } = evaluateBoundedMotionFrame(elapsedMs, 2, "ease-in-out", LEGACY_PING_PONG_PLAYBACK);
+        const mapped = track.motion.outputMin + (track.motion.outputMax - track.motion.outputMin) * progress;
+        flowIndicators.updateOverrides(track.flowTrack, { speed: mapped });
+        if (track.ownsFlowTrack) {
+          const dtSeconds = track.lastFrame === null ? 0 : Math.max(0, (time - track.lastFrame) / 1000);
+          flowIndicators.applyTrack(track.flowTrack, dtSeconds);
+        }
+      }
+      return true;
+    }
+    if (track.motion.property === "flow-color") {
+      if (track.flowTrack && track.flowMotion) {
+        const palette = [
+          track.flowMotion.color,
+          ...(track.motion.colorRules?.map((rule) => rule.color) ?? [])
+        ];
+        const colorIndex = Math.floor(elapsedMs / 1000) % palette.length;
+        flowIndicators.updateOverrides(track.flowTrack, { color: palette[colorIndex] ?? track.flowMotion.color });
+        if (track.ownsFlowTrack) {
+          const dtSeconds = track.lastFrame === null ? 0 : Math.max(0, (time - track.lastFrame) / 1000);
+          flowIndicators.applyTrack(track.flowTrack, dtSeconds);
+        }
+      }
+      return true;
+    }
     const { progress } = evaluateBoundedMotionFrame(elapsedMs, 2, "ease-in-out", LEGACY_PING_PONG_PLAYBACK);
     const mapped = track.motion.outputMin + (track.motion.outputMax - track.motion.outputMin) * progress;
     const previewAssignment: NodeMotionDataMappingAssignment = {

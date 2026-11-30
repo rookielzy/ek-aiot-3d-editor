@@ -10,7 +10,8 @@ import {
   verifyWorkbenchOneWayMotionAndTriggers,
   verifyWorkbenchPathMotion,
   verifyWorkbenchPresentationRoundtrip,
-  verifyWorkbenchScaleMotion
+  verifyWorkbenchScaleMotion,
+  verifyWorkbenchScanLightAndFlow
 } from "../../test/workbench-node-motion";
 import { EditorWorkbench } from "../src/components/EditorWorkbench";
 import { selectInspectorOption } from "./support/inspector-controls";
@@ -88,6 +89,14 @@ it("authors GLB animation clips with clip selection, speed, loop count, hold, an
 
 it("authors explode and reassemble with part offsets, stagger, toggle playback, and missing-part diagnostics in the React Workbench", async () => {
   await verifyWorkbenchExplodeAndReassemble(
+    "en",
+    (props, host) => render(<EditorWorkbench {...props} />, { container: host }),
+    (trigger, value) => selectInspectorOption(trigger, value)
+  );
+}, 20_000);
+
+it("authors scan light and flow indicator with live speed/color data rules in the React Workbench", async () => {
+  await verifyWorkbenchScanLightAndFlow(
     "en",
     (props, host) => render(<EditorWorkbench {...props} />, { container: host }),
     (trigger, value) => selectInspectorOption(trigger, value)

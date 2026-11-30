@@ -598,6 +598,164 @@ describe("data config problems", () => {
     };
     expect(buildDataConfigProblems(restored)).toEqual([]);
   });
+
+  it("reports config-motion-flow-missing and field type mismatches for flow-speed and flow-color mappings", () => {
+    const base = withBindings(withQueries(withConnections(withObject(createEmptySnapshot("scene-a")), {
+      "connection-a": connection()
+    }), {
+      "query-a": {
+        ...query("query-a", "connection-a"),
+        mapping: {
+          ...query("query-a", "connection-a").mapping,
+          properties: [
+            { key: "flowRate", label: "Flow rate", type: "number", nullable: false, unit: "L/min", source: [{ kind: "key", key: "flowRate" }], transform: { kind: "number" }, range: null, allowed: null },
+            { key: "status", label: "Status", type: "string", nullable: false, unit: null, source: [{ kind: "key", key: "status" }], transform: { kind: "raw" }, range: null, allowed: null }
+          ]
+        }
+      }
+    }), {
+      "object-a": binding("object-a", "query-a")
+    });
+
+    const missingFlow: SceneSnapshot = {
+      ...base,
+      nodes: {
+        ...base.nodes,
+        "object-a": {
+          ...base.nodes["object-a"] as Extract<SceneSnapshot["nodes"][string], { kind: "object" }>,
+          motions: [
+            {
+              kind: "data-mapping",
+              propertyKey: "flowRate",
+              property: "flow-speed",
+              flowMotionId: "flow-1",
+              inputMin: 0,
+              inputMax: 100,
+              outputMin: 0,
+              outputMax: 4
+            },
+            {
+              kind: "data-mapping",
+              propertyKey: "status",
+              property: "flow-color",
+              flowMotionId: "flow-1",
+              colorRules: [{ operator: "eq", value: "alarm", color: "#ef4444" }]
+            }
+          ]
+        }
+      }
+    };
+
+    expect(buildDataConfigProblems(missingFlow)).toMatchObject([
+      {
+        code: "config-motion-flow-missing",
+        target: { kind: "object", objectId: "object-a" },
+        metadata: { nodeId: "object-a", flowMotionId: "flow-1", motionIndex: 0 }
+      },
+      {
+        code: "config-motion-flow-missing",
+        target: { kind: "object", objectId: "object-a" },
+        metadata: { nodeId: "object-a", flowMotionId: "flow-1", motionIndex: 1 }
+      }
+    ]);
+
+    // Type mismatch: flow-speed on string field, flow-color numeric rule on string field, flow-color direct (no rules) on number field
+    const mismatched: SceneSnapshot = {
+      ...base,
+      nodes: {
+        ...base.nodes,
+        "object-a": {
+          ...base.nodes["object-a"] as Extract<SceneSnapshot["nodes"][string], { kind: "object" }>,
+          motions: [
+            {
+              id: "flow-1",
+              kind: "flow-indicator",
+              shape: "linear-cylinder",
+              axis: "x",
+              direction: "forward",
+              color: "#22c55e",
+              speed: 1
+            },
+            {
+              kind: "data-mapping",
+              propertyKey: "status",
+              property: "flow-speed",
+              flowMotionId: "flow-1",
+              inputMin: 0,
+              inputMax: 100,
+              outputMin: 0,
+              outputMax: 4
+            },
+            {
+              kind: "data-mapping",
+              propertyKey: "status",
+              property: "flow-color",
+              flowMotionId: "flow-1",
+              colorRules: [{ operator: "gte", value: 80, color: "#ef4444" }]
+            },
+            {
+              kind: "data-mapping",
+              propertyKey: "flowRate",
+              property: "flow-color",
+              flowMotionId: "flow-1"
+            }
+          ]
+        }
+      }
+    };
+
+    expect(buildDataConfigProblems(mismatched).map((p) => p.code)).toEqual([
+      "config-motion-field-type-mismatch",
+      "config-motion-field-type-mismatch",
+      "config-motion-field-type-mismatch"
+    ]);
+
+    // Valid flow indicator + speed mapping + rule-based color mapping + direct string color mapping produces zero problems
+    const valid: SceneSnapshot = {
+      ...base,
+      nodes: {
+        ...base.nodes,
+        "object-a": {
+          ...base.nodes["object-a"] as Extract<SceneSnapshot["nodes"][string], { kind: "object" }>,
+          motions: [
+            {
+              id: "flow-1",
+              kind: "flow-indicator",
+              shape: "linear-cylinder",
+              axis: "x",
+              direction: "forward",
+              color: "#22c55e",
+              speed: 1
+            },
+            {
+              kind: "data-mapping",
+              propertyKey: "flowRate",
+              property: "flow-speed",
+              flowMotionId: "flow-1",
+              inputMin: 0,
+              inputMax: 100,
+              outputMin: 0,
+              outputMax: 4
+            },
+            {
+              kind: "data-mapping",
+              propertyKey: "flowRate",
+              property: "flow-color",
+              flowMotionId: "flow-1",
+              colorRules: [{ operator: "gte", value: 80, color: "#ef4444" }]
+            },
+            {
+              kind: "data-mapping",
+              propertyKey: "status",
+              property: "flow-color",
+              flowMotionId: "flow-1"
+            }
+          ]
+        }
+      }
+    };
+    expect(buildDataConfigProblems(valid)).toEqual([]);
+  });
 });
 
 describe("data restore outcome classification", () => {

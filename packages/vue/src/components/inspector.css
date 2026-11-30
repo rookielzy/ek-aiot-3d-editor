@@ -677,3 +677,32 @@
   align-items: center;
   gap: 0.3rem;
 }
+
+.ek-motion-color-rules {
+  display: grid;
+  gap: 0.45rem;
+}
+
+.ek-motion-color-rule {
+  display: grid;
+  gap: 0.3rem;
+}
+
+.ek-motion-color-rule__row {
+  display: grid;
+  grid-template-columns: 1.5rem minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 0.3rem;
+}
+
+.ek-motion-color-rule__params {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(0, 1fr));
+  align-items: center;
+  gap: 0.3rem;
+}
+
+.ek-motion-hint {
+  color: var(--ek-panel-muted);
+  font-size: 0.72rem;
+}

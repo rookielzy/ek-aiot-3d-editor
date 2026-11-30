@@ -11,7 +11,8 @@ import {
   verifyWorkbenchOneWayMotionAndTriggers,
   verifyWorkbenchPathMotion,
   verifyWorkbenchPresentationRoundtrip,
-  verifyWorkbenchScaleMotion
+  verifyWorkbenchScaleMotion,
+  verifyWorkbenchScanLightAndFlow
 } from "../../test/workbench-node-motion";
 import EditorWorkbench from "../src/components/EditorWorkbench.vue";
 import { selectInspectorOption } from "./support/inspector-controls";
@@ -98,6 +99,15 @@ it("authors GLB animation clips with clip selection, speed, loop count, hold, an
 
 it("authors explode and reassemble with part offsets, stagger, toggle playback, and missing-part diagnostics in the Vue Workbench", async () => {
   await verifyWorkbenchExplodeAndReassemble(
+    "zh-CN",
+    (props, host) =>
+      mount(EditorWorkbench, { attachTo: host, props: { ...props, editor: markRaw(props.editor), resolver: markRaw(props.resolver) } }),
+    (trigger, value) => selectInspectorOption(new DOMWrapper(trigger), value)
+  );
+}, 20_000);
+
+it("authors scan light and flow indicator with live speed/color data rules in the Vue Workbench", async () => {
+  await verifyWorkbenchScanLightAndFlow(
     "zh-CN",
     (props, host) =>
       mount(EditorWorkbench, { attachTo: host, props: { ...props, editor: markRaw(props.editor), resolver: markRaw(props.resolver) } }),

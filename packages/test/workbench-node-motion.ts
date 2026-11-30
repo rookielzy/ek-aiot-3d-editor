@@ -2522,3 +2522,316 @@ export async function verifyWorkbenchExplodeAndReassemble(
     host.remove();
   }
 }
+
+export async function verifyWorkbenchScanLightAndFlow(
+  locale: SupportedLocale,
+  mountWorkbench: (props: {
+    editor: Editor;
+    resolver: AssetResolverBridge;
+    loader: GltfLoaderAdapter;
+    rendererFactory(container: HTMLElement): RendererLike;
+    defaultLocale: SupportedLocale;
+  }, host: HTMLElement) => { unmount(): void },
+  selectOption: (trigger: HTMLElement, value: string) => void | Promise<void>
+) {
+  window.localStorage?.removeItem?.("ek-aiot.workbench.locale");
+  let telemetry = { flowRate: 25, temperature: 30 };
+  const executor: DataRequestExecutor = async () => ({
+    ok: true,
+    status: 200,
+    contentType: "application/json",
+    body: JSON.stringify({ deviceId: "pipe-01", flowRate: telemetry.flowRate, temperature: telemetry.temperature })
+  } as DataResponseDescriptor);
+
+  const editor = createEditor({ executor });
+  editor.dispatch({
+    type: "import-glb",
+    objectId: "pipe",
+    name: "Pipe",
+    asset: { id: "pipe-asset" }
+  });
+
+  const connCmd = buildSaveDataConnectionCommand(editor.getSnapshot(), {
+    id: "conn-pipe",
+    name: "Pipe Telemetry",
+    baseUrl: "https://telemetry.example.com",
+    auth: { kind: "none" },
+    headers: {},
+    timeoutMs: 5000
+  });
+  expect(connCmd.ok && editor.dispatch(connCmd.command).ok).toBe(true);
+  const queryCmd = buildSaveDataQueryCommand(editor.getSnapshot(), {
+    id: "query-pipe",
+    connectionId: "conn-pipe",
+    name: "Pipe Data",
+    method: "GET",
+    readOnly: true,
+    path: "/pipe",
+    headers: {},
+    parameters: [],
+    successCondition: null,
+    mapping: {
+      mode: "single",
+      root: [],
+      identity: { kind: "path", path: [{ kind: "key", key: "deviceId" }], valueType: "string" },
+      displayName: null,
+      properties: [
+        { key: "flowRate", label: "Flow rate", type: "number", nullable: false, unit: "L/min", source: [{ kind: "key", key: "flowRate" }], transform: { kind: "number" }, range: null, allowed: null },
+        { key: "temperature", label: "Temperature", type: "number", nullable: false, unit: "°C", source: [{ kind: "key", key: "temperature" }], transform: { kind: "number" }, range: null, allowed: null }
+      ],
+      observedAt: null,
+      sourceQuality: null
+    },
+    updatePolicy: createDefaultDataQueryUpdatePolicy()
+  });
+  expect(queryCmd.ok && editor.dispatch(queryCmd.command).ok).toBe(true);
+  const bindCmd = buildSaveDataObjectBindingCommand(editor.getSnapshot(), {
+    objectNodeId: "pipe",
+    queryId: "query-pipe",
+    deviceId: "pipe-01",
+    enabled: true,
+    details: [{ key: "flowRate" }, { key: "temperature" }]
+  });
+  expect(bindCmd.ok && editor.dispatch(bindCmd.command).ok).toBe(true);
+
+  const host = document.createElement("div");
+  document.body.append(host);
+  const view = mountWorkbench({
+    editor,
+    resolver: new AssetResolverBridge((asset) => ({ uri: `/${asset.id}.glb` })),
+    loader: {
+      load: async () => {
+        const root = new Group();
+        const mesh = new Mesh(new BoxGeometry(6, 1, 1), new MeshStandardMaterial({ color: "#64748b" }));
+        mesh.name = "PipeBody";
+        root.add(mesh);
+        return root;
+      }
+    },
+    rendererFactory: (container) => {
+      container.getBoundingClientRect = () => new DOMRect(0, 0, 240, 240);
+      const canvas = container.ownerDocument.createElement("canvas");
+      canvas.setPointerCapture = () => {};
+      canvas.releasePointerCapture = () => {};
+      return { domElement: canvas, setSize() {}, render() {}, dispose() {} };
+    },
+    defaultLocale: locale
+  }, host);
+
+  const labels = locale === "en"
+    ? {
+      inspector: "Scene inspector",
+      tab: "Motion",
+      addScanLight: "Add scan light",
+      addFlowIndicator: "Add flow indicator",
+      addDataMapping: "Add real-time mapping",
+      axis: "Local axis",
+      scanDirection: "Scan direction",
+      bandLength: "Band length (%)",
+      scanSpeed: "Scan speed (cycles/s)",
+      flowShape: "Flow shape",
+      flowDirection: "Flow direction",
+      flowSpeed: "Flow speed (cycles/s)",
+      dataMappingProperty: "Target property",
+      dataProperty: "Device field",
+      outputMax: "Output max",
+      addColorRule: "Add color rule",
+      rule1Value: "Rule 1 value",
+      removeRule2: "Remove color rule 2",
+      invalidBandLength: "Enter a band length percentage greater than 0 and up to 100.",
+      invalidScanSpeed: "Enter a finite scan speed greater than zero.",
+      invalidFlowSpeed: "Enter a finite flow speed of zero or greater.",
+      flowMissing: "The referenced flow indicator is missing. Add a flow indicator on this object or choose another one.",
+      remove: "Remove",
+      preview: "Preview",
+      stop: "Stop",
+      enterPresentation: "Presentation mode",
+      exitPresentation: "Exit presentation"
+    }
+    : {
+      inspector: "场景检查器",
+      tab: "动效",
+      addScanLight: "添加表面扫光",
+      addFlowIndicator: "添加流向指示",
+      addDataMapping: "添加实时映射",
+      axis: "局部轴",
+      scanDirection: "扫光方向",
+      bandLength: "光带长度 (%)",
+      scanSpeed: "扫光速度 (周/秒)",
+      flowShape: "指示形态",
+      flowDirection: "流动方向",
+      flowSpeed: "流动速度 (周/秒)",
+      dataMappingProperty: "目标属性",
+      dataProperty: "设备字段",
+      outputMax: "输出最大值",
+      addColorRule: "添加颜色规则",
+      rule1Value: "规则 1 阈值",
+      removeRule2: "移除颜色规则 2",
+      invalidBandLength: "请输入大于 0 且不超过 100 的光带长度百分比。",
+      invalidScanSpeed: "请输入有限且大于零的扫光速度。",
+      invalidFlowSpeed: "请输入有限且大于等于零的流动速度。",
+      flowMissing: "引用的流向指示缺失，请先为该对象添加流向指示或重新选择目标。",
+      remove: "移除",
+      preview: "预览",
+      stop: "停止",
+      enterPresentation: "展示模式",
+      exitPresentation: "退出展示"
+    };
+
+  try {
+    const ui = within(host);
+    const inspector = within(ui.getByRole("complementary", { name: labels.inspector, exact: true }));
+    const tree = within(ui.getByRole("tree"));
+    await waitFor(() => expect(editor.getRuntime()?.getNodeMotionPreviewState?.("pipe")).toBe("ready"));
+
+    fireEvent.click(tree.getByRole("treeitem", { name: "Pipe" }));
+    fireEvent.click(await inspector.findByRole("tab", { name: labels.tab, exact: true }));
+    const motionPanel = await inspector.findByRole("tabpanel", { name: labels.tab, exact: true });
+    const motion = within(motionPanel);
+
+    const runtime = editor.getRuntime()!;
+    const countRuntimeEffects = (kind: "scan-light" | "flow-indicator") => {
+      let count = 0;
+      runtime.scene.traverse((obj) => {
+        if ((obj as Mesh).isMesh && obj.userData.runtimeMotionEffect === kind) count += 1;
+      });
+      return count;
+    };
+
+    // 1. Add and configure scan light, verify validation alerts, preview, and stop cleanup
+    fireEvent.click(motion.getByRole("button", { name: labels.addScanLight, exact: true }));
+    await waitFor(() => expect(getNodeMotions(editor.getSnapshot().nodes.pipe)).toHaveLength(1));
+
+    const scanCard = within(motionPanel.querySelector<HTMLElement>("[data-motion-index='0']")!);
+    await selectOption(scanCard.getByRole("combobox", { name: labels.axis, exact: true }), "x");
+    await selectOption(scanCard.getByRole("combobox", { name: labels.scanDirection, exact: true }), "reverse");
+
+    const bandInput = scanCard.getByRole<HTMLInputElement>("spinbutton", { name: labels.bandLength, exact: true });
+    fireEvent.input(bandInput, { target: { value: "0" } });
+    fireEvent.keyDown(bandInput, { key: "Enter" });
+    await waitFor(() => expect(scanCard.getByRole("alert").textContent).toBe(labels.invalidBandLength));
+    fireEvent.input(bandInput, { target: { value: "35" } });
+    fireEvent.keyDown(bandInput, { key: "Enter" });
+    await waitFor(() => expect(getNodeMotions(editor.getSnapshot().nodes.pipe)[0]).toMatchObject({ bandLength: 0.35 }));
+
+    const scanSpeedInput = scanCard.getByRole<HTMLInputElement>("spinbutton", { name: labels.scanSpeed, exact: true });
+    fireEvent.input(scanSpeedInput, { target: { value: "0" } });
+    fireEvent.keyDown(scanSpeedInput, { key: "Enter" });
+    await waitFor(() => expect(scanCard.getByRole("alert").textContent).toBe(labels.invalidScanSpeed));
+    fireEvent.input(scanSpeedInput, { target: { value: "1.2" } });
+    fireEvent.keyDown(scanSpeedInput, { key: "Enter" });
+
+    await waitFor(() => expect(getNodeMotions(editor.getSnapshot().nodes.pipe)[0]).toMatchObject({
+      kind: "scan-light",
+      axis: "x",
+      direction: "reverse",
+      bandLength: 0.35,
+      speed: 1.2
+    }));
+
+    fireEvent.click(scanCard.getByRole("button", { name: labels.preview, exact: true }));
+    await waitFor(() => expect(countRuntimeEffects("scan-light")).toBeGreaterThan(0));
+    fireEvent.click(scanCard.getByRole("button", { name: labels.stop, exact: true }));
+    await waitFor(() => expect(countRuntimeEffects("scan-light")).toBe(0));
+
+    // 2. Add and configure flow indicator, preview, and stop cleanup
+    fireEvent.click(motion.getByRole("button", { name: labels.addFlowIndicator, exact: true }));
+    await waitFor(() => expect(getNodeMotions(editor.getSnapshot().nodes.pipe)).toHaveLength(2));
+    const flowCard = within(motionPanel.querySelector<HTMLElement>("[data-motion-index='1']")!);
+    await selectOption(flowCard.getByRole("combobox", { name: labels.flowShape, exact: true }), "linear-cylinder");
+    await selectOption(flowCard.getByRole("combobox", { name: labels.flowDirection, exact: true }), "reverse");
+
+    const flowSpeedInput = flowCard.getByRole<HTMLInputElement>("spinbutton", { name: labels.flowSpeed, exact: true });
+    fireEvent.input(flowSpeedInput, { target: { value: "-1" } });
+    fireEvent.keyDown(flowSpeedInput, { key: "Enter" });
+    expect((await flowCard.findByRole("alert")).textContent).toBe(labels.invalidFlowSpeed);
+    fireEvent.input(flowSpeedInput, { target: { value: "1.5" } });
+    fireEvent.keyDown(flowSpeedInput, { key: "Enter" });
+
+    await waitFor(() => expect(getNodeMotions(editor.getSnapshot().nodes.pipe)[1]).toMatchObject({
+      kind: "flow-indicator",
+      shape: "linear-cylinder",
+      direction: "reverse",
+      speed: 1.5
+    }));
+
+    fireEvent.click(flowCard.getByRole("button", { name: labels.preview, exact: true }));
+    await waitFor(() => expect(countRuntimeEffects("flow-indicator")).toBe(1));
+    fireEvent.click(flowCard.getByRole("button", { name: labels.stop, exact: true }));
+    await waitFor(() => expect(countRuntimeEffects("flow-indicator")).toBe(0));
+
+    // 3. Add flow-speed and flow-color real-time mappings
+    fireEvent.click(motion.getByRole("button", { name: labels.addDataMapping, exact: true }));
+    await waitFor(() => expect(getNodeMotions(editor.getSnapshot().nodes.pipe)).toHaveLength(3));
+    const speedMapCard = within(motionPanel.querySelector<HTMLElement>("[data-motion-index='2']")!);
+    await selectOption(speedMapCard.getByRole("combobox", { name: labels.dataMappingProperty, exact: true }), "flow-speed");
+    await waitFor(() => expect(getNodeMotions(editor.getSnapshot().nodes.pipe)[2]).toMatchObject({
+      kind: "data-mapping",
+      property: "flow-speed",
+      propertyKey: "flowRate",
+      outputMax: 4
+    }));
+
+    fireEvent.click(motion.getByRole("button", { name: labels.addDataMapping, exact: true }));
+    await waitFor(() => expect(getNodeMotions(editor.getSnapshot().nodes.pipe)).toHaveLength(4));
+    const colorMapCard = within(motionPanel.querySelector<HTMLElement>("[data-motion-index='3']")!);
+    await selectOption(colorMapCard.getByRole("combobox", { name: labels.dataMappingProperty, exact: true }), "flow-color");
+    await selectOption(colorMapCard.getByRole("combobox", { name: labels.dataProperty, exact: true }), "temperature");
+    // Seeded 1 rule (>= 50 -> #ef4444); update threshold to 80, add a second rule, then remove the second rule
+    const rule1Val = colorMapCard.getByRole<HTMLInputElement>("spinbutton", { name: labels.rule1Value, exact: true });
+    fireEvent.input(rule1Val, { target: { value: "80" } });
+    fireEvent.keyDown(rule1Val, { key: "Enter" });
+    await waitFor(() => expect(getNodeMotions(editor.getSnapshot().nodes.pipe)[3]).toMatchObject({
+      kind: "data-mapping",
+      property: "flow-color",
+      propertyKey: "temperature",
+      colorRules: [{ operator: "gte", value: 80, color: "#ef4444" }]
+    }));
+    fireEvent.click(colorMapCard.getByRole("button", { name: labels.addColorRule, exact: true }));
+    await waitFor(() => {
+      const m = getNodeMotions(editor.getSnapshot().nodes.pipe)[3];
+      expect(m?.kind === "data-mapping" && m.property === "flow-color" && m.colorRules?.length === 2).toBe(true);
+    });
+    fireEvent.click(colorMapCard.getByRole("button", { name: labels.removeRule2, exact: true }));
+    await waitFor(() => {
+      const m = getNodeMotions(editor.getSnapshot().nodes.pipe)[3];
+      expect(m?.kind === "data-mapping" && m.property === "flow-color" && m.colorRules?.length === 1).toBe(true);
+    });
+
+    // 4. Presentation mode: flow auto-starts and reflects live speed and color updates, then cleans up on exit
+    fireEvent.click(ui.getByRole("button", { name: labels.enterPresentation, exact: true }));
+    await waitFor(() => expect(runtime.isPresentationMode?.()).toBe(true));
+    await waitFor(() => expect(countRuntimeEffects("flow-indicator")).toBe(1));
+
+    telemetry = { flowRate: 75, temperature: 85 };
+    await act(async () => {
+      await editor.getDataService!().refreshPreview();
+    });
+    let flowOverlay: Mesh | null = null;
+    runtime.scene.traverse((obj) => {
+      if (!flowOverlay && (obj as Mesh).isMesh && obj.userData.runtimeMotionEffect === "flow-indicator") {
+        flowOverlay = obj as Mesh;
+      }
+    });
+    expect(flowOverlay).not.toBeNull();
+    const flowMat = flowOverlay!.material as { uniforms: Record<string, { value: { getHexString?(): string } }> };
+    await waitFor(() => expect(flowMat.uniforms.uColor!.value.getHexString?.()).toBe("ef4444"));
+
+    fireEvent.click(ui.getByRole("button", { name: labels.exitPresentation, exact: true }));
+    await waitFor(() => expect(runtime.isPresentationMode?.()).toBe(false));
+    expect(countRuntimeEffects("flow-indicator")).toBe(0);
+    expect(countRuntimeEffects("scan-light")).toBe(0);
+
+    // 5. Removing the flow indicator surfaces flow-missing inline warning on flow mappings
+    const inspectorAfter = within(ui.getByRole("complementary", { name: labels.inspector, exact: true }));
+    fireEvent.click(await inspectorAfter.findByRole("tab", { name: labels.tab, exact: true }));
+    const motionPanelAfter = await inspectorAfter.findByRole("tabpanel", { name: labels.tab, exact: true });
+    const flowCardAfter = within(motionPanelAfter.querySelector<HTMLElement>("[data-motion-index='1']")!);
+    fireEvent.click(flowCardAfter.getByRole("button", { name: labels.remove, exact: true }));
+    await waitFor(() => expect(motionPanelAfter.textContent).toContain(labels.flowMissing));
+  } finally {
+    view.unmount();
+    editor.dispose();
+    host.remove();
+  }
+}

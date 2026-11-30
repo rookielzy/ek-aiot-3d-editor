@@ -4,9 +4,11 @@ import {
   cloneNodeMotion,
   evaluateNodeMotionDataCondition,
   evaluateNodeMotionDataMapping,
+  evaluateNodeMotionFlowColorMapping,
   getNodeMotionDataBindingRef,
   getNodeMotions,
   resolveNodeMotionDataSourceNodeId,
+  resolveNodeMotionFlowTarget,
   resolveNodeMotionPathTarget,
   supportsNodeMotion,
   type NodeMotionAxis,
@@ -22,8 +24,12 @@ export interface NodeMotionDataMappingAssignment {
   property: NodeMotionDataMappingProperty;
   axis?: NodeMotionAxis;
   pathMotion?: PathMotion | null;
-  /** Mapped output value (degrees for rotation, scene units for position, 0-100 percent for path-progress), or null to restore base pose. */
+  flowMotionId?: string;
+  flowMotionIndex?: number | null;
+  /** Mapped output value (degrees for rotation, scene units for position, 0-100 percent for path-progress, cycles/s for flow-speed), or null to restore base pose/speed. */
   value: number | null;
+  /** Mapped `#rrggbb` color for flow-color, or null to restore base flow indicator color. */
+  colorValue?: string | null;
 }
 
 export interface NodeMotionDataSink {
@@ -164,10 +170,34 @@ export class CoreNodeMotionDataController {
           const reading = dataState.preview.enabled
             ? readMotionField(snapshot, dataState, node.id, motion.sourceNodeId, motion.propertyKey)
             : null;
+          if (motion.property === "flow-color") {
+            const target = resolveNodeMotionFlowTarget(node, motion.flowMotionId);
+            const colorValue = reading?.ok ? evaluateNodeMotionFlowColorMapping(motion, reading.value) : null;
+            assignments.push({
+              nodeId: node.id,
+              motionIndex,
+              property: motion.property,
+              ...(target?.motion.id !== undefined ? { flowMotionId: target.motion.id } : {}),
+              flowMotionIndex: target?.motionIndex ?? null,
+              value: null,
+              colorValue: target ? colorValue : null
+            });
+            continue;
+          }
           const value = reading?.ok && typeof reading.value === "number" && Number.isFinite(reading.value)
             ? evaluateNodeMotionDataMapping(motion, reading.value)
             : null;
-          if (motion.property === "path-progress") {
+          if (motion.property === "flow-speed") {
+            const target = resolveNodeMotionFlowTarget(node, motion.flowMotionId);
+            assignments.push({
+              nodeId: node.id,
+              motionIndex,
+              property: motion.property,
+              ...(target?.motion.id !== undefined ? { flowMotionId: target.motion.id } : {}),
+              flowMotionIndex: target?.motionIndex ?? null,
+              value: target ? value : null
+            });
+          } else if (motion.property === "path-progress") {
             const resolvedPath = resolveNodeMotionPathTarget(node, motion.pathMotionId);
             const pathMotion = resolvedPath ? (cloneNodeMotion(resolvedPath) as PathMotion) : null;
             assignments.push({

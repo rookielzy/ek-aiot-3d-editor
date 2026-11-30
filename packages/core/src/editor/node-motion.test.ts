@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { BoxGeometry, Color, Mesh, MeshBasicMaterial, MeshStandardMaterial, Vector3 } from "three";
 import { GLTFLoader } from "three/examples/jsm/loaders/GLTFLoader.js";
-import { AssetResolverBridge, attachGlbImportManifestMetadata, buildDataConfigProblems, buildNodeMotionFields, buildSaveDataConnectionCommand, buildSaveDataObjectBindingCommand, buildSaveDataQueryCommand, buildWorkbenchModel, computeExplodePartOffset, computePathMotionLength, createDefaultDataQueryUpdatePolicy, createEditor, createGlbImportManifest, createNodeClipboardPayload, createNodeMotionForNode, DEFAULT_DATA_MAPPING_MOTION, DEFAULT_EXPLODE_MOTION, DEFAULT_FOLLOW_MOTION, DEFAULT_GLB_CLIP_MOTION, DEFAULT_LOOK_AT_MOTION, DEFAULT_PATH_MOTION, DEFAULT_SCALE_MOTION, evaluateExplodeFrame, evaluateGlbClipFrame, evaluateNodeMotionDataCondition, evaluateNodeMotionDataMapping, evaluatePathMotionSample, getGlbAnimationClipsFromSnapshot, getNodeMotionPropertyChannel, getNodeMotionPropertyChannels, getNodeMotions, isNodeMotionClipMissing, isNodeMotionClipResolvedInSnapshot, isNodeMotionExplodePartResolved, isNodeMotionFollowTargetResolved, isNodeMotionTargetMissing, isNodeMotionTriggerTargetMissing, NODE_MOTION_DATA_MAPPING_PROPERTIES, NODE_MOTION_DATA_OPERATORS, NODE_MOTION_EASINGS, NODE_MOTION_EXPLODE_ACTIONS, NODE_MOTION_FOLLOW_AXES, NODE_MOTION_KINDS, NODE_MOTION_LOOK_AT_AXES, NODE_MOTION_PATH_FORWARD_AXES, NODE_MOTION_PATH_TIMING_MODES, NODE_MOTION_SCALE_ORIGINS, NODE_MOTION_TRIGGER_KINDS, resolveGlbAnimationClip, resolveNodeMotionPathTarget, resolveNodeMotionTrigger, resolvePathMotionDurationSeconds, supportsNodeExplodeMotion, supportsNodeGlbClipMotion, supportsNodeScaleMotion, updateNodeMotionField, validateSceneSnapshot, type DataMappingMotion, type DataRequestExecutor, type DataResponseDescriptor, type Editor, type ExplodeMotion, type FollowMotion, type GlbClipMotion, type LookAtMotion, type NodeMotion, type NodeMotionDataConditionTrigger, type PathMotion, type ScaleMotion } from "../index";
+import { AssetResolverBridge, attachGlbImportManifestMetadata, buildDataConfigProblems, buildNodeMotionFields, buildSaveDataConnectionCommand, buildSaveDataObjectBindingCommand, buildSaveDataQueryCommand, buildWorkbenchModel, computeExplodePartOffset, computePathMotionLength, createDefaultDataQueryUpdatePolicy, createEditor, createGlbImportManifest, createNodeClipboardPayload, createNodeMotionForNode, DEFAULT_DATA_MAPPING_MOTION, DEFAULT_EXPLODE_MOTION, DEFAULT_FLOW_INDICATOR_MOTION, DEFAULT_FOLLOW_MOTION, DEFAULT_GLB_CLIP_MOTION, DEFAULT_LOOK_AT_MOTION, DEFAULT_PATH_MOTION, DEFAULT_SCALE_MOTION, DEFAULT_SCAN_LIGHT_MOTION, evaluateExplodeFrame, evaluateFlowIndicatorPhaseDelta, evaluateGlbClipFrame, evaluateNodeMotionDataCondition, evaluateNodeMotionDataMapping, evaluateNodeMotionFlowColorMapping, evaluatePathMotionSample, evaluateScanLightBandCenter, getGlbAnimationClipsFromSnapshot, getNodeMotionPropertyChannel, getNodeMotionPropertyChannels, getNodeMotions, isNodeMotionClipMissing, isNodeMotionClipResolvedInSnapshot, isNodeMotionExplodePartResolved, isNodeMotionFlowMissing, isNodeMotionFollowTargetResolved, isNodeMotionTargetMissing, isNodeMotionTriggerTargetMissing, NODE_MOTION_DATA_MAPPING_PROPERTIES, NODE_MOTION_DATA_OPERATORS, NODE_MOTION_EASINGS, NODE_MOTION_EXPLODE_ACTIONS, NODE_MOTION_FLOW_DIRECTIONS, NODE_MOTION_FLOW_SHAPES, NODE_MOTION_FOLLOW_AXES, NODE_MOTION_KINDS, NODE_MOTION_LOOK_AT_AXES, NODE_MOTION_PATH_FORWARD_AXES, NODE_MOTION_PATH_TIMING_MODES, NODE_MOTION_SCALE_ORIGINS, NODE_MOTION_SCAN_DIRECTIONS, NODE_MOTION_TRIGGER_KINDS, resolveGlbAnimationClip, resolveNodeMotionFlowTarget, resolveNodeMotionPathTarget, resolveNodeMotionTrigger, resolvePathMotionDurationSeconds, supportsNodeExplodeMotion, supportsNodeFlowIndicatorMotion, supportsNodeGlbClipMotion, supportsNodeScaleMotion, supportsNodeScanLightMotion, updateNodeMotionField, validateSceneSnapshot, type DataMappingMotion, type DataRequestExecutor, type DataResponseDescriptor, type Editor, type ExplodeMotion, type FlowColorDataMappingMotion, type FlowIndicatorMotion, type FollowMotion, type GlbClipMotion, type LookAtMotion, type NodeMotion, type NodeMotionDataConditionTrigger, type PathMotion, type ScaleMotion, type ScanLightMotion } from "../index";
 
 describe("node motion authoring", () => {
   it("commits, validates, copies, removes, and restores motion through Editor", () => {
@@ -2325,7 +2325,7 @@ describe("device data motion authoring, evaluation, and diagnostics", () => {
 
     expect(NODE_MOTION_TRIGGER_KINDS).toContain("data-condition");
     expect(NODE_MOTION_DATA_OPERATORS).toEqual(["gt", "gte", "lt", "lte", "eq", "ne", "between"]);
-    expect(NODE_MOTION_DATA_MAPPING_PROPERTIES).toEqual(["rotation", "position", "path-progress"]);
+    expect(NODE_MOTION_DATA_MAPPING_PROPERTIES).toEqual(["rotation", "position", "path-progress", "flow-speed", "flow-color"]);
     expect(DEFAULT_DATA_MAPPING_MOTION).toEqual({
       kind: "data-mapping",
       propertyKey: "",
@@ -3006,7 +3006,7 @@ describe("device data motion authoring, evaluation, and diagnostics", () => {
   it("validates, persists, undoes, duplicates, and evaluates path motion and path-progress data mappings", () => {
     expect(NODE_MOTION_PATH_TIMING_MODES).toEqual(["duration", "speed"]);
     expect(NODE_MOTION_PATH_FORWARD_AXES).toEqual(["+z", "-z", "+x", "-x"]);
-    expect(NODE_MOTION_DATA_MAPPING_PROPERTIES).toEqual(["rotation", "position", "path-progress"]);
+    expect(NODE_MOTION_DATA_MAPPING_PROPERTIES).toEqual(["rotation", "position", "path-progress", "flow-speed", "flow-color"]);
 
     const route: PathMotion = {
       id: "agv-route-1",
@@ -5695,6 +5695,753 @@ describe("explode and reassemble motions", () => {
   });
 });
 
+describe("scan light and flow indicator motions", () => {
+  it("validates, evaluates, and round-trips scan-light, flow-indicator, and flow data mappings", () => {
+    expect(NODE_MOTION_KINDS).toContain("scan-light");
+    expect(NODE_MOTION_KINDS).toContain("flow-indicator");
+    expect(NODE_MOTION_SCAN_DIRECTIONS).toEqual(["forward", "reverse"]);
+    expect(NODE_MOTION_FLOW_SHAPES).toEqual(["linear-plane", "linear-cylinder", "circular-cylinder"]);
+    expect(NODE_MOTION_FLOW_DIRECTIONS).toEqual(["forward", "reverse"]);
+    expect(NODE_MOTION_DATA_MAPPING_PROPERTIES).toEqual([
+      "rotation",
+      "position",
+      "path-progress",
+      "flow-speed",
+      "flow-color"
+    ]);
+
+    // Pure scan-light sweep math: sweeps from -bandLength/2 to 1 + bandLength/2
+    expect(evaluateScanLightBandCenter(0, 0.5, 0.2, "forward")).toBeCloseTo(-0.1, 5);
+    expect(evaluateScanLightBandCenter(1000, 0.5, 0.2, "forward")).toBeCloseTo(0.5, 5);
+    expect(evaluateScanLightBandCenter(0, 0.5, 0.2, "reverse")).toBeCloseTo(1.1, 5);
+    expect(evaluateScanLightBandCenter(1000, 0.5, 0.2, "reverse")).toBeCloseTo(0.5, 5);
+    // Double speed reaches midpoint in half the time
+    expect(evaluateScanLightBandCenter(500, 1, 0.2, "forward")).toBeCloseTo(0.5, 5);
+
+    // Pure flow phase delta math: forward (+), reverse (-), zero pauses, negative speed reverses
+    expect(evaluateFlowIndicatorPhaseDelta(0.5, 2, "forward")).toBeCloseTo(1, 5);
+    expect(evaluateFlowIndicatorPhaseDelta(0.5, 2, "reverse")).toBeCloseTo(-1, 5);
+    expect(evaluateFlowIndicatorPhaseDelta(0.5, 0, "forward")).toBeCloseTo(0, 5);
+    expect(evaluateFlowIndicatorPhaseDelta(0.5, -2, "forward")).toBeCloseTo(-1, 5);
+
+    // Pure flow color mapping evaluation: ordered rules + fallback + direct #rrggbb string
+    const ruleColorMapping: FlowColorDataMappingMotion = {
+      kind: "data-mapping",
+      propertyKey: "temperature",
+      property: "flow-color",
+      colorRules: [
+        { operator: "gte", value: 80, color: "#ef4444" },
+        { operator: "between", value: 50, max: 79, color: "#f59e0b" }
+      ]
+    };
+    expect(evaluateNodeMotionFlowColorMapping(ruleColorMapping, 85)).toBe("#ef4444");
+    expect(evaluateNodeMotionFlowColorMapping(ruleColorMapping, 60)).toBe("#f59e0b");
+    expect(evaluateNodeMotionFlowColorMapping(ruleColorMapping, 25)).toBeNull();
+    expect(evaluateNodeMotionFlowColorMapping({ kind: "data-mapping", propertyKey: "hex", property: "flow-color" }, "#38BDF8")).toBe("#38bdf8");
+    expect(evaluateNodeMotionFlowColorMapping({ kind: "data-mapping", propertyKey: "hex", property: "flow-color" }, "not-a-color")).toBeNull();
+
+    // Property channels & default trigger
+    expect(getNodeMotionPropertyChannel(DEFAULT_SCAN_LIGHT_MOTION)).toBe("scan-light");
+    expect(getNodeMotionPropertyChannel(DEFAULT_FLOW_INDICATOR_MOTION)).toBe("flow-indicator");
+    expect(resolveNodeMotionTrigger({ kind: "scan-light", axis: "y", direction: "forward", color: "#38bdf8", bandLength: 0.25, speed: 0.5 })).toEqual({ kind: "scene-load" });
+    expect(resolveNodeMotionTrigger({ kind: "flow-indicator", shape: "linear-plane", axis: "x", direction: "forward", color: "#22c55e", speed: 1 })).toEqual({ kind: "scene-load" });
+
+    const editor = createEditor();
+    try {
+      const pipeManifest = createGlbImportManifest({
+        gltf: {
+          parser: {
+            json: {
+              asset: { version: "2.0" },
+              scenes: [{ nodes: [0, 1] }],
+              nodes: [{ name: "PipeMesh" }, { name: "PipeCam", camera: 0 }],
+              cameras: [{ name: "PipeCam", type: "perspective" }]
+            }
+          }
+        }
+      });
+      expect(editor.dispatch({
+        type: "import-glb",
+        objectId: "pipe",
+        name: "Pipe",
+        expandImportedTargets: true,
+        asset: { id: "pipe-glb", metadata: attachGlbImportManifestMetadata(undefined, pipeManifest) }
+      }).ok).toBe(true);
+
+      const snapshot0 = editor.getSnapshot();
+      const meshNode = Object.values(snapshot0.nodes).find((n) => n.kind === "imported" && n.name === "PipeMesh")!;
+      const camNode = Object.values(snapshot0.nodes).find((n) => n.kind === "imported" && n.source.kind === "camera")!;
+      expect(supportsNodeScanLightMotion(snapshot0.nodes.pipe)).toBe(true);
+      expect(supportsNodeScanLightMotion(meshNode)).toBe(true);
+      expect(supportsNodeScanLightMotion(camNode)).toBe(false);
+      expect(supportsNodeFlowIndicatorMotion(snapshot0.nodes.pipe)).toBe(true);
+      expect(supportsNodeFlowIndicatorMotion(meshNode)).toBe(true);
+      expect(supportsNodeFlowIndicatorMotion(camNode)).toBe(false);
+
+      // Camera node rejects scan-light and flow-indicator
+      expect(editor.dispatch({ type: "set-node-motion", nodeId: camNode.id, motion: DEFAULT_SCAN_LIGHT_MOTION }).ok).toBe(false);
+      expect(editor.dispatch({ type: "set-node-motion", nodeId: camNode.id, motion: DEFAULT_FLOW_INDICATOR_MOTION }).ok).toBe(false);
+
+      const scanMotion: ScanLightMotion = {
+        id: "scan-1",
+        kind: "scan-light",
+        axis: "y",
+        direction: "reverse",
+        color: "#06b6d4",
+        bandLength: 0.3,
+        speed: 0.8,
+        trigger: { kind: "scene-load" }
+      };
+      const flowMotion: FlowIndicatorMotion = {
+        id: "flow-1",
+        kind: "flow-indicator",
+        shape: "linear-cylinder",
+        axis: "x",
+        direction: "forward",
+        color: "#22c55e",
+        speed: 1.5,
+        trigger: { kind: "scene-load" }
+      };
+      const speedMap: DataMappingMotion = {
+        id: "speed-map",
+        kind: "data-mapping",
+        propertyKey: "flowRate",
+        property: "flow-speed",
+        flowMotionId: "flow-1",
+        inputMin: 0,
+        inputMax: 100,
+        outputMin: 0,
+        outputMax: 4,
+        clamp: true
+      };
+      const colorMap: FlowColorDataMappingMotion = {
+        id: "color-map",
+        kind: "data-mapping",
+        propertyKey: "temperature",
+        property: "flow-color",
+        flowMotionId: "flow-1",
+        colorRules: [{ operator: "gte", value: 80, color: "#ef4444" }]
+      };
+
+      expect(editor.dispatch({
+        type: "set-node-motions",
+        nodeId: "pipe",
+        motions: [scanMotion, flowMotion, speedMap, colorMap]
+      }).ok).toBe(true);
+      expect(validateSceneSnapshot(editor.getSnapshot()).ok).toBe(true);
+      expect(resolveNodeMotionFlowTarget(editor.getSnapshot().nodes.pipe, "flow-1")?.motion).toEqual(flowMotion);
+      expect(isNodeMotionFlowMissing(editor.getSnapshot(), "pipe", speedMap)).toBe(false);
+      expect(getNodeMotionPropertyChannels(speedMap)).toEqual(["flow-speed"]);
+      expect(getNodeMotionPropertyChannels(colorMap)).toEqual(["flow-color"]);
+
+      // Round-trip through serialize / restore
+      const serialized = editor.serialize();
+      const restored = createEditor();
+      try {
+        restored.restore(serialized);
+        expect(getNodeMotions(restored.getSnapshot().nodes.pipe)).toEqual([scanMotion, flowMotion, speedMap, colorMap]);
+      } finally {
+        restored.dispose();
+      }
+
+      // Reject malformed scan-light, flow-indicator, and flow data mappings in snapshot validation
+      const invalidCases: unknown[] = [
+        { ...scanMotion, bandLength: 0 },
+        { ...scanMotion, bandLength: 1.2 },
+        { ...scanMotion, speed: 0 },
+        { ...scanMotion, speed: -1 },
+        { ...scanMotion, color: "cyan" },
+        { ...scanMotion, direction: "sideways" },
+        { ...flowMotion, shape: "sphere" },
+        { ...flowMotion, speed: -0.5 },
+        { ...flowMotion, color: "#12345" },
+        { ...speedMap, axis: "x" },
+        { ...colorMap, inputMin: 0 },
+        { ...colorMap, colorRules: [{ operator: "gte", value: 50, color: "red" }] },
+        { ...colorMap, colorRules: [{ operator: "between", value: 80, max: 40, color: "#ef4444" }] }
+      ];
+      for (const bad of invalidCases) {
+        const candidate = structuredClone(editor.getSnapshot());
+        (candidate.nodes.pipe as Extract<typeof candidate.nodes.pipe, { kind: "object" }>).motions = [bad as NodeMotion];
+        expect(validateSceneSnapshot(candidate).ok).toBe(false);
+      }
+
+      // Undo/redo works
+      expect(editor.undo().ok).toBe(true);
+      expect(getNodeMotions(editor.getSnapshot().nodes.pipe)).toEqual([]);
+      expect(editor.redo().ok).toBe(true);
+      expect(getNodeMotions(editor.getSnapshot().nodes.pipe)).toHaveLength(4);
+    } finally {
+      editor.dispose();
+    }
+  });
+
+  it("previews scan-light with axis, direction, color, bandLength, and speed changes, runs alongside spin, and cleans up on stop", async () => {
+    const boxGlb = createMeshBoxGlb("MachineBody", [2, 4, 2]);
+    const editor = createEditor();
+    const harness = createMotionRuntimeHarness(boxGlb, "/machine.glb");
+    try {
+      expect(editor.dispatch({
+        type: "import-glb",
+        objectId: "machine",
+        name: "Machine",
+        asset: { id: "machine-glb", source: boxGlb }
+      }).ok).toBe(true);
+      expect(editor.dispatch({ type: "select-node", nodeId: "machine" }).ok).toBe(true);
+
+      const scanForward: ScanLightMotion = {
+        id: "scan-1",
+        kind: "scan-light",
+        axis: "y",
+        direction: "forward",
+        color: "#06b6d4",
+        bandLength: 0.25,
+        speed: 0.5,
+        trigger: { kind: "scene-load" }
+      };
+      expect(editor.dispatch({ type: "set-node-motion", nodeId: "machine", motion: scanForward }).ok).toBe(true);
+
+      const runtime = harness.mount(editor);
+      await runtime.project();
+      expect(runtime.getNodeMotionPreviewState?.("machine", 0)).toBe("ready");
+
+      const machineObj = runtime.getNodeTarget("machine")!;
+      let sourceMesh: Mesh | null = null;
+      machineObj.traverse((child) => {
+        if (!sourceMesh && (child as Mesh).isMesh) sourceMesh = child as Mesh;
+      });
+      expect(sourceMesh).not.toBeNull();
+      const authoredMaterial = sourceMesh!.material;
+
+      const findScanOverlays = () => {
+        const overlays: Mesh[] = [];
+        runtime.scene.traverse((obj) => {
+          if ((obj as Mesh).isMesh && obj.userData.runtimeMotionEffect === "scan-light") {
+            overlays.push(obj as Mesh);
+          }
+        });
+        return overlays;
+      };
+
+      expect(findScanOverlays()).toHaveLength(0);
+      expect(runtime.startNodeMotionPreview?.("machine", 0)).toBe(true);
+      harness.frame(0);
+      const overlays1 = findScanOverlays();
+      expect(overlays1.length).toBeGreaterThan(0);
+      // Authored material is never mutated or replaced
+      expect(sourceMesh!.material).toBe(authoredMaterial);
+
+      const mat1 = overlays1[0]!.material as { uniforms: Record<string, { value: unknown }> };
+      expect((mat1.uniforms.uAxisVec!.value as Vector3).toArray()).toEqual([0, 1, 0]);
+      expect(mat1.uniforms.uDirection!.value).toBe(1);
+      expect(mat1.uniforms.uBandLength!.value).toBeCloseTo(0.25, 5);
+      expect((mat1.uniforms.uColor!.value as Color).getHexString()).toBe("06b6d4");
+      const center0 = mat1.uniforms.uBandCenter!.value as number;
+      expect(center0).toBeCloseTo(-0.125, 4);
+
+      harness.frame(1000); // 1s * 0.5 cycles/s = 0.5 cycle -> midpoint 0.5
+      const center1 = mat1.uniforms.uBandCenter!.value as number;
+      expect(center1).toBeCloseTo(0.5, 4);
+
+      // Stopping edit preview cleans up all temporary scan-light overlays
+      runtime.stopNodeMotionPreview?.();
+      expect(findScanOverlays()).toHaveLength(0);
+      expect(sourceMesh!.material).toBe(authoredMaterial);
+
+      // Parameter changes: axis -> x, direction -> reverse, color -> #f97316, bandLength -> 0.4, speed -> 1.5 + parallel spin
+      expect(editor.dispatch({
+        type: "set-node-motions",
+        nodeId: "machine",
+        motions: [
+          {
+            id: "scan-1",
+            kind: "scan-light",
+            axis: "x",
+            direction: "reverse",
+            color: "#f97316",
+            bandLength: 0.4,
+            speed: 1.5,
+            trigger: { kind: "scene-load" }
+          },
+          { kind: "continuous-spin", axis: "y", degreesPerSecond: 90 }
+        ]
+      }).ok).toBe(true);
+      await runtime.project();
+
+      expect(runtime.startNodeMotionPreview?.("machine")).toBe(true);
+      harness.frame(0);
+      const overlays2 = findScanOverlays();
+      expect(overlays2.length).toBeGreaterThan(0);
+      const mat2 = overlays2[0]!.material as { uniforms: Record<string, { value: unknown }> };
+      expect((mat2.uniforms.uAxisVec!.value as Vector3).toArray()).toEqual([1, 0, 0]);
+      expect(mat2.uniforms.uDirection!.value).toBe(-1);
+      expect(mat2.uniforms.uBandLength!.value).toBeCloseTo(0.4, 5);
+      expect((mat2.uniforms.uColor!.value as Color).getHexString()).toBe("f97316");
+      const revStart = mat2.uniforms.uBandCenter!.value as number;
+      expect(revStart).toBeCloseTo(1.2, 4);
+
+      harness.frame(200); // 0.2s * 1.5 cycles/s = 0.3 cycle in reverse -> 1.2 - 0.3 * 1.4 = 0.78
+      const revMid = mat2.uniforms.uBandCenter!.value as number;
+      expect(revMid).toBeCloseTo(0.78, 4);
+      // Spin also ran in parallel
+      expect(Math.abs(machineObj.rotation.y)).toBeGreaterThan(0.1);
+
+      runtime.stopNodeMotionPreview?.();
+      expect(findScanOverlays()).toHaveLength(0);
+      expect(machineObj.rotation.y).toBeCloseTo(0, 5);
+    } finally {
+      editor.dispose();
+    }
+  });
+
+  it("previews flow-indicator shapes and directions on pipe and conveyor, updates speed and color from live device data in presentation mode, and cleans up", async () => {
+    const pipeGlb = createMeshBoxGlb("PipeBody", [6, 1, 1]);
+    let telemetry = { flowRate: 25, temperature: 30 };
+    const executor: DataRequestExecutor = async () => ({
+      ok: true,
+      status: 200,
+      contentType: "application/json",
+      body: JSON.stringify({ deviceId: "pipe-01", flowRate: telemetry.flowRate, temperature: telemetry.temperature })
+    } as DataResponseDescriptor);
+
+    const editor = createEditor({
+      executor,
+      credentials: [{ ref: "cred-1", label: "API", available: true }]
+    });
+    const harness = createMotionRuntimeHarness(pipeGlb, "/pipe.glb");
+    try {
+      expect(editor.dispatch({
+        type: "import-glb",
+        objectId: "pipe",
+        name: "Pipe",
+        asset: { id: "pipe-glb", source: pipeGlb }
+      }).ok).toBe(true);
+      expect(editor.dispatch({ type: "select-node", nodeId: "pipe" }).ok).toBe(true);
+
+      // Wire device data connection, query, and binding
+      const connCmd = buildSaveDataConnectionCommand(editor.getSnapshot(), {
+        id: "conn-1",
+        name: "Telemetry",
+        baseUrl: "https://telemetry.example.com",
+        auth: { kind: "none" },
+        headers: {},
+        timeoutMs: 5000
+      });
+      expect(connCmd.ok && editor.dispatch(connCmd.command).ok).toBe(true);
+
+      const queryCmd = buildSaveDataQueryCommand(editor.getSnapshot(), {
+        id: "query-pipe",
+        connectionId: "conn-1",
+        name: "Pipe Telemetry",
+        method: "GET",
+        readOnly: true,
+        path: "/pipes/pipe-01",
+        headers: {},
+        parameters: [],
+        successCondition: null,
+        mapping: {
+          mode: "single",
+          root: [],
+          identity: { kind: "path", path: [{ kind: "key", key: "deviceId" }], valueType: "string" },
+          displayName: null,
+          properties: [
+            { key: "flowRate", label: "Flow rate", type: "number", nullable: false, unit: "L/min", source: [{ kind: "key", key: "flowRate" }], transform: { kind: "number" }, range: null, allowed: null },
+            { key: "temperature", label: "Temperature", type: "number", nullable: false, unit: "°C", source: [{ kind: "key", key: "temperature" }], transform: { kind: "number" }, range: null, allowed: null }
+          ],
+          observedAt: null,
+          sourceQuality: null
+        },
+        updatePolicy: createDefaultDataQueryUpdatePolicy()
+      });
+      expect(queryCmd.ok && editor.dispatch(queryCmd.command).ok).toBe(true);
+
+      const bindCmd = buildSaveDataObjectBindingCommand(editor.getSnapshot(), {
+        objectNodeId: "pipe",
+        queryId: "query-pipe",
+        deviceId: "pipe-01",
+        enabled: true,
+        parameterOverrides: {},
+        details: [{ key: "flowRate" }, { key: "temperature" }],
+        color: null
+      });
+      expect(bindCmd.ok && editor.dispatch(bindCmd.command).ok).toBe(true);
+
+      const flowMotion: FlowIndicatorMotion = {
+        id: "flow-1",
+        kind: "flow-indicator",
+        shape: "linear-cylinder",
+        axis: "x",
+        direction: "forward",
+        color: "#22c55e",
+        speed: 1,
+        trigger: { kind: "scene-load" }
+      };
+      const speedMapping: DataMappingMotion = {
+        id: "map-speed",
+        kind: "data-mapping",
+        propertyKey: "flowRate",
+        property: "flow-speed",
+        flowMotionId: "flow-1",
+        inputMin: 0,
+        inputMax: 100,
+        outputMin: 0,
+        outputMax: 4,
+        clamp: true
+      };
+      const colorMapping: FlowColorDataMappingMotion = {
+        id: "map-color",
+        kind: "data-mapping",
+        propertyKey: "temperature",
+        property: "flow-color",
+        flowMotionId: "flow-1",
+        colorRules: [
+          { operator: "gte", value: 80, color: "#ef4444" },
+          { operator: "gte", value: 50, color: "#f59e0b" }
+        ]
+      };
+      expect(editor.dispatch({
+        type: "set-node-motions",
+        nodeId: "pipe",
+        motions: [flowMotion, speedMapping, colorMapping]
+      }).ok).toBe(true);
+
+      const runtime = harness.mount(editor);
+      await runtime.project();
+
+      const findFlowOverlays = () => {
+        const overlays: Mesh[] = [];
+        runtime.scene.traverse((obj) => {
+          if ((obj as Mesh).isMesh && obj.userData.runtimeMotionEffect === "flow-indicator") {
+            overlays.push(obj as Mesh);
+          }
+        });
+        return overlays;
+      };
+
+      // 1. Edit preview of linear-cylinder forward along X
+      expect(runtime.startNodeMotionPreview?.("pipe", 0)).toBe(true);
+      harness.frame(0);
+      const editOverlays = findFlowOverlays();
+      expect(editOverlays).toHaveLength(1);
+      const editMat = editOverlays[0]!.material as { uniforms: Record<string, { value: unknown }> };
+      expect(editMat.uniforms.uShapeMode!.value).toBe(1); // linear-cylinder
+      expect(editMat.uniforms.uArrowDir!.value).toBe(1);
+      expect((editMat.uniforms.uColor!.value as Color).getHexString()).toBe("22c55e");
+      const p0 = editMat.uniforms.uPhase!.value as number;
+      harness.frame(500);
+      expect((editMat.uniforms.uPhase!.value as number) - p0).toBeCloseTo(0.5, 4);
+      runtime.stopNodeMotionPreview?.();
+      expect(findFlowOverlays()).toHaveLength(0);
+
+      // 2. Edit preview of linear-plane reverse along X (conveyor)
+      expect(editor.dispatch({
+        type: "set-node-motions",
+        nodeId: "pipe",
+        motions: [{ ...flowMotion, shape: "linear-plane", direction: "reverse" }, speedMapping, colorMapping]
+      }).ok).toBe(true);
+      await runtime.project();
+      expect(runtime.startNodeMotionPreview?.("pipe", 0)).toBe(true);
+      harness.frame(0);
+      const planeOverlays = findFlowOverlays();
+      expect(planeOverlays).toHaveLength(1);
+      const planeMat = planeOverlays[0]!.material as { uniforms: Record<string, { value: unknown }> };
+      expect(planeMat.uniforms.uShapeMode!.value).toBe(0); // linear-plane
+      expect(planeMat.uniforms.uArrowDir!.value).toBe(-1);
+      const pp0 = planeMat.uniforms.uPhase!.value as number;
+      harness.frame(500);
+      expect((planeMat.uniforms.uPhase!.value as number) - pp0).toBeCloseTo(-0.5, 4);
+      runtime.stopNodeMotionPreview?.();
+      expect(findFlowOverlays()).toHaveLength(0);
+
+      // Restore linear-cylinder forward for presentation + .ek3d round-trip test
+      expect(editor.dispatch({
+        type: "set-node-motions",
+        nodeId: "pipe",
+        motions: [flowMotion, speedMapping, colorMapping]
+      }).ok).toBe(true);
+      await runtime.project();
+
+      // 3. Export .ek3d, restore into a fresh editor, and verify live device data speed & color in presentation mode
+      const exported = editor.exportProject();
+      expect(exported.ok).toBe(true);
+      const reopened = createEditor({
+        executor,
+        credentials: [{ ref: "cred-1", label: "API", available: true }]
+      });
+      const harness2 = createMotionRuntimeHarness(pipeGlb, "/pipe.glb");
+      try {
+        const imported = reopened.importProject(exported.packageBytes!);
+        expect(imported.ok).toBe(true);
+        const runtime2 = harness2.mount(reopened);
+        await runtime2.project();
+
+        const findFlowOverlays2 = () => {
+          const overlays: Mesh[] = [];
+          runtime2.scene.traverse((obj) => {
+            if ((obj as Mesh).isMesh && obj.userData.runtimeMotionEffect === "flow-indicator") {
+              overlays.push(obj as Mesh);
+            }
+          });
+          return overlays;
+        };
+
+        // Enter presentation mode: flow-indicator auto-starts and data service polls initial telemetry (flowRate=25 -> speed=1, temp=30 -> base #22c55e)
+        runtime2.setPresentationMode?.(true);
+        await new Promise((resolve) => setTimeout(resolve, 20));
+        harness2.frame(0);
+        const presOverlays = findFlowOverlays2();
+        expect(presOverlays).toHaveLength(1);
+        const presMat = presOverlays[0]!.material as { uniforms: Record<string, { value: unknown }> };
+        expect((presMat.uniforms.uColor!.value as Color).getHexString()).toBe("22c55e");
+        const phaseA = presMat.uniforms.uPhase!.value as number;
+        harness2.frame(500); // speed = 1 -> +0.5
+        const phaseB = presMat.uniforms.uPhase!.value as number;
+        expect(phaseB - phaseA).toBeCloseTo(0.5, 3);
+
+        // Update device speed ONLY: flowRate = 75 -> speed = 3 cycles/s, temp stays 30 -> color stays #22c55e
+        telemetry = { flowRate: 75, temperature: 30 };
+        await reopened.getDataService!().refreshPreview();
+        harness2.frame(1000); // dt = 0.5s at speed = 3 -> +1.5 from phaseB (smooth continuation!)
+        const phaseC = presMat.uniforms.uPhase!.value as number;
+        expect(phaseC - phaseB).toBeCloseTo(1.5, 3);
+        expect((presMat.uniforms.uColor!.value as Color).getHexString()).toBe("22c55e");
+
+        // Update device speed to 0 -> pauses phase progression
+        telemetry = { flowRate: 0, temperature: 30 };
+        await reopened.getDataService!().refreshPreview();
+        harness2.frame(1500);
+        const phaseD = presMat.uniforms.uPhase!.value as number;
+        expect(phaseD).toBeCloseTo(phaseC, 4);
+
+        // Update device color to alarm (>= 80 -> #ef4444) and restore speed (flowRate = 50 -> speed = 2)
+        telemetry = { flowRate: 50, temperature: 85 };
+        await reopened.getDataService!().refreshPreview();
+        expect((presMat.uniforms.uColor!.value as Color).getHexString()).toBe("ef4444");
+        harness2.frame(2000); // dt = 0.5s at speed = 2 -> +1.0
+        const phaseE = presMat.uniforms.uPhase!.value as number;
+        expect(phaseE - phaseD).toBeCloseTo(1.0, 3);
+
+        // Update device color to warning (>= 50 -> #f59e0b) then back to normal (< 50 -> base #22c55e)
+        telemetry = { flowRate: 50, temperature: 60 };
+        await reopened.getDataService!().refreshPreview();
+        expect((presMat.uniforms.uColor!.value as Color).getHexString()).toBe("f59e0b");
+
+        telemetry = { flowRate: 50, temperature: 25 };
+        await reopened.getDataService!().refreshPreview();
+        expect((presMat.uniforms.uColor!.value as Color).getHexString()).toBe("22c55e");
+
+        // Exit presentation mode -> cleans up all temporary flow indicator overlays
+        runtime2.setPresentationMode?.(false);
+        expect(findFlowOverlays2()).toHaveLength(0);
+      } finally {
+        reopened.dispose();
+      }
+    } finally {
+      editor.dispose();
+    }
+  });
+
+  it("handles circular-cylinder flow, edit preview of flow data mappings without duplicate overlays, direct hex color strings, and unsupported/missing states", async () => {
+    const drumGlb = createMeshBoxGlb("DrumBody", [2, 2, 2]);
+    const emptyGlb = encodeGlb({ asset: { version: "2.0" }, scenes: [{ nodes: [0] }], nodes: [{ name: "EmptyNode" }] });
+    let statusColor = "#a855f7";
+    const executor: DataRequestExecutor = async () => ({
+      ok: true,
+      status: 200,
+      contentType: "application/json",
+      body: JSON.stringify({ deviceId: "drum-01", indicatorColor: statusColor })
+    } as DataResponseDescriptor);
+
+    const editor = createEditor({ executor });
+    const harness = createMotionRuntimeHarness(drumGlb, "/drum.glb");
+    try {
+      expect(editor.dispatch({
+        type: "import-glb",
+        objectId: "drum",
+        name: "Drum",
+        asset: { id: "drum-glb", source: drumGlb }
+      }).ok).toBe(true);
+      expect(editor.dispatch({ type: "select-node", nodeId: "drum" }).ok).toBe(true);
+
+      const connCmd = buildSaveDataConnectionCommand(editor.getSnapshot(), {
+        id: "conn-d",
+        name: "Drum API",
+        baseUrl: "https://drum.example.com",
+        auth: { kind: "none" },
+        headers: {},
+        timeoutMs: 5000
+      });
+      expect(connCmd.ok && editor.dispatch(connCmd.command).ok).toBe(true);
+      const queryCmd = buildSaveDataQueryCommand(editor.getSnapshot(), {
+        id: "query-d",
+        connectionId: "conn-d",
+        name: "Drum Color",
+        method: "GET",
+        readOnly: true,
+        path: "/drum",
+        headers: {},
+        parameters: [],
+        successCondition: null,
+        mapping: {
+          mode: "single",
+          root: [],
+          identity: { kind: "path", path: [{ kind: "key", key: "deviceId" }], valueType: "string" },
+          displayName: null,
+          properties: [
+            { key: "indicatorColor", label: "Indicator color", type: "string", nullable: false, unit: null, source: [{ kind: "key", key: "indicatorColor" }], transform: { kind: "raw" }, range: null, allowed: null },
+            { key: "temperature", label: "Temperature", type: "number", nullable: false, unit: null, source: [{ kind: "key", key: "temperature" }], transform: { kind: "raw" }, range: null, allowed: null }
+          ],
+          observedAt: null,
+          sourceQuality: null
+        },
+        updatePolicy: createDefaultDataQueryUpdatePolicy()
+      });
+      expect(queryCmd.ok && editor.dispatch(queryCmd.command).ok).toBe(true);
+      const bindCmd = buildSaveDataObjectBindingCommand(editor.getSnapshot(), {
+        objectNodeId: "drum",
+        queryId: "query-d",
+        deviceId: "drum-01",
+        enabled: true,
+        details: [{ key: "indicatorColor" }, { key: "temperature" }]
+      });
+      expect(bindCmd.ok && editor.dispatch(bindCmd.command).ok).toBe(true);
+
+      // Missing flow target reports flow-missing
+      const orphanColorMap: FlowColorDataMappingMotion = {
+        id: "orphan-color",
+        kind: "data-mapping",
+        propertyKey: "indicatorColor",
+        property: "flow-color",
+        flowMotionId: "missing-flow"
+      };
+      expect(editor.dispatch({ type: "set-node-motion", nodeId: "drum", motion: orphanColorMap }).ok).toBe(true);
+      const runtime = harness.mount(editor);
+      await runtime.project();
+      expect(runtime.getNodeMotionPreviewState?.("drum", 0)).toBe("flow-missing");
+
+      // Add circular-cylinder flow + speed mapping + direct-hex color mapping
+      const circularFlow: FlowIndicatorMotion = {
+        id: "flow-1",
+        kind: "flow-indicator",
+        shape: "circular-cylinder",
+        axis: "y",
+        direction: "forward",
+        color: "#22c55e",
+        speed: 1,
+        trigger: { kind: "scene-load" }
+      };
+      const directColorMap: FlowColorDataMappingMotion = {
+        id: "direct-color",
+        kind: "data-mapping",
+        propertyKey: "indicatorColor",
+        property: "flow-color",
+        flowMotionId: "flow-1"
+      };
+      expect(editor.dispatch({
+        type: "set-node-motions",
+        nodeId: "drum",
+        motions: [circularFlow, directColorMap]
+      }).ok).toBe(true);
+      await runtime.project();
+
+      const findFlowOverlays = () => {
+        const overlays: Mesh[] = [];
+        runtime.scene.traverse((obj) => {
+          if ((obj as Mesh).isMesh && obj.userData.runtimeMotionEffect === "flow-indicator") {
+            overlays.push(obj as Mesh);
+          }
+        });
+        return overlays;
+      };
+
+      // Preview All deduplicates overlay to 1 shared flow mesh even when flow data-mapping precedes flow-indicator
+      expect(editor.dispatch({
+        type: "set-node-motions",
+        nodeId: "drum",
+        motions: [directColorMap, circularFlow]
+      }).ok).toBe(true);
+      await runtime.project();
+      expect(runtime.startNodeMotionPreview?.("drum")).toBe(true);
+      harness.frame(0);
+      const allOverlays = findFlowOverlays();
+      expect(allOverlays).toHaveLength(1);
+      const allMat = allOverlays[0]!.material as { uniforms: Record<string, { value: unknown }> };
+      expect(allMat.uniforms.uShapeMode!.value).toBe(2); // circular-cylinder
+      runtime.stopNodeMotionPreview?.();
+      expect(findFlowOverlays()).toHaveLength(0);
+
+      // Switching flow-color dataProperty from a numeric field to a string field normalizes numeric rules
+      const numericColorRuleMotion: FlowColorDataMappingMotion = {
+        id: "rule-color",
+        kind: "data-mapping",
+        propertyKey: "temperature",
+        property: "flow-color",
+        flowMotionId: "flow-1",
+        colorRules: [{ operator: "gte", value: 50, color: "#ef4444" }]
+      };
+      const normalizedAfterPropertySwitch = updateNodeMotionField(
+        numericColorRuleMotion,
+        "motion.dataProperty",
+        "indicatorColor",
+        { snapshot: editor.getSnapshot(), nodeId: "drum" }
+      );
+      expect(normalizedAfterPropertySwitch).toMatchObject({
+        kind: "data-mapping",
+        property: "flow-color",
+        propertyKey: "indicatorColor",
+        colorRules: [{ operator: "eq", value: "", color: "#ef4444" }]
+      });
+
+      // Restore [circularFlow, directColorMap] for presentation mode verification
+      expect(editor.dispatch({
+        type: "set-node-motions",
+        nodeId: "drum",
+        motions: [circularFlow, directColorMap]
+      }).ok).toBe(true);
+      await runtime.project();
+
+      // Direct hex string color drives flow color in presentation mode
+      runtime.setPresentationMode?.(true);
+      await new Promise((resolve) => setTimeout(resolve, 20));
+      harness.frame(0);
+      const presOverlays = findFlowOverlays();
+      expect(presOverlays).toHaveLength(1);
+      const presMat = presOverlays[0]!.material as { uniforms: Record<string, { value: unknown }> };
+      expect((presMat.uniforms.uColor!.value as Color).getHexString()).toBe("a855f7");
+      statusColor = "#0ea5e9";
+      await editor.getDataService!().refreshPreview();
+      expect((presMat.uniforms.uColor!.value as Color).getHexString()).toBe("0ea5e9");
+      runtime.setPresentationMode?.(false);
+      expect(findFlowOverlays()).toHaveLength(0);
+    } finally {
+      editor.dispose();
+    }
+
+    // Mesh-less node reports mesh-unsupported for scan-light and flow-indicator
+    const emptyEditor = createEditor();
+    const emptyHarness = createMotionRuntimeHarness(emptyGlb, "/empty.glb");
+    try {
+      expect(emptyEditor.dispatch({
+        type: "import-glb",
+        objectId: "empty",
+        name: "Empty",
+        asset: { id: "empty-glb", source: emptyGlb }
+      }).ok).toBe(true);
+      expect(emptyEditor.dispatch({
+        type: "set-node-motions",
+        nodeId: "empty",
+        motions: [DEFAULT_SCAN_LIGHT_MOTION, DEFAULT_FLOW_INDICATOR_MOTION]
+      }).ok).toBe(true);
+      const emptyRuntime = emptyHarness.mount(emptyEditor);
+      await emptyRuntime.project();
+      expect(emptyRuntime.getNodeMotionPreviewState?.("empty", 0)).toBe("mesh-unsupported");
+      expect(emptyRuntime.getNodeMotionPreviewState?.("empty", 1)).toBe("mesh-unsupported");
+    } finally {
+      emptyEditor.dispose();
+    }
+  });
+});
+
 function createMotorAssemblyGlb(): Uint8Array<ArrayBuffer> {
   return encodeBinaryGlb(
     {
@@ -5959,4 +6706,60 @@ function encodeGlb(gltf: object): Uint8Array<ArrayBuffer> {
   header.setUint32(16, 0x4e4f534a, true);
   bytes.set(chunk, 20);
   return bytes;
+}
+
+function createMeshBoxGlb(name: string, size: readonly [number, number, number]): Uint8Array<ArrayBuffer> {
+  const hx = size[0] / 2;
+  const hy = size[1] / 2;
+  const hz = size[2] / 2;
+  const positions = new Float32Array([
+    -hx, -hy, -hz,  hx, -hy, -hz,  hx,  hy, -hz, -hx,  hy, -hz,
+    -hx, -hy,  hz,  hx, -hy,  hz,  hx,  hy,  hz, -hx,  hy,  hz
+  ]);
+  const indices = new Uint16Array([
+    0, 2, 1, 0, 3, 2,
+    4, 5, 6, 4, 6, 7,
+    0, 1, 5, 0, 5, 4,
+    2, 3, 7, 2, 7, 6,
+    0, 4, 7, 0, 7, 3,
+    1, 2, 6, 1, 6, 5
+  ]);
+  const binLength = positions.byteLength + indices.byteLength;
+  const binPadded = Math.ceil(binLength / 4) * 4;
+  const binBuffer = new ArrayBuffer(binPadded);
+  new Uint8Array(binBuffer, 0, positions.byteLength).set(new Uint8Array(positions.buffer));
+  new Uint8Array(binBuffer, positions.byteLength, indices.byteLength).set(new Uint8Array(indices.buffer));
+  const gltf = {
+    asset: { version: "2.0" },
+    scene: 0,
+    scenes: [{ nodes: [0] }],
+    nodes: [{ name, mesh: 0 }],
+    meshes: [{ name: `${name}Mesh`, primitives: [{ attributes: { POSITION: 0 }, indices: 1 }] }],
+    buffers: [{ byteLength: binLength }],
+    bufferViews: [
+      { buffer: 0, byteOffset: 0, byteLength: positions.byteLength, target: 34962 },
+      { buffer: 0, byteOffset: positions.byteLength, byteLength: indices.byteLength, target: 34963 }
+    ],
+    accessors: [
+      { bufferView: 0, componentType: 5126, count: 8, type: "VEC3", min: [-hx, -hy, -hz], max: [hx, hy, hz] },
+      { bufferView: 1, componentType: 5123, count: 36, type: "SCALAR", min: [0], max: [7] }
+    ]
+  };
+  const jsonBytes = new TextEncoder().encode(JSON.stringify(gltf));
+  const jsonPadded = Math.ceil(jsonBytes.byteLength / 4) * 4;
+  const totalLength = 12 + 8 + jsonPadded + 8 + binPadded;
+  const glb = new Uint8Array(new ArrayBuffer(totalLength));
+  const dv = new DataView(glb.buffer);
+  dv.setUint32(0, 0x46546c67, true);
+  dv.setUint32(4, 2, true);
+  dv.setUint32(8, totalLength, true);
+  dv.setUint32(12, jsonPadded, true);
+  dv.setUint32(16, 0x4e4f534a, true);
+  glb.set(jsonBytes, 20);
+  for (let i = jsonBytes.byteLength; i < jsonPadded; i += 1) glb[20 + i] = 0x20;
+  const binOffset = 20 + jsonPadded;
+  dv.setUint32(binOffset, binPadded, true);
+  dv.setUint32(binOffset + 4, 0x004e4942, true);
+  glb.set(new Uint8Array(binBuffer), binOffset + 8);
+  return glb;
 }

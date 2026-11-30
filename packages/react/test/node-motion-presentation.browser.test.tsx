@@ -2,7 +2,7 @@ import React from "react";
 import { createRoot } from "react-dom/client";
 import { createApp, markRaw, type App as VueApp } from "vue";
 import { Mesh, MeshStandardMaterial, Vector3, type Object3D } from "three";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { page, userEvent } from "vitest/browser";
 import {
   buildSaveDataConnectionCommand,
@@ -1841,6 +1841,314 @@ describe("node motion click-open-door browser acceptance", () => {
       document.body.innerHTML = "";
     }
   }, 60000);
+
+  it("authors scan-light and pipe/conveyor flow-indicator, updates flow speed and color from live device data in presentation, and round-trips .ek3d across React and Vue", async () => {
+    const consoleErrorSpy = vi.spyOn(console, "error");
+    try {
+    installStyles("ek-browser-react-styles", [ReactWorkbenchStyles, ReactInspectorStyles]);
+    const equipmentGlb = createBoxMeshBrowserGlb("ScannerUnit", [2, 3, 2]);
+    const pipeGlb = createBoxMeshBrowserGlb("ConveyorPipe", [5, 0.8, 0.8]);
+
+    let telemetry = { flowRate: 25, temperature: 30 };
+    const createExecutor = (): DataRequestExecutor => async () => ({
+      ok: true,
+      status: 200,
+      contentType: "application/json",
+      body: JSON.stringify({
+        deviceId: "pipe-01",
+        flowRate: telemetry.flowRate,
+        temperature: telemetry.temperature
+      })
+    } as DataResponseDescriptor);
+
+    const author = createEditor({ executor: createExecutor() });
+    const importEq = await author.importGlbAsset({
+      objectId: "equipment",
+      name: "Equipment",
+      asset: { id: "equipment-glb", kind: "glb", label: "equipment.glb", source: equipmentGlb },
+      loader: new ThreeGltfLoaderAdapter()
+    });
+    expect(importEq.ok).toBe(true);
+    const importPipe = await author.importGlbAsset({
+      objectId: "pipe",
+      name: "PipeLine",
+      asset: { id: "pipe-glb", kind: "glb", label: "pipe.glb", source: pipeGlb },
+      loader: new ThreeGltfLoaderAdapter()
+    });
+    expect(importPipe.ok).toBe(true);
+    expect(author.dispatch({
+      type: "set-transform",
+      objectId: "pipe",
+      transform: { position: [0, -1.8, 0], rotation: [0, 0, 0], scale: [1, 1, 1] }
+    }).ok).toBe(true);
+
+    const connCmd = buildSaveDataConnectionCommand(author.getSnapshot(), {
+      id: "conn-flow",
+      name: "Flow API",
+      baseUrl: "https://telemetry.example.com",
+      auth: { kind: "none" },
+      headers: {},
+      timeoutMs: 5000
+    });
+    expect(connCmd.ok && author.dispatch(connCmd.command).ok).toBe(true);
+    const queryCmd = buildSaveDataQueryCommand(author.getSnapshot(), {
+      id: "query-flow",
+      connectionId: "conn-flow",
+      name: "Pipe Telemetry",
+      method: "GET",
+      readOnly: true,
+      path: "/pipe-01",
+      headers: {},
+      parameters: [],
+      successCondition: null,
+      mapping: {
+        mode: "single",
+        root: [],
+        identity: { kind: "path", path: [{ kind: "key", key: "deviceId" }], valueType: "string" },
+        displayName: null,
+        properties: [
+          { key: "flowRate", label: "Flow rate", type: "number", nullable: false, unit: "L/min", source: [{ kind: "key", key: "flowRate" }], transform: { kind: "number" }, range: null, allowed: null },
+          { key: "temperature", label: "Temperature", type: "number", nullable: false, unit: "°C", source: [{ kind: "key", key: "temperature" }], transform: { kind: "number" }, range: null, allowed: null }
+        ],
+        observedAt: null,
+        sourceQuality: null
+      },
+      updatePolicy: createDefaultDataQueryUpdatePolicy()
+    });
+    expect(queryCmd.ok && author.dispatch(queryCmd.command).ok).toBe(true);
+    const bindCmd = buildSaveDataObjectBindingCommand(author.getSnapshot(), {
+      objectNodeId: "pipe",
+      queryId: "query-flow",
+      deviceId: "pipe-01",
+      enabled: true,
+      details: [{ key: "flowRate" }, { key: "temperature" }]
+    });
+    expect(bindCmd.ok && author.dispatch(bindCmd.command).ok).toBe(true);
+
+    const authored = await mountFrameworkHost("react", author, "en");
+    cleanup = authored.cleanup;
+    const authorRuntime = author.getRuntime()!;
+    await waitForCondition(
+      () => authorRuntime.getNodeMotionPreviewState?.("equipment") === "ready" &&
+        authorRuntime.getNodeMotionPreviewState?.("pipe") === "ready",
+      "author runtime ready for equipment and pipe"
+    );
+
+    const findOverlays = (rt: NonNullable<ReturnType<EditorWithGlbImport["getRuntime"]>>, kind: "scan-light" | "flow-indicator") => {
+      const meshes: Mesh[] = [];
+      rt.scene.traverse((obj) => {
+        if ((obj as Mesh).isMesh && obj.userData.runtimeMotionEffect === kind) {
+          meshes.push(obj as Mesh);
+        }
+      });
+      return meshes;
+    };
+
+    // 1. Author and preview scan light on Equipment, verify parameter changes & stop cleanup
+    await clickTreeItem(authored.host, "Equipment");
+    await clickByText(authored.host, "Motion");
+    await clickByText(authored.host, "Add scan light");
+    await waitForCondition(() => getNodeMotions(author.getSnapshot().nodes.equipment).length === 1, "scan-light added");
+
+    const bandLengthInput = findSpinbutton(authored.host, "Band length (%)");
+    await userEvent.clear(bandLengthInput);
+    await userEvent.type(bandLengthInput, "30{Enter}");
+    const scanSpeedInput = findSpinbutton(authored.host, "Scan speed (cycles/s)");
+    await userEvent.clear(scanSpeedInput);
+    await userEvent.type(scanSpeedInput, "2{Enter}");
+    await waitForCondition(() => {
+      const m = getNodeMotions(author.getSnapshot().nodes.equipment)[0];
+      return m?.kind === "scan-light" && m.bandLength === 0.3 && m.speed === 2;
+    }, "scan-light params committed");
+
+    await clickByText(authored.host, "Preview");
+    await waitForCondition(() => findOverlays(authorRuntime, "scan-light").length > 0, "scan-light overlay mounted");
+    const scanOverlay1 = findOverlays(authorRuntime, "scan-light")[0]!;
+    const scanMat1 = scanOverlay1.material as { uniforms: Record<string, { value: unknown }> };
+    const initialCenter = scanMat1.uniforms.uBandCenter!.value as number;
+    await waitForCondition(
+      () => Math.abs((scanMat1.uniforms.uBandCenter!.value as number) - initialCenter) > 0.05,
+      "scan-light band sweeps across model"
+    );
+    await clickByText(authored.host, "Stop");
+    await waitForCondition(() => findOverlays(authorRuntime, "scan-light").length === 0, "scan-light cleaned up on stop");
+
+    // Adjust scan-light axis -> x, direction -> reverse and re-verify
+    await selectComboboxOption(authored.host, "Local axis", "x");
+    await selectComboboxOption(authored.host, "Scan direction", "reverse");
+    await waitForCondition(() => {
+      const m = getNodeMotions(author.getSnapshot().nodes.equipment)[0];
+      return m?.kind === "scan-light" && m.axis === "x" && m.direction === "reverse";
+    }, "scan-light axis/direction updated");
+    await clickByText(authored.host, "Preview");
+    await waitForCondition(() => findOverlays(authorRuntime, "scan-light").length > 0, "updated scan-light overlay mounted");
+    const scanMat2 = findOverlays(authorRuntime, "scan-light")[0]!.material as { uniforms: Record<string, { value: unknown }> };
+    expect((scanMat2.uniforms.uAxisVec!.value as Vector3).toArray()).toEqual([1, 0, 0]);
+    expect(scanMat2.uniforms.uDirection!.value).toBe(-1);
+    await clickByText(authored.host, "Stop");
+    await waitForCondition(() => findOverlays(authorRuntime, "scan-light").length === 0, "updated scan-light cleaned up");
+
+    // 2. Author flow indicator on PipeLine (linear-cylinder forward, then verify linear-plane reverse), then add speed & color data mappings
+    await clickTreeItem(authored.host, "PipeLine");
+    await clickByText(authored.host, "Motion");
+    await clickByText(authored.host, "Add flow indicator");
+    await waitForCondition(() => getNodeMotions(author.getSnapshot().nodes.pipe).length === 1, "flow-indicator added");
+
+    await selectComboboxOption(authored.host, "Flow shape", "linear-cylinder");
+    await selectComboboxOption(authored.host, "Flow direction", "forward");
+    await waitForCondition(() => {
+      const m = getNodeMotions(author.getSnapshot().nodes.pipe)[0];
+      return m?.kind === "flow-indicator" && m.shape === "linear-cylinder" && m.direction === "forward";
+    }, "flow-indicator linear-cylinder forward committed");
+
+    await clickByText(authored.host, "Preview");
+    await waitForCondition(() => findOverlays(authorRuntime, "flow-indicator").length === 1, "pipe flow overlay mounted");
+    const pipeFlowMat = findOverlays(authorRuntime, "flow-indicator")[0]!.material as { uniforms: Record<string, { value: unknown }> };
+    const phaseForward0 = pipeFlowMat.uniforms.uPhase!.value as number;
+    await waitForCondition(
+      () => (pipeFlowMat.uniforms.uPhase!.value as number) - phaseForward0 > 0.08,
+      "pipe flow advances in forward (+X) direction"
+    );
+    await clickByText(authored.host, "Stop");
+    await waitForCondition(() => findOverlays(authorRuntime, "flow-indicator").length === 0, "pipe flow cleaned up on stop");
+
+    // Verify conveyor linear-plane reverse direction
+    await selectComboboxOption(authored.host, "Flow shape", "linear-plane");
+    await selectComboboxOption(authored.host, "Flow direction", "reverse");
+    await clickByText(authored.host, "Preview");
+    await waitForCondition(() => findOverlays(authorRuntime, "flow-indicator").length === 1, "conveyor flow overlay mounted");
+    const conveyorFlowMat = findOverlays(authorRuntime, "flow-indicator")[0]!.material as { uniforms: Record<string, { value: unknown }> };
+    expect(conveyorFlowMat.uniforms.uShapeMode!.value).toBe(0);
+    expect(conveyorFlowMat.uniforms.uArrowDir!.value).toBe(-1);
+    const phaseRev0 = conveyorFlowMat.uniforms.uPhase!.value as number;
+    await waitForCondition(
+      () => (conveyorFlowMat.uniforms.uPhase!.value as number) - phaseRev0 < -0.08,
+      "conveyor flow advances in reverse (-X) direction"
+    );
+    await clickByText(authored.host, "Stop");
+    await waitForCondition(() => findOverlays(authorRuntime, "flow-indicator").length === 0, "conveyor flow cleaned up on stop");
+
+    // Switch back to linear-cylinder forward and attach flow-speed + flow-color data mappings
+    await selectComboboxOption(authored.host, "Flow shape", "linear-cylinder");
+    await selectComboboxOption(authored.host, "Flow direction", "forward");
+    expect(author.dispatch({
+      type: "set-node-motions",
+      nodeId: "pipe",
+      motions: [
+        ...getNodeMotions(author.getSnapshot().nodes.pipe),
+        {
+          id: "map-flow-speed",
+          kind: "data-mapping",
+          propertyKey: "flowRate",
+          property: "flow-speed",
+          inputMin: 0,
+          inputMax: 100,
+          outputMin: 0,
+          outputMax: 4,
+          clamp: true
+        },
+        {
+          id: "map-flow-color",
+          kind: "data-mapping",
+          propertyKey: "temperature",
+          property: "flow-color",
+          colorRules: [{ operator: "gte", value: 80, color: "#ef4444" }]
+        }
+      ]
+    }).ok).toBe(true);
+
+    // 3. Export .ek3d and reopen in BOTH React (en) and Vue (zh-CN) with real WebGL
+    const exported = author.exportProject();
+    expect(exported.ok).toBe(true);
+    const packageBytes = exported.packageBytes!;
+    authored.cleanup();
+    cleanup = null;
+    document.body.innerHTML = "";
+
+    for (const [framework, locale] of [["react", "en"], ["vue", "zh-CN"]] as const) {
+      telemetry = { flowRate: 25, temperature: 30 };
+      installStyles(
+        `ek-browser-${framework}-styles`,
+        framework === "react"
+          ? [ReactWorkbenchStyles, ReactInspectorStyles]
+          : [VueWorkbenchStyles, VueInspectorStyles]
+      );
+      const reopened = createEditor({ executor: createExecutor() });
+      expect(reopened.importProject(packageBytes).ok, `${framework} import .ek3d`).toBe(true);
+      const mounted = await mountFrameworkHost(framework, reopened, locale);
+      cleanup = mounted.cleanup;
+      const runtime = reopened.getRuntime()!;
+      const canvas = mounted.host.querySelector("canvas")!;
+      expect(canvas.getContext("webgl2") ?? canvas.getContext("webgl"), `${framework} WebGL context`).toBeTruthy();
+      await waitForCondition(
+        () => runtime.getNodeMotionPreviewState?.("equipment", 0) === "ready" &&
+          runtime.getNodeMotionPreviewState?.("pipe", 0) === "ready",
+        `${framework} restored scene ready`
+      );
+
+      // Reopened edit preview of scan light works and cleans up on Stop
+      await clickTreeItem(mounted.host, "Equipment");
+      await clickByText(mounted.host, locale === "en" ? "Motion" : "动效");
+      await clickByText(mounted.host, locale === "en" ? "Preview" : "预览");
+      await waitForCondition(() => findOverlays(runtime, "scan-light").length > 0, `${framework} reopened scan-light preview`);
+      await clickByText(mounted.host, locale === "en" ? "Stop" : "停止");
+      await waitForCondition(() => findOverlays(runtime, "scan-light").length === 0, `${framework} reopened scan-light stop cleanup`);
+
+      // Presentation mode: verify flow speed & flow color update independently from live device data
+      await clickByText(mounted.host, locale === "en" ? "Presentation mode" : "展示模式");
+      await waitForCondition(() => Boolean(runtime.isPresentationMode?.()), `${framework} presentation active`);
+      await waitForCondition(
+        () => findOverlays(runtime, "flow-indicator").length === 1 && findOverlays(runtime, "scan-light").length > 0,
+        `${framework} presentation scan-light and flow auto-started`
+      );
+      const flowMat = findOverlays(runtime, "flow-indicator")[0]!.material as {
+        uniforms: Record<string, { value: { getHexString?(): string } | number }>;
+      };
+      const readHex = () => (flowMat.uniforms.uColor!.value as { getHexString(): string }).getHexString();
+      const readPhase = () => flowMat.uniforms.uPhase!.value as number;
+
+      // Measure initial rate at flowRate=25 (speed = 1.0) and base color #22c55e
+      await waitForCondition(() => readHex() === "22c55e", `${framework} initial base flow color`);
+      const pSlowStart = readPhase();
+      const tSlowStart = performance.now();
+      await waitFrames(8);
+      const slowRate = (readPhase() - pSlowStart) / Math.max(0.01, (performance.now() - tSlowStart) / 1000);
+      expect(slowRate, `${framework} slow flow rate ~1`).toBeGreaterThan(0.4);
+      expect(slowRate, `${framework} slow flow rate < 2`).toBeLessThan(2.0);
+
+      // Update device speed ONLY (flowRate = 90 -> speed = 3.6), color stays #22c55e
+      telemetry = { flowRate: 90, temperature: 30 };
+      await reopened.getDataService!().refreshPreview();
+      const pFastStart = readPhase();
+      const tFastStart = performance.now();
+      await waitFrames(8);
+      const fastRate = (readPhase() - pFastStart) / Math.max(0.01, (performance.now() - tFastStart) / 1000);
+      expect(fastRate, `${framework} fast flow rate significantly faster`).toBeGreaterThan(slowRate * 2);
+      expect(readHex(), `${framework} color unchanged during speed update`).toBe("22c55e");
+
+      // Update device color (temperature = 90 -> #ef4444)
+      telemetry = { flowRate: 90, temperature: 90 };
+      await reopened.getDataService!().refreshPreview();
+      await waitForCondition(() => readHex() === "ef4444", `${framework} flow color updated to alarm red`);
+
+      // Exit presentation mode -> all temporary scan-light and flow overlays cleaned up
+      await clickByText(mounted.host, locale === "en" ? "Exit presentation" : "退出展示");
+      await waitForCondition(() => !runtime.isPresentationMode?.(), `${framework} exit presentation`);
+      expect(findOverlays(runtime, "scan-light")).toHaveLength(0);
+      expect(findOverlays(runtime, "flow-indicator")).toHaveLength(0);
+
+      mounted.cleanup();
+      cleanup = null;
+      document.body.innerHTML = "";
+    }
+    const shaderErrors = consoleErrorSpy.mock.calls.filter((args) =>
+      args.some((arg) => typeof arg === "string" && arg.includes("WebGLProgram"))
+    );
+    expect(shaderErrors).toEqual([]);
+    } finally {
+      consoleErrorSpy.mockRestore();
+    }
+  }, 60000);
 });
 
 async function mountFrameworkHost(
@@ -1943,6 +2251,62 @@ function createValveStationGlb(): Uint8Array<ArrayBuffer> {
     { name: "ValveHandleMesh", mesh: 0 },
     { name: "AlarmBeaconMesh", mesh: 0 }
   ], [0, 1], "ValvePartMesh");
+}
+
+function createBoxMeshBrowserGlb(name: string, size: readonly [number, number, number]): Uint8Array<ArrayBuffer> {
+  const hx = size[0] / 2;
+  const hy = size[1] / 2;
+  const hz = size[2] / 2;
+  const positions = new Float32Array([
+    -hx, -hy, -hz,  hx, -hy, -hz,  hx,  hy, -hz, -hx,  hy, -hz,
+    -hx, -hy,  hz,  hx, -hy,  hz,  hx,  hy,  hz, -hx,  hy,  hz
+  ]);
+  const indices = new Uint16Array([
+    0, 2, 1, 0, 3, 2,
+    4, 5, 6, 4, 6, 7,
+    0, 1, 5, 0, 5, 4,
+    2, 3, 7, 2, 7, 6,
+    0, 4, 7, 0, 7, 3,
+    1, 2, 6, 1, 6, 5
+  ]);
+  const binLength = positions.byteLength + indices.byteLength;
+  const binPadded = Math.ceil(binLength / 4) * 4;
+  const binBuffer = new ArrayBuffer(binPadded);
+  new Uint8Array(binBuffer, 0, positions.byteLength).set(new Uint8Array(positions.buffer));
+  new Uint8Array(binBuffer, positions.byteLength, indices.byteLength).set(new Uint8Array(indices.buffer));
+  const gltf = {
+    asset: { version: "2.0" },
+    scene: 0,
+    scenes: [{ nodes: [0] }],
+    nodes: [{ name, mesh: 0 }],
+    meshes: [{ name: `${name}Mesh`, primitives: [{ attributes: { POSITION: 0 }, indices: 1 }] }],
+    buffers: [{ byteLength: binLength }],
+    bufferViews: [
+      { buffer: 0, byteOffset: 0, byteLength: positions.byteLength, target: 34962 },
+      { buffer: 0, byteOffset: positions.byteLength, byteLength: indices.byteLength, target: 34963 }
+    ],
+    accessors: [
+      { bufferView: 0, componentType: 5126, count: 8, type: "VEC3", min: [-hx, -hy, -hz], max: [hx, hy, hz] },
+      { bufferView: 1, componentType: 5123, count: 36, type: "SCALAR", min: [0], max: [7] }
+    ]
+  };
+  const jsonBytes = new TextEncoder().encode(JSON.stringify(gltf));
+  const jsonPadded = Math.ceil(jsonBytes.byteLength / 4) * 4;
+  const totalLength = 12 + 8 + jsonPadded + 8 + binPadded;
+  const glb = new Uint8Array(new ArrayBuffer(totalLength));
+  const dv = new DataView(glb.buffer);
+  dv.setUint32(0, 0x46546c67, true);
+  dv.setUint32(4, 2, true);
+  dv.setUint32(8, totalLength, true);
+  dv.setUint32(12, jsonPadded, true);
+  dv.setUint32(16, 0x4e4f534a, true);
+  glb.set(jsonBytes, 20);
+  for (let i = jsonBytes.byteLength; i < jsonPadded; i += 1) glb[20 + i] = 0x20;
+  const binOffset = 20 + jsonPadded;
+  dv.setUint32(binOffset, binPadded, true);
+  dv.setUint32(binOffset + 4, 0x004e4942, true);
+  glb.set(new Uint8Array(binBuffer), binOffset + 8);
+  return glb;
 }
 
 function createAnimatedForkliftBrowserGlb(): Uint8Array<ArrayBuffer> {

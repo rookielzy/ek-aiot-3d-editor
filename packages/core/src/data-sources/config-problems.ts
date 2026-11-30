@@ -6,6 +6,7 @@ import {
   getNodeMotions,
   hasGlbImportManifestInSnapshot,
   isExplodeMotion,
+  isFlowDataMappingProperty,
   isGlbClipMotion,
   isNodeMotionClipResolvedInSnapshot,
   isNodeMotionExplodePartResolved,
@@ -13,6 +14,7 @@ import {
   isNumericOnlyDataOperator,
   isTargetConstraintMotion,
   resolveNodeMotionDataSourceNodeId,
+  resolveNodeMotionFlowTarget,
   resolveNodeMotionPathTarget,
   supportsNodeMotion,
   type NodeMotion
@@ -80,6 +82,11 @@ const CONFIG_PROBLEM_CODES = {
     title: "Explode motion references an unavailable part",
     detail: "Explode motion on node {nodeId} references part {partNodeId}, which is currently unavailable.",
     severity: "error"
+  },
+  "config-motion-flow-missing": {
+    title: "Motion references a missing flow indicator",
+    detail: "Flow mapping on node {nodeId} requires a configured flow indicator ({flowMotionId}).",
+    severity: "error"
   }
 } as const;
 
@@ -137,6 +144,20 @@ export type NodeMotionDataConfigInspection =
     actualType: string;
   };
 
+function inspectComparisonRuleCompatibility(
+  operator: Parameters<typeof isNumericOnlyDataOperator>[0],
+  value: unknown,
+  property: DataPropertyMapping
+): { expectedType: string; actualType: string } | null {
+  if (isNumericOnlyDataOperator(operator) && property.type !== "number") {
+    return { expectedType: "number", actualType: property.type };
+  }
+  if (typeof value !== property.type) {
+    return { expectedType: property.type, actualType: typeof value };
+  }
+  return null;
+}
+
 export function inspectNodeMotionDataConfig(
   snapshot: Pick<SceneSnapshot, "nodes" | "dataSources">,
   nodeId: string,
@@ -161,6 +182,35 @@ export function inspectNodeMotionDataConfig(
     return { status: "field-missing", sourceObjectNodeId, queryId: binding.queryId, propertyKey };
   }
   if (ref.kind === "mapping") {
+    if (ref.motion.property === "flow-color") {
+      const rules = ref.motion.colorRules;
+      if (!rules || rules.length === 0) {
+        if (property.type !== "string") {
+          return {
+            status: "field-type-mismatch",
+            sourceObjectNodeId,
+            queryId: binding.queryId,
+            propertyKey,
+            expectedType: "string",
+            actualType: property.type
+          };
+        }
+        return { status: "ok", sourceObjectNodeId, queryId: binding.queryId, property };
+      }
+      for (const rule of rules) {
+        const mismatch = inspectComparisonRuleCompatibility(rule.operator, rule.value, property);
+        if (mismatch) {
+          return {
+            status: "field-type-mismatch",
+            sourceObjectNodeId,
+            queryId: binding.queryId,
+            propertyKey,
+            ...mismatch
+          };
+        }
+      }
+      return { status: "ok", sourceObjectNodeId, queryId: binding.queryId, property };
+    }
     if (property.type !== "number") {
       return {
         status: "field-type-mismatch",
@@ -173,24 +223,14 @@ export function inspectNodeMotionDataConfig(
     }
     return { status: "ok", sourceObjectNodeId, queryId: binding.queryId, property };
   }
-  if (isNumericOnlyDataOperator(ref.trigger.operator) && property.type !== "number") {
+  const triggerMismatch = inspectComparisonRuleCompatibility(ref.trigger.operator, ref.trigger.value, property);
+  if (triggerMismatch) {
     return {
       status: "field-type-mismatch",
       sourceObjectNodeId,
       queryId: binding.queryId,
       propertyKey,
-      expectedType: "number",
-      actualType: property.type
-    };
-  }
-  if (typeof ref.trigger.value !== property.type) {
-    return {
-      status: "field-type-mismatch",
-      sourceObjectNodeId,
-      queryId: binding.queryId,
-      propertyKey,
-      expectedType: property.type,
-      actualType: typeof ref.trigger.value
+      ...triggerMismatch
     };
   }
   return { status: "ok", sourceObjectNodeId, queryId: binding.queryId, property };
@@ -253,6 +293,23 @@ export function buildDataConfigProblems(
             motionIndex
           },
           `data:config:motion:${node.id}:${motionIndex}:config-motion-path-missing`
+        ));
+      }
+      if (
+        motion.kind === "data-mapping" &&
+        isFlowDataMappingProperty(motion.property) &&
+        !resolveNodeMotionFlowTarget(node, motion.flowMotionId)
+      ) {
+        const target = motionConfigTarget(node, null, null, null);
+        problems.push(createConfigProblem(
+          "config-motion-flow-missing",
+          target,
+          {
+            nodeId: node.id,
+            flowMotionId: motion.flowMotionId ?? "default",
+            motionIndex
+          },
+          `data:config:motion:${node.id}:${motionIndex}:config-motion-flow-missing`
         ));
       }
       if (isTargetConstraintMotion(motion) && !isNodeMotionFollowTargetResolved(snapshot, node.id, motion.targetNodeId)) {

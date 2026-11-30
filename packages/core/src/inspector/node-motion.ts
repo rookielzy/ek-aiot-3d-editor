@@ -14,6 +14,7 @@ import {
   hasGlbImportManifestInSnapshot,
   isCompatibleLookAtForwardAxis,
   isExplodeDirection,
+  isFlowDataMappingProperty,
   isNodeMotionAxis,
   isNodeMotionClipRepetitions,
   isNodeMotionClipResolvedInSnapshot,
@@ -32,6 +33,9 @@ import {
   isNodeMotionExplodeDistance,
   isNodeMotionExplodePartResolved,
   isNodeMotionExplodeStagger,
+  isNodeMotionFlowDirection,
+  isNodeMotionFlowShape,
+  isNodeMotionFlowSpeed,
   isNodeMotionFollowAxes,
   isNodeMotionFollowTargetResolved,
   isNodeMotionKind,
@@ -46,6 +50,9 @@ import {
   isNodeMotionPlaybackMode,
   isNodeMotionScaleFactor,
   isNodeMotionScaleOrigin,
+  isNodeMotionScanBandLength,
+  isNodeMotionScanDirection,
+  isNodeMotionScanSpeed,
   isNodeMotionSpeed,
   isNodeMotionTriggerKind,
   isNumericOnlyDataOperator,
@@ -58,6 +65,8 @@ import {
   NODE_MOTION_EASINGS,
   NODE_MOTION_END_BEHAVIORS,
   NODE_MOTION_EXPLODE_ACTIONS,
+  NODE_MOTION_FLOW_DIRECTIONS,
+  NODE_MOTION_FLOW_SHAPES,
   NODE_MOTION_FOLLOW_AXES,
   NODE_MOTION_KINDS,
   NODE_MOTION_LOOK_AT_AXES,
@@ -66,10 +75,12 @@ import {
   NODE_MOTION_PATH_TIMING_MODES,
   NODE_MOTION_PLAYBACK_MODES,
   NODE_MOTION_SCALE_ORIGINS,
+  NODE_MOTION_SCAN_DIRECTIONS,
   NODE_MOTION_TRIGGER_KINDS,
   resolveGlbAnimationClip,
   resolveNodeMotionDataSourceNodeId,
   resolveNodeMotionExplodeAction,
+  resolveNodeMotionFlowTarget,
   resolveNodeMotionPathTarget,
   resolveNodeMotionPlayback,
   resolveNodeMotionTrigger,
@@ -82,17 +93,22 @@ import {
   type ExplodeDirection,
   type ExplodeMotion,
   type ExplodeMotionPart,
+  type FlowColorDataMappingMotion,
+  type FlowIndicatorMotion,
   type FollowMotion,
   type GlbAnimationClipInfo,
   type GlbClipMotion,
   type LookAtMotion,
   type NodeMotion,
+  type NodeMotionColorRule,
   type NodeMotionDataConditionTrigger,
   type NodeMotionDataMappingProperty,
   type NodeMotionDataOperator,
   type NodeMotionEasing,
   type NodeMotionEndBehavior,
   type NodeMotionExplodeAction,
+  type NodeMotionFlowDirection,
+  type NodeMotionFlowShape,
   type NodeMotionFollowAxes,
   type NodeMotionKind,
   type NodeMotionLookAtAxis,
@@ -102,7 +118,9 @@ import {
   type NodeMotionPlayback,
   type NodeMotionPlaybackMode,
   type NodeMotionScaleOrigin,
+  type NodeMotionScanDirection,
   type NodeMotionTriggerKind,
+  type NumericDataMappingMotion,
   type PathMotion,
   type PathWaypoint
 } from "../snapshot/node-motion";
@@ -145,6 +163,13 @@ export type NodeMotionFieldId =
   | "motion.repetitions"
   | "motion.explodeAction"
   | "motion.stagger"
+  | "motion.scanDirection"
+  | "motion.bandLength"
+  | "motion.scanSpeed"
+  | "motion.flowShape"
+  | "motion.flowDirection"
+  | "motion.flowSpeed"
+  | "motion.flowMotion"
   | "motion.playbackMode"
   | "motion.delay"
   | "motion.endBehavior"
@@ -181,6 +206,8 @@ export const NODE_MOTION_KIND_ACTIONS = [
   { kind: "look-at", titleKey: "inspector.motion.lookAt", addKey: "inspector.motion.addLookAt" },
   { kind: "glb-clip", titleKey: "inspector.motion.glbClip", addKey: "inspector.motion.addGlbClip" },
   { kind: "explode", titleKey: "inspector.motion.explode", addKey: "inspector.motion.addExplode" },
+  { kind: "scan-light", titleKey: "inspector.motion.scanLight", addKey: "inspector.motion.addScanLight" },
+  { kind: "flow-indicator", titleKey: "inspector.motion.flowIndicator", addKey: "inspector.motion.addFlowIndicator" },
   { kind: "data-mapping", titleKey: "inspector.motion.dataMapping", addKey: "inspector.motion.addDataMapping" }
 ] as const;
 
@@ -347,6 +374,11 @@ export function createNodeMotionForNode(
     }
     return base;
   }
+  if (kind === "flow-indicator" && snapshot && nodeId) {
+    const node = snapshot.nodes[nodeId];
+    const id = createUniqueFlowMotionId(getNodeMotions(node));
+    return { ...(base as FlowIndicatorMotion), id };
+  }
   if (kind === "path" && snapshot && nodeId) {
     const node = snapshot.nodes[nodeId];
     const id = createUniquePathMotionId(getNodeMotions(node));
@@ -434,6 +466,32 @@ export function buildNodeMotionFields(
     id: "motion.kind" as const
   };
   if (motion.kind === "data-mapping") {
+    if (motion.property === "flow-color") {
+      return [
+        kindField,
+        ...buildDataSourceAndPropertyFields(motion.sourceNodeId, motion.propertyKey, locked, options, false),
+        {
+          ...selectField(
+            "motion.dataMappingProperty",
+            "Target property",
+            motion.property,
+            NODE_MOTION_DATA_MAPPING_PROPERTIES.map(motionDataMappingPropertyOption),
+            locked
+          ),
+          id: "motion.dataMappingProperty" as const
+        },
+        {
+          ...selectField(
+            "motion.flowMotion",
+            "Target flow indicator",
+            motion.flowMotionId ?? "",
+            buildFlowMotionOptions(options?.snapshot, options?.nodeId, motion.flowMotionId),
+            locked
+          ),
+          id: "motion.flowMotion" as const
+        }
+      ];
+    }
     const targetAxisOrPathFields = motion.property === "path-progress"
       ? [{
         ...selectField(
@@ -445,11 +503,22 @@ export function buildNodeMotionFields(
         ),
         id: "motion.pathMotion" as const
       }]
-      : [
-        motion.property === "position"
-          ? { ...selectField("motion.parentAxis", "Parent axis", motion.axis ?? "x", axisOptions, locked), id: "motion.parentAxis" as const }
-          : { ...selectField("motion.axis", "Local axis", motion.axis ?? "y", axisOptions, locked), id: "motion.axis" as const }
-      ];
+      : motion.property === "flow-speed"
+        ? [{
+          ...selectField(
+            "motion.flowMotion",
+            "Target flow indicator",
+            motion.flowMotionId ?? "",
+            buildFlowMotionOptions(options?.snapshot, options?.nodeId, motion.flowMotionId),
+            locked
+          ),
+          id: "motion.flowMotion" as const
+        }]
+        : [
+          motion.property === "position"
+            ? { ...selectField("motion.parentAxis", "Parent axis", motion.axis ?? "x", axisOptions, locked), id: "motion.parentAxis" as const }
+            : { ...selectField("motion.axis", "Local axis", motion.axis ?? "y", axisOptions, locked), id: "motion.axis" as const }
+        ];
     return [
       kindField,
       ...buildDataSourceAndPropertyFields(motion.sourceNodeId, motion.propertyKey, locked, options, true),
@@ -472,6 +541,77 @@ export function buildNodeMotionFields(
     ];
   }
   const triggerFields = buildTriggerFields(motion, locked, options);
+  if (motion.kind === "scan-light") {
+    return [
+      kindField,
+      { ...selectField("motion.axis", "Local axis", motion.axis, axisOptions, locked), id: "motion.axis" as const },
+      {
+        ...selectField(
+          "motion.scanDirection",
+          "Scan direction",
+          motion.direction,
+          NODE_MOTION_SCAN_DIRECTIONS.map(motionScanDirectionOption),
+          locked
+        ),
+        id: "motion.scanDirection" as const
+      },
+      { ...colorField("motion.color", "Target color", motion.color, locked), id: "motion.color" as const },
+      {
+        ...numberField("motion.bandLength", "Band length (%)", roundPercent(motion.bandLength * 100), {
+          disabled: locked,
+          min: 1,
+          max: 100,
+          step: 1
+        }),
+        id: "motion.bandLength" as const
+      },
+      {
+        ...numberField("motion.scanSpeed", "Scan speed (cycles/s)", motion.speed, {
+          disabled: locked,
+          min: 0.1,
+          step: 0.1
+        }),
+        id: "motion.scanSpeed" as const
+      },
+      ...triggerFields
+    ];
+  }
+  if (motion.kind === "flow-indicator") {
+    return [
+      kindField,
+      {
+        ...selectField(
+          "motion.flowShape",
+          "Flow shape",
+          motion.shape,
+          NODE_MOTION_FLOW_SHAPES.map(motionFlowShapeOption),
+          locked
+        ),
+        id: "motion.flowShape" as const
+      },
+      { ...selectField("motion.axis", "Local axis", motion.axis, axisOptions, locked), id: "motion.axis" as const },
+      {
+        ...selectField(
+          "motion.flowDirection",
+          "Flow direction",
+          motion.direction,
+          NODE_MOTION_FLOW_DIRECTIONS.map(motionFlowDirectionOption),
+          locked
+        ),
+        id: "motion.flowDirection" as const
+      },
+      { ...colorField("motion.color", "Target color", motion.color, locked), id: "motion.color" as const },
+      {
+        ...numberField("motion.flowSpeed", "Flow speed (cycles/s)", motion.speed, {
+          disabled: locked,
+          min: 0,
+          step: 0.1
+        }),
+        id: "motion.flowSpeed" as const
+      },
+      ...triggerFields
+    ];
+  }
   if (motion.kind === "ping-pong-translation") {
     return [
       kindField,
@@ -802,6 +942,49 @@ export function updateNodeMotionField(
       const delaySeconds = Number(input);
       return isNodeMotionDelay(delaySeconds) ? patchNodeMotionPlayback(motion, { delaySeconds }) : null;
     }
+  }
+  if (motion.kind === "scan-light") {
+    if (field === "motion.axis") {
+      return isNodeMotionAxis(input) ? { ...motion, axis: input } : null;
+    }
+    if (field === "motion.scanDirection") {
+      return isNodeMotionScanDirection(input) ? { ...motion, direction: input } : null;
+    }
+    if (field === "motion.color") {
+      const color = input.trim().toLowerCase();
+      return isColorString(color) ? { ...motion, color } : null;
+    }
+    if (input.trim() === "") return null;
+    const value = Number(input);
+    if (field === "motion.bandLength") {
+      const normalized = value / 100;
+      return isNodeMotionScanBandLength(normalized) ? { ...motion, bandLength: normalized } : null;
+    }
+    if (field === "motion.scanSpeed") {
+      return isNodeMotionScanSpeed(value) ? { ...motion, speed: value } : null;
+    }
+    return null;
+  }
+  if (motion.kind === "flow-indicator") {
+    if (field === "motion.flowShape") {
+      return isNodeMotionFlowShape(input) ? { ...motion, shape: input } : null;
+    }
+    if (field === "motion.axis") {
+      return isNodeMotionAxis(input) ? { ...motion, axis: input } : null;
+    }
+    if (field === "motion.flowDirection") {
+      return isNodeMotionFlowDirection(input) ? { ...motion, direction: input } : null;
+    }
+    if (field === "motion.color") {
+      const color = input.trim().toLowerCase();
+      return isColorString(color) ? { ...motion, color } : null;
+    }
+    if (input.trim() === "") return null;
+    const value = Number(input);
+    if (field === "motion.flowSpeed") {
+      return isNodeMotionFlowSpeed(value) ? { ...motion, speed: value } : null;
+    }
+    return null;
   }
   if (motion.kind === "material-transition") {
     if (field === "motion.materialProperty") {
@@ -1190,6 +1373,135 @@ export function removeExplodeMotionPart(
   };
 }
 
+function cloneFlowColorRules(rules: readonly NodeMotionColorRule[] | undefined): NodeMotionColorRule[] {
+  return (rules ?? []).map((rule) => ({
+    operator: rule.operator,
+    value: rule.value,
+    ...(rule.max !== undefined ? { max: rule.max } : {}),
+    color: rule.color
+  }));
+}
+
+export function getFlowColorRuleOperators(
+  snapshot?: SceneSnapshot,
+  nodeId?: string,
+  motion?: FlowColorDataMappingMotion
+): readonly NodeMotionDataOperator[] {
+  const property = motion ? resolveBoundProperty(snapshot, nodeId, motion.sourceNodeId, motion.propertyKey) : null;
+  return property && property.type !== "number" ? (["eq", "ne"] as const) : NODE_MOTION_DATA_OPERATORS;
+}
+
+export function getFlowColorRuleValueKind(
+  rule: NodeMotionColorRule,
+  snapshot?: SceneSnapshot,
+  nodeId?: string,
+  motion?: FlowColorDataMappingMotion
+): "number" | "boolean" | "string" {
+  const property = motion ? resolveBoundProperty(snapshot, nodeId, motion.sourceNodeId, motion.propertyKey) : null;
+  if (property?.type === "boolean" || (property === null && typeof rule.value === "boolean")) {
+    return "boolean";
+  }
+  if (isNumericOnlyDataOperator(rule.operator) || property?.type === "number" || (property === null && typeof rule.value === "number")) {
+    return "number";
+  }
+  return "string";
+}
+
+export function addFlowColorMappingRule(
+  motion: FlowColorDataMappingMotion,
+  snapshot?: SceneSnapshot,
+  nodeId?: string
+): FlowColorDataMappingMotion {
+  const property = resolveBoundProperty(snapshot, nodeId, motion.sourceNodeId, motion.propertyKey);
+  const defaultRule: NodeMotionColorRule = property?.type === "boolean"
+    ? { operator: "eq", value: true, color: "#ef4444" }
+    : property?.type === "string"
+      ? { operator: "eq", value: "", color: "#ef4444" }
+      : { operator: "gte", value: 50, color: "#ef4444" };
+  return {
+    ...motion,
+    colorRules: [...cloneFlowColorRules(motion.colorRules), defaultRule]
+  };
+}
+
+export function updateFlowColorMappingRuleField(
+  motion: FlowColorDataMappingMotion,
+  ruleIndex: number,
+  field: "operator" | "value" | "max" | "color",
+  input: string,
+  options?: { snapshot?: SceneSnapshot; nodeId?: string }
+): FlowColorDataMappingMotion | null {
+  const rules = cloneFlowColorRules(motion.colorRules);
+  const current = rules[ruleIndex];
+  if (!current) return null;
+  if (field === "color") {
+    const color = input.trim().toLowerCase();
+    if (!isColorString(color)) return null;
+    rules[ruleIndex] = { ...current, color };
+    return { ...motion, colorRules: rules };
+  }
+  if (field === "operator") {
+    if (!isNodeMotionDataOperator(input)) return null;
+    if (input === "between") {
+      const lower = typeof current.value === "number" && Number.isFinite(current.value) ? current.value : 0;
+      const upper = current.max !== undefined && current.max >= lower ? current.max : lower + 10;
+      rules[ruleIndex] = { operator: "between", value: lower, max: upper, color: current.color };
+      return { ...motion, colorRules: rules };
+    }
+    const nextRule: NodeMotionColorRule = {
+      operator: input,
+      value: isNumericOnlyDataOperator(input) && (typeof current.value !== "number" || !Number.isFinite(current.value))
+        ? 0
+        : current.value,
+      color: current.color
+    };
+    rules[ruleIndex] = nextRule;
+    return { ...motion, colorRules: rules };
+  }
+  if (field === "max") {
+    if (current.operator !== "between" || input.trim() === "") return null;
+    const max = Number(input);
+    const lower = typeof current.value === "number" ? current.value : Number.NaN;
+    if (!isFiniteNumber(max) || !isFiniteNumber(lower) || max < lower) return null;
+    rules[ruleIndex] = { ...current, max };
+    return { ...motion, colorRules: rules };
+  }
+  const valueKind = getFlowColorRuleValueKind(current, options?.snapshot, options?.nodeId, motion);
+  let parsed: DataParameterValue;
+  if (valueKind === "boolean") {
+    if (input === "true") parsed = true;
+    else if (input === "false") parsed = false;
+    else return null;
+  } else if (valueKind === "number") {
+    if (input.trim() === "") return null;
+    const num = Number(input);
+    if (!isFiniteNumber(num)) return null;
+    parsed = num;
+  } else {
+    parsed = input;
+  }
+  if (current.operator === "between") {
+    if (typeof parsed !== "number" || current.max === undefined || parsed > current.max) return null;
+  }
+  rules[ruleIndex] = { ...current, value: parsed };
+  return { ...motion, colorRules: rules };
+}
+
+export function removeFlowColorMappingRule(
+  motion: FlowColorDataMappingMotion,
+  ruleIndex: number
+): FlowColorDataMappingMotion | null {
+  const rules = motion.colorRules ?? [];
+  if (ruleIndex < 0 || ruleIndex >= rules.length) return null;
+  const remaining = cloneFlowColorRules(rules.filter((_, index) => index !== ruleIndex));
+  if (remaining.length === 0) {
+    const next: FlowColorDataMappingMotion = { ...motion };
+    delete next.colorRules;
+    return next;
+  }
+  return { ...motion, colorRules: remaining };
+}
+
 export function isNodeMotionExplodePartsMissing(
   snapshot: SceneSnapshot,
   motion: NodeMotion | undefined,
@@ -1213,6 +1525,17 @@ export function isNodeMotionPathMissing(
     return false;
   }
   return !resolveNodeMotionPathTarget(snapshot.nodes[nodeId], motion.pathMotionId);
+}
+
+export function isNodeMotionFlowMissing(
+  snapshot: SceneSnapshot,
+  nodeId: string,
+  motion: NodeMotion | undefined
+): boolean {
+  if (!motion || motion.kind !== "data-mapping" || !isFlowDataMappingProperty(motion.property)) {
+    return false;
+  }
+  return !resolveNodeMotionFlowTarget(snapshot.nodes[nodeId], motion.flowMotionId);
 }
 
 export function isNodeMotionTargetMissing(
@@ -1267,6 +1590,9 @@ export function getNodeMotionFieldProblemKey(field: NodeMotionFieldId, motion?: 
   if (field === "motion.clipSpeed") return "inspector.motion.invalidClipSpeed" as const;
   if (field === "motion.repetitions") return "inspector.motion.invalidRepetitions" as const;
   if (field === "motion.stagger") return "inspector.motion.invalidStagger" as const;
+  if (field === "motion.bandLength") return "inspector.motion.invalidBandLength" as const;
+  if (field === "motion.scanSpeed") return "inspector.motion.invalidScanSpeed" as const;
+  if (field === "motion.flowSpeed") return "inspector.motion.invalidFlowSpeed" as const;
   if (field === "motion.inputMin" || field === "motion.inputMax") return "inspector.motion.invalidDataRange" as const;
   if (field === "motion.outputMin" || field === "motion.outputMax") return "inspector.motion.invalidDataOutput" as const;
   if (field === "motion.dataValue") return "inspector.motion.invalidDataValue" as const;
@@ -1292,10 +1618,11 @@ export function getNodeMotionDataProblemKey(
 export function getNodeMotionPreviewStatusKey(
   playing: boolean,
   itemState: NodeMotionPreviewState,
-  inlineWarnings: { pathMissing: boolean; targetMissing: boolean; clipMissing: boolean; partsMissing?: boolean }
+  inlineWarnings: { pathMissing: boolean; targetMissing: boolean; clipMissing: boolean; partsMissing?: boolean; flowMissing?: boolean }
 ): `inspector.motion.${Exclude<NodeMotionPreviewState, "ready" | "playing">}` | null {
   if (playing || itemState === "ready" || itemState === "playing") return null;
   if (itemState === "path-missing" && inlineWarnings.pathMissing) return null;
+  if (itemState === "flow-missing" && inlineWarnings.flowMissing) return null;
   if (itemState === "target-missing" && inlineWarnings.targetMissing) return null;
   if (itemState === "clip-missing" && inlineWarnings.clipMissing) return null;
   if (itemState === "part-missing" && inlineWarnings.partsMissing) return null;
@@ -1636,6 +1963,26 @@ function resolveUpdatedDataSourceNodeId(
   return trimmed.length > 0 ? { ok: true, sourceNodeId: trimmed } : { ok: false };
 }
 
+function normalizeFlowColorRulesForProperty(
+  rules: readonly NodeMotionColorRule[] | undefined,
+  property: DataPropertyMapping | null
+): NodeMotionColorRule[] | undefined {
+  if (!property || !rules || rules.length === 0) return rules ? cloneFlowColorRules(rules) : undefined;
+  return rules.map((rule) => {
+    if (property.type === "number") {
+      const numericValue = typeof rule.value === "number" && Number.isFinite(rule.value) ? rule.value : 0;
+      return rule.operator === "between"
+        ? { operator: "between", value: numericValue, max: Math.max(numericValue, rule.max ?? numericValue + 10), color: rule.color }
+        : { operator: rule.operator, value: numericValue, color: rule.color };
+    }
+    const operator: NodeMotionDataOperator = rule.operator === "ne" ? "ne" : "eq";
+    const value: DataParameterValue = property.type === "boolean"
+      ? (typeof rule.value === "boolean" ? rule.value : true)
+      : (typeof rule.value === "string" ? rule.value : "");
+    return { operator, value, color: rule.color };
+  });
+}
+
 function updateDataMappingField(
   motion: DataMappingMotion,
   field: NodeMotionFieldId,
@@ -1645,52 +1992,132 @@ function updateDataMappingField(
   if (field === "motion.dataSourceNode") {
     const resolved = resolveUpdatedDataSourceNodeId(input, options);
     if (!resolved.ok) return null;
-    const nextProperties = resolveBoundQueryProperties(options?.snapshot, options?.nodeId, resolved.sourceNodeId)
-      .filter((property) => property.type === "number");
-    const hasCurrent = nextProperties.some((property) => property.key === motion.propertyKey);
-    const nextPropertyKey = hasCurrent ? motion.propertyKey : (nextProperties[0]?.key ?? motion.propertyKey);
-    const next: DataMappingMotion = { ...motion, propertyKey: nextPropertyKey };
+    const allProperties = resolveBoundQueryProperties(options?.snapshot, options?.nodeId, resolved.sourceNodeId);
+    const nextProperties = motion.property === "flow-color"
+      ? allProperties
+      : allProperties.filter((property) => property.type === "number");
+    const matchedProp = nextProperties.find((property) => property.key === motion.propertyKey) ?? nextProperties[0] ?? null;
+    const nextPropertyKey = matchedProp?.key ?? motion.propertyKey;
+    if (motion.property === "flow-color") {
+      const normalizedRules = normalizeFlowColorRulesForProperty(motion.colorRules, matchedProp);
+      const next: FlowColorDataMappingMotion = {
+        ...motion,
+        propertyKey: nextPropertyKey,
+        ...(normalizedRules !== undefined ? { colorRules: normalizedRules } : {})
+      };
+      if (resolved.sourceNodeId === undefined) delete next.sourceNodeId;
+      else next.sourceNodeId = resolved.sourceNodeId;
+      return next;
+    }
+    const next: NumericDataMappingMotion = { ...motion, propertyKey: nextPropertyKey };
     if (resolved.sourceNodeId === undefined) delete next.sourceNodeId;
     else next.sourceNodeId = resolved.sourceNodeId;
     return next;
   }
   if (field === "motion.dataProperty") {
     const trimmed = input.trim();
-    return isValidNodeMotionDataPropertyKey(trimmed) ? { ...motion, propertyKey: trimmed } : null;
+    if (!isValidNodeMotionDataPropertyKey(trimmed)) return null;
+    if (motion.property === "flow-color") {
+      const property = resolveBoundProperty(options?.snapshot, options?.nodeId, motion.sourceNodeId, trimmed);
+      const normalizedRules = normalizeFlowColorRulesForProperty(motion.colorRules, property);
+      return {
+        ...motion,
+        propertyKey: trimmed,
+        ...(normalizedRules !== undefined ? { colorRules: normalizedRules } : {})
+      };
+    }
+    return { ...motion, propertyKey: trimmed };
   }
   if (field === "motion.dataMappingProperty") {
     if (!isNodeMotionDataMappingProperty(input)) return null;
     if (input === motion.property) return motion;
-    if (input === "path-progress") {
-      const next: DataMappingMotion = {
-        ...motion,
-        property: "path-progress",
-        ...(motion.outputMin === 0 && motion.outputMax === 90 ? { outputMax: 100 } : {})
+    if (input === "flow-color") {
+      const boundProp = resolveBoundProperty(options?.snapshot, options?.nodeId, motion.sourceNodeId, motion.propertyKey);
+      const seededRules: NodeMotionColorRule[] | undefined = boundProp?.type === "boolean"
+        ? [{ operator: "eq", value: true, color: "#ef4444" }]
+        : boundProp?.type === "string"
+          ? undefined
+          : [{ operator: "gte", value: 50, color: "#ef4444" }];
+      const next: FlowColorDataMappingMotion = {
+        ...(motion.id !== undefined ? { id: motion.id } : {}),
+        kind: "data-mapping",
+        ...(motion.sourceNodeId !== undefined ? { sourceNodeId: motion.sourceNodeId } : {}),
+        propertyKey: motion.propertyKey,
+        property: "flow-color",
+        ...(motion.flowMotionId !== undefined ? { flowMotionId: motion.flowMotionId } : {}),
+        ...(seededRules ? { colorRules: seededRules } : {})
       };
-      delete next.axis;
       return next;
     }
-    const next: DataMappingMotion = {
-      ...motion,
+    const baseNumeric = motion.property === "flow-color"
+      ? { inputMin: 0, inputMax: 100, outputMin: 0, outputMax: input === "flow-speed" ? 4 : input === "path-progress" ? 100 : 90, clamp: true }
+      : { inputMin: motion.inputMin, inputMax: motion.inputMax, outputMin: motion.outputMin, outputMax: motion.outputMax, clamp: motion.clamp };
+    if (input === "flow-speed") {
+      const next: NumericDataMappingMotion = {
+        ...(motion.id !== undefined ? { id: motion.id } : {}),
+        kind: "data-mapping",
+        ...(motion.sourceNodeId !== undefined ? { sourceNodeId: motion.sourceNodeId } : {}),
+        propertyKey: motion.propertyKey,
+        property: "flow-speed",
+        ...(motion.flowMotionId !== undefined ? { flowMotionId: motion.flowMotionId } : {}),
+        ...baseNumeric,
+        ...(baseNumeric.outputMin === 0 && (baseNumeric.outputMax === 90 || baseNumeric.outputMax === 100) ? { outputMax: 4 } : {})
+      };
+      return next;
+    }
+    if (input === "path-progress") {
+      const next: NumericDataMappingMotion = {
+        ...(motion.id !== undefined ? { id: motion.id } : {}),
+        kind: "data-mapping",
+        ...(motion.sourceNodeId !== undefined ? { sourceNodeId: motion.sourceNodeId } : {}),
+        propertyKey: motion.propertyKey,
+        property: "path-progress",
+        ...(motion.property !== "flow-color" && motion.pathMotionId !== undefined ? { pathMotionId: motion.pathMotionId } : {}),
+        ...baseNumeric,
+        ...(baseNumeric.outputMin === 0 && baseNumeric.outputMax === 90 ? { outputMax: 100 } : {})
+      };
+      return next;
+    }
+    const next: NumericDataMappingMotion = {
+      ...(motion.id !== undefined ? { id: motion.id } : {}),
+      kind: "data-mapping",
+      ...(motion.sourceNodeId !== undefined ? { sourceNodeId: motion.sourceNodeId } : {}),
+      propertyKey: motion.propertyKey,
       property: input,
-      axis: motion.axis ?? (input === "position" ? "x" : "y")
+      axis: (motion.property !== "flow-color" ? motion.axis : undefined) ?? (input === "position" ? "x" : "y"),
+      ...baseNumeric
     };
-    delete next.pathMotionId;
     return next;
+  }
+  if (field === "motion.flowMotion") {
+    if (!isFlowDataMappingProperty(motion.property)) return null;
+    const trimmed = input.trim();
+    if (trimmed === "") {
+      if (motion.flowMotionId === undefined) return motion;
+      const next: DataMappingMotion = { ...motion };
+      delete next.flowMotionId;
+      return next;
+    }
+    return { ...motion, flowMotionId: trimmed };
+  }
+  if (motion.property === "flow-color") {
+    return null;
   }
   if (field === "motion.pathMotion") {
     if (motion.property !== "path-progress") return null;
     const trimmed = input.trim();
     if (trimmed === "") {
       if (motion.pathMotionId === undefined) return motion;
-      const next: DataMappingMotion = { ...motion };
+      const next: NumericDataMappingMotion = { ...motion };
       delete next.pathMotionId;
       return next;
     }
     return { ...motion, pathMotionId: trimmed };
   }
   if (field === "motion.axis" || field === "motion.parentAxis") {
-    return motion.property !== "path-progress" && isNodeMotionAxis(input) ? { ...motion, axis: input } : null;
+    return motion.property !== "path-progress" && motion.property !== "flow-speed" && isNodeMotionAxis(input)
+      ? { ...motion, axis: input }
+      : null;
   }
   if (field === "motion.clamp") {
     return { ...motion, clamp: input === "true" };
@@ -1928,8 +2355,51 @@ function createUniquePathMotionId(motions: readonly NodeMotion[]): string {
   return `path-${index}`;
 }
 
+function createUniqueFlowMotionId(motions: readonly NodeMotion[]): string {
+  const used = new Set(motions.map((motion) => motion.id).filter((id): id is string => Boolean(id)));
+  let index = 1;
+  while (used.has(`flow-${index}`)) {
+    index += 1;
+  }
+  return `flow-${index}`;
+}
+
 function roundPercent(value: number): number {
   return Math.round(value * 100) / 100;
+}
+
+function buildFlowMotionOptions(
+  snapshot: SceneSnapshot | undefined,
+  nodeId: string | undefined,
+  currentFlowMotionId: string | undefined
+) {
+  const options: {
+    value: string;
+    label: string;
+    labelDescriptor?: ReturnType<typeof createDisplayMessageDescriptor>;
+  }[] = [
+    {
+      value: "",
+      label: "First flow indicator on this object",
+      labelDescriptor: createDisplayMessageDescriptor({
+        namespace: "inspector",
+        path: "option.motion.flowMotion.auto",
+        field: "label",
+        fallback: "First flow indicator on this object"
+      })
+    }
+  ];
+  const node = snapshot && nodeId ? snapshot.nodes[nodeId] : undefined;
+  const flowMotions = getNodeMotions(node).filter((entry): entry is FlowIndicatorMotion => entry.kind === "flow-indicator");
+  for (const flowMotion of flowMotions) {
+    if (flowMotion.id) {
+      options.push({ value: flowMotion.id, label: flowMotion.id });
+    }
+  }
+  if (currentFlowMotionId && !options.some((option) => option.value === currentFlowMotionId)) {
+    options.push({ value: currentFlowMotionId, label: currentFlowMotionId });
+  }
+  return options;
 }
 
 function buildPathMotionOptions(
@@ -2007,6 +2477,31 @@ function motionLookAtAxisOption(axis: NodeMotionLookAtAxis) {
   return motionDescriptorOption("lookAtAxis", axis, labels[axis], "axis");
 }
 
+function motionScanDirectionOption(direction: NodeMotionScanDirection) {
+  const labels: Record<NodeMotionScanDirection, string> = {
+    forward: "Forward (+)",
+    reverse: "Reverse (-)"
+  };
+  return motionDescriptorOption("scanDirection", direction, labels[direction], "direction");
+}
+
+function motionFlowShapeOption(shape: NodeMotionFlowShape) {
+  const labels: Record<NodeMotionFlowShape, string> = {
+    "linear-plane": "Linear plane",
+    "linear-cylinder": "Linear cylinder",
+    "circular-cylinder": "Circular cylinder"
+  };
+  return motionDescriptorOption("flowShape", shape, labels[shape], "shape");
+}
+
+function motionFlowDirectionOption(direction: NodeMotionFlowDirection) {
+  const labels: Record<NodeMotionFlowDirection, string> = {
+    forward: "Forward (+)",
+    reverse: "Reverse (-)"
+  };
+  return motionDescriptorOption("flowDirection", direction, labels[direction], "direction");
+}
+
 function motionKindOption(kind: NodeMotionKind) {
   const labels: Record<NodeMotionKind, string> = {
     "continuous-spin": "Continuous spin",
@@ -2020,6 +2515,8 @@ function motionKindOption(kind: NodeMotionKind) {
     "look-at": "Look at target",
     "glb-clip": "GLB animation clip",
     explode: "Explode & reassemble",
+    "scan-light": "Surface scan light",
+    "flow-indicator": "Flow indicator",
     "data-mapping": "Real-time mapping"
   };
   return motionDescriptorOption("kind", kind, labels[kind], "kind");
@@ -2029,7 +2526,9 @@ function motionDataMappingPropertyOption(property: NodeMotionDataMappingProperty
   const labels: Record<NodeMotionDataMappingProperty, string> = {
     rotation: "Rotation angle (°)",
     position: "Position offset (units)",
-    "path-progress": "Path progress (%)"
+    "path-progress": "Path progress (%)",
+    "flow-speed": "Flow speed (cycles/s)",
+    "flow-color": "Flow color"
   };
   return motionDescriptorOption("dataMappingProperty", property, labels[property], "property");
 }
@@ -2127,6 +2626,8 @@ export const NODE_MOTION_INSPECTOR_MESSAGES = {
     "inspector.motion.addLookAt": "Add look-at target",
     "inspector.motion.addGlbClip": "Add GLB animation clip",
     "inspector.motion.addExplode": "Add explode & reassemble",
+    "inspector.motion.addScanLight": "Add scan light",
+    "inspector.motion.addFlowIndicator": "Add flow indicator",
     "inspector.motion.addDataMapping": "Add real-time mapping",
     "inspector.motion.spin": "Continuous spin",
     "inspector.motion.pingPong": "Ping-pong translation",
@@ -2139,6 +2640,8 @@ export const NODE_MOTION_INSPECTOR_MESSAGES = {
     "inspector.motion.lookAt": "Look at target",
     "inspector.motion.glbClip": "GLB animation clip",
     "inspector.motion.explode": "Explode & reassemble",
+    "inspector.motion.scanLight": "Surface scan light",
+    "inspector.motion.flowIndicator": "Flow indicator",
     "inspector.motion.dataMapping": "Real-time mapping",
     "inspector.motion.waypoints": "Waypoints",
     "inspector.motion.addWaypoint": "Add waypoint",
@@ -2152,6 +2655,14 @@ export const NODE_MOTION_INSPECTOR_MESSAGES = {
     "inspector.motion.removeExplodePart": "Remove part {index}",
     "inspector.motion.explodePartUnavailable": "Unavailable part",
     "inspector.motion.explodePartNotTransformable": "Cannot transform independently",
+    "inspector.motion.flowColorRules": "Color rules",
+    "inspector.motion.addFlowColorRule": "Add color rule",
+    "inspector.motion.flowColorRuleOperator": "Rule {index} condition",
+    "inspector.motion.flowColorRuleValue": "Rule {index} value",
+    "inspector.motion.flowColorRuleMax": "Rule {index} upper bound",
+    "inspector.motion.flowColorRuleColor": "Rule {index} color",
+    "inspector.motion.removeFlowColorRule": "Remove color rule {index}",
+    "inspector.motion.flowColorDirectHint": "No rules configured. Reads #rrggbb color strings directly from the selected field.",
     "inspector.motion.remove": "Remove",
     "inspector.motion.preview": "Preview",
     "inspector.motion.previewAll": "Preview all",
@@ -2163,7 +2674,9 @@ export const NODE_MOTION_INSPECTOR_MESSAGES = {
     "inspector.motion.target-unresolved": "The GLB target could not be resolved for preview.",
     "inspector.motion.target-not-transformable": "The GLB target cannot be transformed independently.",
     "inspector.motion.material-unsupported": "This object has no compatible mesh material for the selected material transition.",
+    "inspector.motion.mesh-unsupported": "This object has no mesh geometry available for this visual effect.",
     "inspector.motion.path-missing": "The referenced path motion is missing. Add a path motion on this object or choose another path.",
+    "inspector.motion.flow-missing": "The referenced flow indicator is missing. Add a flow indicator on this object or choose another one.",
     "inspector.motion.target-missing": "The referenced target object is currently unavailable. Restore it or choose another target.",
     "inspector.motion.clip-missing": "The referenced GLB animation clip is unavailable in the current model. Restore the asset or choose another clip.",
     "inspector.motion.part-missing": "One or more explode parts are currently unavailable or cannot be transformed independently. Restore or replace them.",
@@ -2193,6 +2706,9 @@ export const NODE_MOTION_INSPECTOR_MESSAGES = {
     "inspector.motion.invalidStagger": "Enter a finite stagger interval of zero or greater.",
     "inspector.motion.invalidPartDirection": "Enter a nonzero 3D direction vector for the part.",
     "inspector.motion.invalidPartDistance": "Enter a finite distance of zero or greater.",
+    "inspector.motion.invalidBandLength": "Enter a band length percentage greater than 0 and up to 100.",
+    "inspector.motion.invalidScanSpeed": "Enter a finite scan speed greater than zero.",
+    "inspector.motion.invalidFlowSpeed": "Enter a finite flow speed of zero or greater.",
     "inspector.motion.invalidDataRange": "Enter a finite input range where min and max differ.",
     "inspector.motion.invalidDataOutput": "Enter a finite output bound.",
     "inspector.motion.invalidDataValue": "Enter a valid comparison value for the selected field.",
@@ -2235,6 +2751,13 @@ export const NODE_MOTION_INSPECTOR_MESSAGES = {
     "inspector.field.motion.repetitions.label": "Loop count (0 = infinite)",
     "inspector.field.motion.explodeAction.label": "Action",
     "inspector.field.motion.stagger.label": "Part stagger (s)",
+    "inspector.field.motion.scanDirection.label": "Scan direction",
+    "inspector.field.motion.bandLength.label": "Band length (%)",
+    "inspector.field.motion.scanSpeed.label": "Scan speed (cycles/s)",
+    "inspector.field.motion.flowShape.label": "Flow shape",
+    "inspector.field.motion.flowDirection.label": "Flow direction",
+    "inspector.field.motion.flowSpeed.label": "Flow speed (cycles/s)",
+    "inspector.field.motion.flowMotion.label": "Target flow indicator",
     "inspector.field.motion.playbackMode.label": "Playback",
     "inspector.field.motion.delay.label": "Start delay (s)",
     "inspector.field.motion.endBehavior.label": "End behavior",
@@ -2262,7 +2785,17 @@ export const NODE_MOTION_INSPECTOR_MESSAGES = {
     "inspector.option.motion.kind.look-at.label": "Look at target",
     "inspector.option.motion.kind.glb-clip.label": "GLB animation clip",
     "inspector.option.motion.kind.explode.label": "Explode & reassemble",
+    "inspector.option.motion.kind.scan-light.label": "Surface scan light",
+    "inspector.option.motion.kind.flow-indicator.label": "Flow indicator",
     "inspector.option.motion.kind.data-mapping.label": "Real-time mapping",
+    "inspector.option.motion.scanDirection.forward.label": "Forward (+)",
+    "inspector.option.motion.scanDirection.reverse.label": "Reverse (-)",
+    "inspector.option.motion.flowShape.linear-plane.label": "Linear plane",
+    "inspector.option.motion.flowShape.linear-cylinder.label": "Linear cylinder",
+    "inspector.option.motion.flowShape.circular-cylinder.label": "Circular cylinder",
+    "inspector.option.motion.flowDirection.forward.label": "Forward (+)",
+    "inspector.option.motion.flowDirection.reverse.label": "Reverse (-)",
+    "inspector.option.motion.flowMotion.auto.label": "First flow indicator on this object",
     "inspector.option.motion.explodeAction.toggle.label": "Explode / reassemble toggle",
     "inspector.option.motion.explodeAction.explode.label": "Explode only",
     "inspector.option.motion.explodeAction.reassemble.label": "Reassemble only",
@@ -2282,6 +2815,8 @@ export const NODE_MOTION_INSPECTOR_MESSAGES = {
     "inspector.option.motion.dataMappingProperty.rotation.label": "Rotation angle (°)",
     "inspector.option.motion.dataMappingProperty.position.label": "Position offset (units)",
     "inspector.option.motion.dataMappingProperty.path-progress.label": "Path progress (%)",
+    "inspector.option.motion.dataMappingProperty.flow-speed.label": "Flow speed (cycles/s)",
+    "inspector.option.motion.dataMappingProperty.flow-color.label": "Flow color",
     "inspector.option.motion.pathTimingMode.duration.label": "By duration",
     "inspector.option.motion.pathTimingMode.speed.label": "By speed",
     "inspector.option.motion.forwardAxis.+z.label": "+Z",
@@ -2327,6 +2862,7 @@ export const NODE_MOTION_INSPECTOR_MESSAGES = {
     "problem.dataConfigProblem.configMotionTargetMissing.detail": "Motion on node {nodeId} references target {targetNodeId}, which is currently unavailable.",
     "problem.dataConfigProblem.configMotionClipMissing.detail": "Motion on node {nodeId} references GLB animation clip {clipRef}, which is not available in the current asset.",
     "problem.dataConfigProblem.configMotionPartMissing.detail": "Explode motion on node {nodeId} references part {partNodeId}, which is currently unavailable.",
+    "problem.dataConfigProblem.configMotionFlowMissing.detail": "Flow mapping on node {nodeId} requires a configured flow indicator ({flowMotionId}).",
     "problem.motionGlbClip.missing.title": "GLB animation clip is unavailable",
     "problem.motionGlbClip.missing.detail": "Motion on node {nodeId} references GLB animation clip {clipRef}, which is not available in the loaded asset.",
     "problem.motionExplodePart.unresolved.title": "Explode part could not be resolved",
@@ -2347,6 +2883,8 @@ export const NODE_MOTION_INSPECTOR_MESSAGES = {
     "inspector.motion.addLookAt": "添加朝向目标",
     "inspector.motion.addGlbClip": "添加 GLB 动画片段",
     "inspector.motion.addExplode": "添加部件展开与复原",
+    "inspector.motion.addScanLight": "添加表面扫光",
+    "inspector.motion.addFlowIndicator": "添加流向指示",
     "inspector.motion.addDataMapping": "添加实时映射",
     "inspector.motion.spin": "持续自转",
     "inspector.motion.pingPong": "往返移动",
@@ -2359,6 +2897,8 @@ export const NODE_MOTION_INSPECTOR_MESSAGES = {
     "inspector.motion.lookAt": "朝向目标",
     "inspector.motion.glbClip": "GLB 动画片段",
     "inspector.motion.explode": "部件展开与复原",
+    "inspector.motion.scanLight": "表面扫光",
+    "inspector.motion.flowIndicator": "流向指示",
     "inspector.motion.dataMapping": "实时映射",
     "inspector.motion.waypoints": "路径点",
     "inspector.motion.addWaypoint": "添加路径点",
@@ -2372,6 +2912,14 @@ export const NODE_MOTION_INSPECTOR_MESSAGES = {
     "inspector.motion.removeExplodePart": "移除部件 {index}",
     "inspector.motion.explodePartUnavailable": "部件不可用",
     "inspector.motion.explodePartNotTransformable": "无法独立变换",
+    "inspector.motion.flowColorRules": "颜色规则",
+    "inspector.motion.addFlowColorRule": "添加颜色规则",
+    "inspector.motion.flowColorRuleOperator": "规则 {index} 条件",
+    "inspector.motion.flowColorRuleValue": "规则 {index} 阈值",
+    "inspector.motion.flowColorRuleMax": "规则 {index} 区间上限",
+    "inspector.motion.flowColorRuleColor": "规则 {index} 颜色",
+    "inspector.motion.removeFlowColorRule": "移除颜色规则 {index}",
+    "inspector.motion.flowColorDirectHint": "未配置规则时，直接读取所选字段的 #rrggbb 颜色值。",
     "inspector.motion.remove": "移除",
     "inspector.motion.preview": "预览",
     "inspector.motion.previewAll": "预览全部",
@@ -2383,7 +2931,9 @@ export const NODE_MOTION_INSPECTOR_MESSAGES = {
     "inspector.motion.target-unresolved": "无法解析 GLB 子节点，暂时无法预览。",
     "inspector.motion.target-not-transformable": "此 GLB 子节点无法独立变换。",
     "inspector.motion.material-unsupported": "该对象没有支持当前材质过渡的网格材质。",
+    "inspector.motion.mesh-unsupported": "该对象没有可用于此视觉效果的网格几何。",
     "inspector.motion.path-missing": "引用的路径动效缺失，请先为该对象添加沿路径移动或重新选择路径。",
+    "inspector.motion.flow-missing": "引用的流向指示缺失，请先为该对象添加流向指示或重新选择目标。",
     "inspector.motion.target-missing": "引用的目标对象暂时不可用，请恢复该对象或重新选择目标。",
     "inspector.motion.clip-missing": "引用的 GLB 动画片段在当前模型中不可用，请恢复资源或重新选择片段。",
     "inspector.motion.part-missing": "有一个或多个展开部件暂时无法解析或无法独立变换，请恢复或重新选择部件。",
@@ -2413,6 +2963,9 @@ export const NODE_MOTION_INSPECTOR_MESSAGES = {
     "inspector.motion.invalidStagger": "请输入有限且大于等于零的部件间隔。",
     "inspector.motion.invalidPartDirection": "请输入非零的三维展开方向向量。",
     "inspector.motion.invalidPartDistance": "请输入有限且大于等于零的展开距离。",
+    "inspector.motion.invalidBandLength": "请输入大于 0 且不超过 100 的光带长度百分比。",
+    "inspector.motion.invalidScanSpeed": "请输入有限且大于零的扫光速度。",
+    "inspector.motion.invalidFlowSpeed": "请输入有限且大于等于零的流动速度。",
     "inspector.motion.invalidDataRange": "请输入有限的输入范围，且最小值与最大值不能相等。",
     "inspector.motion.invalidDataOutput": "请输入有限的输出范围值。",
     "inspector.motion.invalidDataValue": "请输入与所选字段类型匹配的比较值。",
@@ -2455,6 +3008,13 @@ export const NODE_MOTION_INSPECTOR_MESSAGES = {
     "inspector.field.motion.repetitions.label": "循环次数 (0 为无限)",
     "inspector.field.motion.explodeAction.label": "动作方式",
     "inspector.field.motion.stagger.label": "部件间隔 (秒)",
+    "inspector.field.motion.scanDirection.label": "扫光方向",
+    "inspector.field.motion.bandLength.label": "光带长度 (%)",
+    "inspector.field.motion.scanSpeed.label": "扫光速度 (周/秒)",
+    "inspector.field.motion.flowShape.label": "指示形态",
+    "inspector.field.motion.flowDirection.label": "流动方向",
+    "inspector.field.motion.flowSpeed.label": "流动速度 (周/秒)",
+    "inspector.field.motion.flowMotion.label": "目标流向指示",
     "inspector.field.motion.playbackMode.label": "播放方式",
     "inspector.field.motion.delay.label": "启动延迟 (秒)",
     "inspector.field.motion.endBehavior.label": "末帧行为",
@@ -2482,7 +3042,17 @@ export const NODE_MOTION_INSPECTOR_MESSAGES = {
     "inspector.option.motion.kind.look-at.label": "朝向目标",
     "inspector.option.motion.kind.glb-clip.label": "GLB 动画片段",
     "inspector.option.motion.kind.explode.label": "部件展开与复原",
+    "inspector.option.motion.kind.scan-light.label": "表面扫光",
+    "inspector.option.motion.kind.flow-indicator.label": "流向指示",
     "inspector.option.motion.kind.data-mapping.label": "实时映射",
+    "inspector.option.motion.scanDirection.forward.label": "正向 (+)",
+    "inspector.option.motion.scanDirection.reverse.label": "反向 (-)",
+    "inspector.option.motion.flowShape.linear-plane.label": "平面直线",
+    "inspector.option.motion.flowShape.linear-cylinder.label": "圆柱直线",
+    "inspector.option.motion.flowShape.circular-cylinder.label": "圆柱环向",
+    "inspector.option.motion.flowDirection.forward.label": "正向 (+)",
+    "inspector.option.motion.flowDirection.reverse.label": "反向 (-)",
+    "inspector.option.motion.flowMotion.auto.label": "当前对象首个流向指示",
     "inspector.option.motion.explodeAction.toggle.label": "展开与复原切换",
     "inspector.option.motion.explodeAction.explode.label": "仅展开",
     "inspector.option.motion.explodeAction.reassemble.label": "仅复原",
@@ -2502,6 +3072,8 @@ export const NODE_MOTION_INSPECTOR_MESSAGES = {
     "inspector.option.motion.dataMappingProperty.rotation.label": "旋转角度 (°)",
     "inspector.option.motion.dataMappingProperty.position.label": "位置偏移 (场景单位)",
     "inspector.option.motion.dataMappingProperty.path-progress.label": "路径进度 (%)",
+    "inspector.option.motion.dataMappingProperty.flow-speed.label": "流动速度 (周/秒)",
+    "inspector.option.motion.dataMappingProperty.flow-color.label": "流动颜色",
     "inspector.option.motion.pathTimingMode.duration.label": "按时长",
     "inspector.option.motion.pathTimingMode.speed.label": "按速度",
     "inspector.option.motion.forwardAxis.+z.label": "+Z",
@@ -2547,6 +3119,7 @@ export const NODE_MOTION_INSPECTOR_MESSAGES = {
     "problem.dataConfigProblem.configMotionTargetMissing.detail": "节点 {nodeId} 的动效引用了暂时不可用的目标对象 {targetNodeId}。",
     "problem.dataConfigProblem.configMotionClipMissing.detail": "节点 {nodeId} 的动效引用了 GLB 动画片段 {clipRef}，但当前资源中不存在该片段。",
     "problem.dataConfigProblem.configMotionPartMissing.detail": "节点 {nodeId} 的部件展开动效引用了暂时不可用的部件 {partNodeId}。",
+    "problem.dataConfigProblem.configMotionFlowMissing.detail": "节点 {nodeId} 的流向映射缺少可用的流向指示 ({flowMotionId})。",
     "problem.motionGlbClip.missing.title": "GLB 动画片段不可用",
     "problem.motionGlbClip.missing.detail": "节点 {nodeId} 的动效引用了 GLB 动画片段 {clipRef}，但当前加载的资源中不存在该片段。",
     "problem.motionExplodePart.unresolved.title": "展开部件无法解析",

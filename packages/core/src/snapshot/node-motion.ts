@@ -1,5 +1,5 @@
 import { getGlbImportManifestFromMetadata } from "../assets/import-pipeline";
-import { matchesDataComparison } from "../data-sources/color-rules";
+import { matchesDataComparison, normalizeDataColorHex } from "../data-sources/color-rules";
 import type { DataParameterValue } from "../data-sources/types";
 import { isPlainRecord } from "./json";
 import { isColorString, isFiniteNumber, isFiniteRange, isVector } from "./primitives";
@@ -46,9 +46,34 @@ export const NODE_MOTION_DATA_OPERATORS = ["gt", "gte", "lt", "lte", "eq", "ne",
 
 export type NodeMotionDataOperator = (typeof NODE_MOTION_DATA_OPERATORS)[number];
 
-export const NODE_MOTION_DATA_MAPPING_PROPERTIES = ["rotation", "position", "path-progress"] as const;
+export const NODE_MOTION_DATA_MAPPING_PROPERTIES = [
+  "rotation",
+  "position",
+  "path-progress",
+  "flow-speed",
+  "flow-color"
+] as const;
 
 export type NodeMotionDataMappingProperty = (typeof NODE_MOTION_DATA_MAPPING_PROPERTIES)[number];
+
+export const NODE_MOTION_SCAN_DIRECTIONS = ["forward", "reverse"] as const;
+
+export type NodeMotionScanDirection = (typeof NODE_MOTION_SCAN_DIRECTIONS)[number];
+
+export const NODE_MOTION_FLOW_SHAPES = ["linear-plane", "linear-cylinder", "circular-cylinder"] as const;
+
+export type NodeMotionFlowShape = (typeof NODE_MOTION_FLOW_SHAPES)[number];
+
+export const NODE_MOTION_FLOW_DIRECTIONS = ["forward", "reverse"] as const;
+
+export type NodeMotionFlowDirection = (typeof NODE_MOTION_FLOW_DIRECTIONS)[number];
+
+export interface NodeMotionColorRule {
+  operator: NodeMotionDataOperator;
+  value: DataParameterValue;
+  max?: number;
+  color: string;
+}
 
 export const NODE_MOTION_PATH_TIMING_MODES = ["duration", "speed"] as const;
 
@@ -129,6 +154,8 @@ export const NODE_MOTION_KINDS = [
   "look-at",
   "glb-clip",
   "explode",
+  "scan-light",
+  "flow-indicator",
   "data-mapping"
 ] as const;
 
@@ -142,7 +169,11 @@ export type NodeMotionPropertyChannel =
   | "material.highlight"
   | "material.opacity"
   | "glb-clip"
-  | "explode";
+  | "explode"
+  | "scan-light"
+  | "flow-indicator"
+  | "flow-speed"
+  | "flow-color";
 
 export interface ContinuousSpinMotion {
   id?: string;
@@ -292,20 +323,55 @@ export interface ExplodeFrameEvaluation {
   resetToBase: boolean;
 }
 
-export interface DataMappingMotion {
+export interface ScanLightMotion {
+  id?: string;
+  kind: "scan-light";
+  axis: NodeMotionAxis;
+  direction: NodeMotionScanDirection;
+  color: string;
+  bandLength: number;
+  speed: number;
+  trigger?: NodeMotionTrigger;
+}
+
+export interface FlowIndicatorMotion {
+  id?: string;
+  kind: "flow-indicator";
+  shape: NodeMotionFlowShape;
+  axis: NodeMotionAxis;
+  direction: NodeMotionFlowDirection;
+  color: string;
+  speed: number;
+  trigger?: NodeMotionTrigger;
+}
+
+export interface NumericDataMappingMotion {
   id?: string;
   kind: "data-mapping";
   sourceNodeId?: string;
   propertyKey: string;
-  property: NodeMotionDataMappingProperty;
+  property: "rotation" | "position" | "path-progress" | "flow-speed";
   axis?: NodeMotionAxis;
   pathMotionId?: string;
+  flowMotionId?: string;
   inputMin: number;
   inputMax: number;
   outputMin: number;
   outputMax: number;
   clamp?: boolean;
 }
+
+export interface FlowColorDataMappingMotion {
+  id?: string;
+  kind: "data-mapping";
+  sourceNodeId?: string;
+  propertyKey: string;
+  property: "flow-color";
+  flowMotionId?: string;
+  colorRules?: NodeMotionColorRule[];
+}
+
+export type DataMappingMotion = NumericDataMappingMotion | FlowColorDataMappingMotion;
 
 export type BoundedNodeMotion =
   | FixedRotationMotion
@@ -321,6 +387,8 @@ export type TriggerableNodeMotion =
   | LookAtMotion
   | GlbClipMotion
   | ExplodeMotion
+  | ScanLightMotion
+  | FlowIndicatorMotion
   | BoundedNodeMotion;
 
 export type NodeMotion =
@@ -435,7 +503,27 @@ export const DEFAULT_EXPLODE_MOTION: Readonly<ExplodeMotion> = Object.freeze<Exp
   easing: "ease-in-out"
 });
 
-export const DEFAULT_DATA_MAPPING_MOTION: Readonly<DataMappingMotion> = Object.freeze({
+export const DEFAULT_SCAN_LIGHT_MOTION: Readonly<ScanLightMotion> = Object.freeze<ScanLightMotion>({
+  kind: "scan-light",
+  axis: "y",
+  direction: "forward",
+  color: "#38bdf8",
+  bandLength: 0.25,
+  speed: 0.5,
+  trigger: { kind: "scene-load" }
+});
+
+export const DEFAULT_FLOW_INDICATOR_MOTION: Readonly<FlowIndicatorMotion> = Object.freeze<FlowIndicatorMotion>({
+  kind: "flow-indicator",
+  shape: "linear-plane",
+  axis: "x",
+  direction: "forward",
+  color: "#22c55e",
+  speed: 1,
+  trigger: { kind: "scene-load" }
+});
+
+export const DEFAULT_DATA_MAPPING_MOTION: Readonly<NumericDataMappingMotion> = Object.freeze({
   kind: "data-mapping",
   propertyKey: "",
   property: "rotation",
@@ -506,6 +594,18 @@ export function createDefaultNodeMotion(kind: NodeMotionKind): NodeMotion {
       parts: []
     };
   }
+  if (kind === "scan-light") {
+    return {
+      ...DEFAULT_SCAN_LIGHT_MOTION,
+      trigger: { kind: "scene-load" }
+    };
+  }
+  if (kind === "flow-indicator") {
+    return {
+      ...DEFAULT_FLOW_INDICATOR_MOTION,
+      trigger: { kind: "scene-load" }
+    };
+  }
   if (kind === "data-mapping") return { ...DEFAULT_DATA_MAPPING_MOTION };
   return { ...DEFAULT_CONTINUOUS_SPIN_MOTION };
 }
@@ -533,6 +633,32 @@ export function supportsNodeGlbClipMotion(node: SceneNode | undefined): boolean 
 
 export function supportsNodeExplodeMotion(node: SceneNode | undefined): boolean {
   return isRenderableMotionNode(node);
+}
+
+export function supportsNodeScanLightMotion(node: SceneNode | undefined): boolean {
+  return isRenderableMotionNode(node);
+}
+
+export function supportsNodeFlowIndicatorMotion(node: SceneNode | undefined): boolean {
+  return isRenderableMotionNode(node);
+}
+
+export function isScanLightMotion(motion: NodeMotion): motion is ScanLightMotion {
+  return motion.kind === "scan-light";
+}
+
+export function isFlowIndicatorMotion(motion: NodeMotion): motion is FlowIndicatorMotion {
+  return motion.kind === "flow-indicator";
+}
+
+export function isFlowColorDataMappingMotion(motion: NodeMotion): motion is FlowColorDataMappingMotion {
+  return motion.kind === "data-mapping" && motion.property === "flow-color";
+}
+
+export function isFlowDataMappingProperty(
+  property: NodeMotionDataMappingProperty
+): property is "flow-speed" | "flow-color" {
+  return property === "flow-speed" || property === "flow-color";
 }
 
 export function supportsNodeMotionExplodePart(node: SceneNode | undefined): boolean {
@@ -565,6 +691,8 @@ export function supportsNodeMotionKind(node: SceneNode | undefined, kind: NodeMo
   if (kind === "scale") return supportsNodeScaleMotion(node);
   if (kind === "glb-clip") return supportsNodeGlbClipMotion(node);
   if (kind === "explode") return supportsNodeExplodeMotion(node);
+  if (kind === "scan-light") return supportsNodeScanLightMotion(node);
+  if (kind === "flow-indicator") return supportsNodeFlowIndicatorMotion(node);
   return true;
 }
 
@@ -718,6 +846,26 @@ export function resolveNodeMotionPathTarget(
   return pathMotions[0] ?? null;
 }
 
+export function resolveNodeMotionFlowTarget(
+  node: SceneNode | undefined,
+  flowMotionId?: string
+): { motion: FlowIndicatorMotion; motionIndex: number } | null {
+  const motions = getNodeMotions(node);
+  let first: { motion: FlowIndicatorMotion; motionIndex: number } | null = null;
+  for (let motionIndex = 0; motionIndex < motions.length; motionIndex += 1) {
+    const entry = motions[motionIndex]!;
+    if (entry.kind !== "flow-indicator") continue;
+    if (flowMotionId !== undefined) {
+      if (entry.id === flowMotionId) {
+        return { motion: entry, motionIndex };
+      }
+    } else if (!first) {
+      first = { motion: entry, motionIndex };
+    }
+  }
+  return flowMotionId !== undefined ? null : first;
+}
+
 export function getNodeMotionPropertyChannel(motion: NodeMotion): NodeMotionPropertyChannel {
   switch (motion.kind) {
     case "continuous-spin":
@@ -737,8 +885,13 @@ export function getNodeMotionPropertyChannel(motion: NodeMotion): NodeMotionProp
       return "glb-clip";
     case "explode":
       return "explode";
+    case "scan-light":
+      return "scan-light";
+    case "flow-indicator":
+      return "flow-indicator";
     case "data-mapping":
-      return motion.property === "path-progress" ? "position" : motion.property;
+      if (motion.property === "path-progress") return "position";
+      return motion.property;
   }
 }
 
@@ -932,7 +1085,7 @@ export function evaluateNodeMotionDataCondition(
 }
 
 export function evaluateNodeMotionDataMapping(
-  motion: Pick<DataMappingMotion, "inputMin" | "inputMax" | "outputMin" | "outputMax" | "clamp">,
+  motion: Pick<NumericDataMappingMotion, "inputMin" | "inputMax" | "outputMin" | "outputMax" | "clamp">,
   value: number
 ): number {
   const span = motion.inputMax - motion.inputMin;
@@ -940,6 +1093,52 @@ export function evaluateNodeMotionDataMapping(
   const rawT = (value - motion.inputMin) / span;
   const t = motion.clamp === false ? rawT : Math.min(Math.max(rawT, 0), 1);
   return motion.outputMin + (motion.outputMax - motion.outputMin) * t;
+}
+
+export function evaluateNodeMotionFlowColorMapping(
+  motion: Pick<FlowColorDataMappingMotion, "colorRules">,
+  value: DataParameterValue | null | undefined
+): string | null {
+  if (value === null || value === undefined) return null;
+  const rules = motion.colorRules;
+  if (rules && rules.length > 0) {
+    for (const rule of rules) {
+      if (matchesDataComparison(rule.operator, rule.value, rule.max, value)) {
+        return rule.color;
+      }
+    }
+    return null;
+  }
+  return normalizeDataColorHex(value);
+}
+
+export function evaluateScanLightBandCenter(
+  elapsedMs: number,
+  speed: number,
+  bandLength: number,
+  direction: NodeMotionScanDirection
+): number {
+  const safeElapsedSeconds = Math.max(0, Number.isFinite(elapsedMs) ? elapsedMs : 0) / 1000;
+  const safeSpeed = Number.isFinite(speed) && speed > 0 ? speed : 0;
+  const safeBand = Number.isFinite(bandLength) && bandLength > 0 ? Math.min(bandLength, 1) : 0.25;
+  const halfBand = safeBand * 0.5;
+  const travel = 1 + safeBand;
+  const cycle = (safeElapsedSeconds * safeSpeed) % 1;
+  return direction === "reverse"
+    ? (1 + halfBand) - cycle * travel
+    : -halfBand + cycle * travel;
+}
+
+export function evaluateFlowIndicatorPhaseDelta(
+  dtSeconds: number,
+  speed: number,
+  direction: NodeMotionFlowDirection
+): number {
+  if (!Number.isFinite(dtSeconds) || dtSeconds <= 0 || !Number.isFinite(speed) || speed === 0) {
+    return 0;
+  }
+  const sign = direction === "reverse" ? -1 : 1;
+  return dtSeconds * speed * sign;
 }
 
 export function getNodeMotions(node: SceneNode | undefined): readonly NodeMotion[] {
@@ -976,10 +1175,19 @@ function cloneNodeMotionTrigger(trigger: NodeMotionTrigger): NodeMotionTrigger {
 export function resolveNodeMotionTrigger(motion: NodeMotion): NodeMotionTrigger {
   if (motion.kind === "data-mapping") return { ...DEFAULT_NODE_MOTION_TRIGGER };
   if (motion.trigger) return cloneNodeMotionTrigger(motion.trigger);
-  if (isTargetConstraintMotion(motion)) {
+  if (isTargetConstraintMotion(motion) || motion.kind === "scan-light" || motion.kind === "flow-indicator") {
     return { kind: "scene-load" };
   }
   return { ...DEFAULT_NODE_MOTION_TRIGGER };
+}
+
+function cloneColorRules(rules: readonly NodeMotionColorRule[]): NodeMotionColorRule[] {
+  return rules.map((rule) => ({
+    operator: rule.operator,
+    value: rule.value,
+    ...(rule.max !== undefined ? { max: rule.max } : {}),
+    color: rule.color
+  }));
 }
 
 function clonePathWaypoints(waypoints: readonly PathWaypoint[]): PathWaypoint[] {
@@ -996,6 +1204,12 @@ function cloneExplodeParts(parts: readonly ExplodeMotionPart[]): ExplodeMotionPa
 
 export function cloneNodeMotion(motion: NodeMotion): NodeMotion {
   if (motion.kind === "data-mapping") {
+    if (motion.property === "flow-color") {
+      return {
+        ...motion,
+        ...(motion.colorRules !== undefined ? { colorRules: cloneColorRules(motion.colorRules) } : {})
+      };
+    }
     return { ...motion };
   }
   const trigger = motion.trigger ? cloneNodeMotionTrigger(motion.trigger) : undefined;
@@ -1155,6 +1369,48 @@ export function isNodeMotionDataOperator(value: unknown): value is NodeMotionDat
 
 export function isNodeMotionDataMappingProperty(value: unknown): value is NodeMotionDataMappingProperty {
   return NODE_MOTION_DATA_MAPPING_PROPERTIES.some((property) => property === value);
+}
+
+export function isNodeMotionScanDirection(value: unknown): value is NodeMotionScanDirection {
+  return NODE_MOTION_SCAN_DIRECTIONS.some((direction) => direction === value);
+}
+
+export function isNodeMotionScanBandLength(value: unknown): value is number {
+  return typeof value === "number" && Number.isFinite(value) && value > 0 && value <= 1;
+}
+
+export function isNodeMotionScanSpeed(value: unknown): value is number {
+  return typeof value === "number" && Number.isFinite(value) && value > 0;
+}
+
+export function isNodeMotionFlowShape(value: unknown): value is NodeMotionFlowShape {
+  return NODE_MOTION_FLOW_SHAPES.some((shape) => shape === value);
+}
+
+export function isNodeMotionFlowDirection(value: unknown): value is NodeMotionFlowDirection {
+  return NODE_MOTION_FLOW_DIRECTIONS.some((direction) => direction === value);
+}
+
+export function isNodeMotionFlowSpeed(value: unknown): value is number {
+  return typeof value === "number" && Number.isFinite(value) && value >= 0;
+}
+
+export function isNodeMotionColorRule(value: unknown): value is NodeMotionColorRule {
+  if (!isPlainRecord(value)) return false;
+  if (!hasOnlyKeys(value, ["operator", "value", "max", "color"])) return false;
+  if (!isNodeMotionDataOperator(value.operator) || !isColorString(value.color)) return false;
+  if (value.operator === "between") {
+    return isFiniteNumber(value.value) && isFiniteNumber(value.max) && value.value <= value.max;
+  }
+  if ("max" in value) return false;
+  if (!isNumericOnlyDataOperator(value.operator)) {
+    return isValidDataConditionValue(value.value);
+  }
+  return isFiniteNumber(value.value);
+}
+
+export function isNodeMotionColorRuleList(value: unknown): value is NodeMotionColorRule[] {
+  return Array.isArray(value) && value.every(isNodeMotionColorRule);
 }
 
 export function isNodeMotionPathTimingMode(value: unknown): value is NodeMotionPathTimingMode {
@@ -1639,10 +1895,23 @@ export function isNodeMotion(value: unknown): value is NodeMotion {
     if ("sourceNodeId" in value && (typeof value.sourceNodeId !== "string" || value.sourceNodeId.trim().length === 0)) {
       return false;
     }
-    if ("clamp" in value && typeof value.clamp !== "boolean") return false;
     if (!isValidNodeMotionDataPropertyKey(value.propertyKey) || !isNodeMotionDataMappingProperty(value.property)) {
       return false;
     }
+    if (value.property === "flow-color") {
+      if ("flowMotionId" in value && !isNodeMotionId(value.flowMotionId)) return false;
+      if ("colorRules" in value && !isNodeMotionColorRuleList(value.colorRules)) return false;
+      return hasOnlyKeys(value, [
+        "id",
+        "kind",
+        "sourceNodeId",
+        "propertyKey",
+        "property",
+        "flowMotionId",
+        "colorRules"
+      ]);
+    }
+    if ("clamp" in value && typeof value.clamp !== "boolean") return false;
     if (
       !isFiniteNumber(value.inputMin) ||
       !isFiniteNumber(value.inputMax) ||
@@ -1653,7 +1922,7 @@ export function isNodeMotion(value: unknown): value is NodeMotion {
       return false;
     }
     if (value.property === "path-progress") {
-      if ("axis" in value) return false;
+      if ("axis" in value || "flowMotionId" in value) return false;
       if ("pathMotionId" in value && !isNodeMotionId(value.pathMotionId)) return false;
       return hasOnlyKeys(value, [
         "id",
@@ -1669,7 +1938,24 @@ export function isNodeMotion(value: unknown): value is NodeMotion {
         "clamp"
       ]);
     }
-    if ("pathMotionId" in value) return false;
+    if (value.property === "flow-speed") {
+      if ("axis" in value || "pathMotionId" in value) return false;
+      if ("flowMotionId" in value && !isNodeMotionId(value.flowMotionId)) return false;
+      return hasOnlyKeys(value, [
+        "id",
+        "kind",
+        "sourceNodeId",
+        "propertyKey",
+        "property",
+        "flowMotionId",
+        "inputMin",
+        "inputMax",
+        "outputMin",
+        "outputMax",
+        "clamp"
+      ]);
+    }
+    if ("pathMotionId" in value || "flowMotionId" in value) return false;
     return isNodeMotionAxis(value.axis) &&
       hasOnlyKeys(value, [
         "id",
@@ -1686,6 +1972,22 @@ export function isNodeMotion(value: unknown): value is NodeMotion {
       ]);
   }
   if ("trigger" in value && !isNodeMotionTrigger(value.trigger)) return false;
+  if (value.kind === "scan-light") {
+    return isNodeMotionAxis(value.axis) &&
+      isNodeMotionScanDirection(value.direction) &&
+      isColorString(value.color) &&
+      isNodeMotionScanBandLength(value.bandLength) &&
+      isNodeMotionScanSpeed(value.speed) &&
+      hasOnlyKeys(value, ["id", "kind", "axis", "direction", "color", "bandLength", "speed", "trigger"]);
+  }
+  if (value.kind === "flow-indicator") {
+    return isNodeMotionFlowShape(value.shape) &&
+      isNodeMotionAxis(value.axis) &&
+      isNodeMotionFlowDirection(value.direction) &&
+      isColorString(value.color) &&
+      isNodeMotionFlowSpeed(value.speed) &&
+      hasOnlyKeys(value, ["id", "kind", "shape", "axis", "direction", "color", "speed", "trigger"]);
+  }
   if (value.kind === "follow") {
     if ("targetNodeId" in value && (typeof value.targetNodeId !== "string" || value.targetNodeId.trim().length === 0)) {
       return false;
@@ -1882,15 +2184,35 @@ function areExplodePartsEqual(left: readonly ExplodeMotionPart[], right: readonl
   });
 }
 
+function areColorRulesEqual(
+  left: readonly NodeMotionColorRule[] | undefined,
+  right: readonly NodeMotionColorRule[] | undefined
+): boolean {
+  if (left === undefined || right === undefined) return left === right;
+  if (left.length !== right.length) return false;
+  return left.every((rule, index) => {
+    const other = right[index]!;
+    return rule.operator === other.operator &&
+      rule.value === other.value &&
+      rule.max === other.max &&
+      rule.color === other.color;
+  });
+}
+
 export function areNodeMotionsEqual(left: NodeMotion | undefined, right: NodeMotion | undefined): boolean {
   if (!left || !right || left.kind !== right.kind || left.id !== right.id) return false;
   if (left.kind === "data-mapping") {
-    return right.kind === "data-mapping" &&
-      left.sourceNodeId === right.sourceNodeId &&
-      left.propertyKey === right.propertyKey &&
-      left.property === right.property &&
+    if (right.kind !== "data-mapping" || left.property !== right.property) return false;
+    if (left.sourceNodeId !== right.sourceNodeId || left.propertyKey !== right.propertyKey) return false;
+    if (left.property === "flow-color") {
+      return right.property === "flow-color" &&
+        left.flowMotionId === right.flowMotionId &&
+        areColorRulesEqual(left.colorRules, right.colorRules);
+    }
+    return right.property !== "flow-color" &&
       left.axis === right.axis &&
       left.pathMotionId === right.pathMotionId &&
+      left.flowMotionId === right.flowMotionId &&
       left.inputMin === right.inputMin &&
       left.inputMax === right.inputMax &&
       left.outputMin === right.outputMin &&
@@ -1899,6 +2221,22 @@ export function areNodeMotionsEqual(left: NodeMotion | undefined, right: NodeMot
   }
   if (right.kind === "data-mapping") return false;
   if (!areNodeMotionTriggersEqual(left.trigger, right.trigger)) return false;
+  if (left.kind === "scan-light") {
+    return right.kind === "scan-light" &&
+      left.axis === right.axis &&
+      left.direction === right.direction &&
+      left.color === right.color &&
+      left.bandLength === right.bandLength &&
+      left.speed === right.speed;
+  }
+  if (left.kind === "flow-indicator") {
+    return right.kind === "flow-indicator" &&
+      left.shape === right.shape &&
+      left.axis === right.axis &&
+      left.direction === right.direction &&
+      left.color === right.color &&
+      left.speed === right.speed;
+  }
   if (left.kind === "follow") {
     return right.kind === "follow" &&
       left.targetNodeId === right.targetNodeId &&
@@ -1969,6 +2307,8 @@ export function areNodeMotionsEqual(left: NodeMotion | undefined, right: NodeMot
     right.kind === "look-at" ||
     right.kind === "glb-clip" ||
     right.kind === "explode" ||
+    right.kind === "scan-light" ||
+    right.kind === "flow-indicator" ||
     right.kind === "path" ||
     right.kind === "material-transition" ||
     right.kind === "scale" ||

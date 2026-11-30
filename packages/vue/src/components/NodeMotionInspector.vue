@@ -110,6 +110,94 @@
             {{ i18n.t(item.invalidExplodePart.field === "direction" ? "inspector.motion.invalidPartDirection" : "inspector.motion.invalidPartDistance") }}
           </small>
         </div>
+        <div v-if="item.motion.kind === 'data-mapping' && item.motion.property === 'flow-color'" class="ek-motion-color-rules">
+          <div class="ek-motion-waypoints__header">
+            <span>{{ i18n.t("inspector.motion.flowColorRules") }}</span>
+            <button type="button" :disabled="playing" @click="addFlowColorRule(index)">
+              {{ i18n.t("inspector.motion.addFlowColorRule") }}
+            </button>
+          </div>
+          <small v-if="item.flowColorRules.length === 0" class="ek-motion-hint">
+            {{ i18n.t("inspector.motion.flowColorDirectHint") }}
+          </small>
+          <div v-for="(ruleItem, ruleIndex) in item.flowColorRules" :key="ruleIndex" class="ek-motion-color-rule">
+            <div class="ek-motion-color-rule__row">
+              <span class="ek-motion-waypoint-index">#{{ ruleIndex + 1 }}</span>
+              <InspectorSelect
+                :aria-label="i18n.t('inspector.motion.flowColorRuleOperator', { index: ruleIndex + 1 })"
+                :disabled="playing"
+                :value="ruleItem.rule.operator"
+                :i18n="i18n"
+                :options="ruleItem.operatorOptions"
+                :on-commit="(value) => commitFlowColorRule(index, ruleIndex, 'operator', value)"
+              />
+              <button
+                type="button"
+                :aria-label="i18n.t('inspector.motion.removeFlowColorRule', { index: ruleIndex + 1 })"
+                :disabled="playing"
+                @click="removeFlowColorRule(index, ruleIndex)"
+              >
+                ×
+              </button>
+            </div>
+            <div class="ek-motion-color-rule__params">
+              <InspectorSelect
+                v-if="ruleItem.valueKind === 'boolean'"
+                :aria-label="i18n.t('inspector.motion.flowColorRuleValue', { index: ruleIndex + 1 })"
+                :disabled="playing"
+                :value="String(Boolean(ruleItem.rule.value))"
+                :i18n="i18n"
+                :options="booleanOptions"
+                :on-commit="(value) => commitFlowColorRule(index, ruleIndex, 'value', value)"
+              />
+              <InspectorNumberInput
+                v-else-if="ruleItem.valueKind === 'number'"
+                :aria-label="i18n.t('inspector.motion.flowColorRuleValue', { index: ruleIndex + 1 })"
+                :aria-invalid="(item.invalidFlowColorRule?.ruleIndex === ruleIndex && item.invalidFlowColorRule.field === 'value') || undefined"
+                :aria-describedby="item.invalidFlowColorRule?.ruleIndex === ruleIndex && item.invalidFlowColorRule.field === 'value' ? `${problemId}-fcr-${index}` : undefined"
+                :disabled="playing"
+                :value="typeof ruleItem.rule.value === 'number' ? ruleItem.rule.value : 0"
+                :step="1"
+                :on-commit="(value) => commitFlowColorRule(index, ruleIndex, 'value', value)"
+                @cancel="clearInvalidFlowColorRule(index)"
+              />
+              <InspectorTextInput
+                v-else
+                :aria-label="i18n.t('inspector.motion.flowColorRuleValue', { index: ruleIndex + 1 })"
+                :aria-invalid="(item.invalidFlowColorRule?.ruleIndex === ruleIndex && item.invalidFlowColorRule.field === 'value') || undefined"
+                :aria-describedby="item.invalidFlowColorRule?.ruleIndex === ruleIndex && item.invalidFlowColorRule.field === 'value' ? `${problemId}-fcr-${index}` : undefined"
+                :disabled="playing"
+                :value="String(ruleItem.rule.value)"
+                :on-commit="(value) => commitFlowColorRule(index, ruleIndex, 'value', value)"
+                @cancel="clearInvalidFlowColorRule(index)"
+              />
+              <InspectorNumberInput
+                v-if="ruleItem.rule.operator === 'between'"
+                :aria-label="i18n.t('inspector.motion.flowColorRuleMax', { index: ruleIndex + 1 })"
+                :aria-invalid="(item.invalidFlowColorRule?.ruleIndex === ruleIndex && item.invalidFlowColorRule.field === 'max') || undefined"
+                :aria-describedby="item.invalidFlowColorRule?.ruleIndex === ruleIndex && item.invalidFlowColorRule.field === 'max' ? `${problemId}-fcr-${index}` : undefined"
+                :disabled="playing"
+                :value="ruleItem.rule.max ?? (typeof ruleItem.rule.value === 'number' ? ruleItem.rule.value : 0)"
+                :step="1"
+                :on-commit="(value) => commitFlowColorRule(index, ruleIndex, 'max', value)"
+                @cancel="clearInvalidFlowColorRule(index)"
+              />
+              <InspectorColorInput
+                :aria-label="i18n.t('inspector.motion.flowColorRuleColor', { index: ruleIndex + 1 })"
+                :aria-invalid="(item.invalidFlowColorRule?.ruleIndex === ruleIndex && item.invalidFlowColorRule.field === 'color') || undefined"
+                :aria-describedby="item.invalidFlowColorRule?.ruleIndex === ruleIndex && item.invalidFlowColorRule.field === 'color' ? `${problemId}-fcr-${index}` : undefined"
+                :disabled="playing"
+                :value="ruleItem.rule.color"
+                :i18n="i18n"
+                :on-commit="(value) => commitFlowColorRule(index, ruleIndex, 'color', value)"
+                @cancel="clearInvalidFlowColorRule(index)"
+              />
+            </div>
+          </div>
+          <small v-if="item.invalidFlowColorRule" :id="`${problemId}-fcr-${index}`" class="ek-inspector-field-problem" role="alert">
+            {{ i18n.t(item.invalidFlowColorRule.field === "color" ? "inspector.motion.invalidColor" : item.invalidFlowColorRule.field === "max" ? "inspector.motion.invalidDataMax" : "inspector.motion.invalidDataValue") }}
+          </small>
+        </div>
         <div class="ek-inspector-button-row">
           <button type="button" data-ek-discard-draft :disabled="!item.itemPlaying && (playing || item.itemState !== 'ready')"
             @click="item.itemPlaying ? runtime?.stopNodeMotionPreview?.() : runtime?.startNodeMotionPreview?.(nodeId, index)">
@@ -127,6 +215,9 @@
         </p>
         <p v-if="item.pathMissing" class="ek-inspector-warning" role="status">
           {{ i18n.t("inspector.motion.path-missing") }}
+        </p>
+        <p v-if="item.flowMissing" class="ek-inspector-warning" role="status">
+          {{ i18n.t("inspector.motion.flow-missing") }}
         </p>
         <p v-if="item.targetMissing" class="ek-inspector-warning" role="status">
           {{ i18n.t("inspector.motion.target-missing") }}
@@ -160,12 +251,14 @@
 <script setup lang="ts">
 import { computed, ref, useId, watch } from "vue";
 import {
-  addExplodeMotionPart, addPathMotionWaypoint, buildExplodePartOptions, buildNodeMotionFields, createNodeMotionForNode, getAvailableGlbAnimationClips, getAvailableNodeMotionKindActions, getExplodePartCandidates, getExplodePartStatusForInspector, getNodeMotionDataProblemKey, getNodeMotionFieldProblemKey, getNodeMotionPreviewStatusKey, getNodeMotions, getNodeMotionTitleKey, isExplodePartStatusBroken, isNodeMotionClipMissing, isNodeMotionExplodePartsMissing, isNodeMotionPathMissing, isNodeMotionTargetMissing, isNodeMotionTriggerTargetMissing, removeExplodeMotionPart, removePathMotionWaypoint, resolveNodeMotionPreviewStates, updateExplodeMotionPartDirection, updateExplodeMotionPartDistance, updateExplodeMotionPartNode, updateNodeMotionField, updatePathMotionWaypoint,
-  type Editor, type EditorRuntime, type NodeMotion, type NodeMotionFieldId, type NodeMotionKind, type NodeMotionPreviewState, type SceneSnapshot
+  addExplodeMotionPart, addFlowColorMappingRule, addPathMotionWaypoint, buildExplodePartOptions, buildNodeMotionFields, createNodeMotionForNode, getAvailableGlbAnimationClips, getAvailableNodeMotionKindActions, getExplodePartCandidates, getExplodePartStatusForInspector, getFlowColorRuleOperators, getFlowColorRuleValueKind, getNodeMotionDataProblemKey, getNodeMotionFieldProblemKey, getNodeMotionPreviewStatusKey, getNodeMotions, getNodeMotionTitleKey, isExplodePartStatusBroken, isNodeMotionClipMissing, isNodeMotionExplodePartsMissing, isNodeMotionFlowMissing, isNodeMotionPathMissing, isNodeMotionTargetMissing, isNodeMotionTriggerTargetMissing, removeExplodeMotionPart, removeFlowColorMappingRule, removePathMotionWaypoint, resolveNodeMotionPreviewStates, updateExplodeMotionPartDirection, updateExplodeMotionPartDistance, updateExplodeMotionPartNode, updateFlowColorMappingRuleField, updateNodeMotionField, updatePathMotionWaypoint,
+  type Editor, type EditorRuntime, type FlowColorDataMappingMotion, type NodeMotion, type NodeMotionFieldId, type NodeMotionKind, type NodeMotionPreviewState, type SceneSnapshot
 } from "@ek-aiot/3d-editor-core";
+import InspectorColorInput from "./InspectorColorInput.vue";
 import InspectorFieldControl from "./InspectorFieldControl.vue";
 import InspectorNumberInput from "./InspectorNumberInput.vue";
 import InspectorSelect from "./InspectorSelect.vue";
+import InspectorTextInput from "./InspectorTextInput.vue";
 import { renderFieldLabel, type InspectorI18n } from "./inspector-i18n";
 
 const VECTOR_AXES = ["X", "Y", "Z"] as const;
@@ -183,7 +276,12 @@ const problemId = useId();
 const invalidTarget = ref<{ index: number; field: NodeMotionFieldId } | null>(null);
 const invalidWaypoint = ref<{ index: number; waypointIndex: number; axisIndex: number } | null>(null);
 const invalidExplodePart = ref<{ index: number; partIndex: number; field: "direction" | "distance"; axisIndex?: number } | null>(null);
+const invalidFlowColorRule = ref<{ index: number; ruleIndex: number; field: "value" | "max" | "color" } | null>(null);
 const editFailed = ref(false);
+const booleanOptions = computed(() => [
+  { value: "true", label: props.i18n.t("inspector.option.motion.boolean.true.label") },
+  { value: "false", label: props.i18n.t("inspector.option.motion.boolean.false.label") }
+]);
 const projectionVersion = ref(0);
 const previewState = computed(() => {
   void projectionVersion.value;
@@ -202,6 +300,7 @@ const items = computed(() => {
   return props.motions.map((motion, index) => {
     const { itemState, itemPlaying } = previewItems[index]!;
     const pathMissing = isNodeMotionPathMissing(props.snapshot, props.nodeId, motion);
+    const flowMissing = isNodeMotionFlowMissing(props.snapshot, props.nodeId, motion);
     const targetMissing = isNodeMotionTargetMissing(props.snapshot, props.nodeId, motion);
     const clipMissing = isNodeMotionClipMissing(props.snapshot, props.nodeId, motion, props.runtime);
     const partsMissing = isNodeMotionExplodePartsMissing(props.snapshot, motion, props.runtime);
@@ -213,6 +312,20 @@ const items = computed(() => {
           status,
           broken: isExplodePartStatusBroken(status),
           options: buildExplodePartOptions(props.snapshot, props.nodeId, motion, partIndex, props.runtime)
+        };
+      })
+      : [];
+    const flowColorRules = motion.kind === "data-mapping" && motion.property === "flow-color"
+      ? (motion.colorRules ?? []).map((rule) => {
+        const allowed = getFlowColorRuleOperators(props.snapshot, props.nodeId, motion);
+        const operators = allowed.includes(rule.operator) ? allowed : [...allowed, rule.operator];
+        return {
+          rule,
+          valueKind: getFlowColorRuleValueKind(rule, props.snapshot, props.nodeId, motion),
+          operatorOptions: operators.map((op) => ({
+            value: op,
+            label: props.i18n.t(`inspector.option.motion.dataOperator.${op}.label`)
+          }))
         };
       })
       : [];
@@ -229,14 +342,17 @@ const items = computed(() => {
       invalidField: invalidTarget.value?.index === index ? invalidTarget.value.field : null,
       invalidWaypoint: invalidWaypoint.value?.index === index ? invalidWaypoint.value : null,
       invalidExplodePart: invalidExplodePart.value?.index === index ? invalidExplodePart.value : null,
+      invalidFlowColorRule: invalidFlowColorRule.value?.index === index ? invalidFlowColorRule.value : null,
       triggerTargetMissing: isNodeMotionTriggerTargetMissing(props.snapshot, motion),
       pathMissing,
+      flowMissing,
       targetMissing,
       clipMissing,
       partsMissing,
       explodeParts,
+      flowColorRules,
       canAddExplodePart,
-      previewStatusKey: getNodeMotionPreviewStatusKey(currentPlaying, itemState, { pathMissing, targetMissing, clipMissing, partsMissing }),
+      previewStatusKey: getNodeMotionPreviewStatusKey(currentPlaying, itemState, { pathMissing, flowMissing, targetMissing, clipMissing, partsMissing }),
       dataProblemKey: getNodeMotionDataProblemKey(props.snapshot, props.nodeId, motion),
       fields: buildNodeMotionFields(motion, currentPlaying ? "playing" : itemState, {
         snapshot: props.snapshot,
@@ -275,12 +391,19 @@ function clearInvalidExplodePart(index: number) {
   }
 }
 
+function clearInvalidFlowColorRule(index: number) {
+  if (invalidFlowColorRule.value?.index === index) {
+    invalidFlowColorRule.value = null;
+  }
+}
+
 function save(next: readonly NodeMotion[]) {
   const result = props.editor.dispatch({ type: "set-node-motions", nodeId: props.nodeId, motions: next });
   if (result.ok) {
     invalidTarget.value = null;
     invalidWaypoint.value = null;
     invalidExplodePart.value = null;
+    invalidFlowColorRule.value = null;
   }
   editFailed.value = !result.ok;
   return result.ok;
@@ -370,5 +493,41 @@ function commitExplodePartDistance(index: number, partIndex: number, input: stri
 
 function removeExplodePart(index: number, partIndex: number) {
   return updateExplodeMotion(index, (current) => removeExplodeMotionPart(current, partIndex));
+}
+
+function updateFlowColorMotion(
+  index: number,
+  updater: (motion: FlowColorDataMappingMotion, latest: SceneSnapshot) => NodeMotion | null
+) {
+  const latest = props.editor.getSnapshot();
+  const currentList = getNodeMotions(latest.nodes[props.nodeId]);
+  const current = currentList[index];
+  if (!current || current.kind !== "data-mapping" || current.property !== "flow-color") return false;
+  const next = updater(current, latest);
+  if (next === null) return false;
+  return save(currentList.map((entry, entryIndex) => entryIndex === index ? next : entry));
+}
+
+function addFlowColorRule(index: number) {
+  return updateFlowColorMotion(index, (current, latest) => addFlowColorMappingRule(current, latest, props.nodeId));
+}
+
+function commitFlowColorRule(
+  index: number,
+  ruleIndex: number,
+  field: "operator" | "value" | "max" | "color",
+  input: string
+) {
+  return updateFlowColorMotion(index, (current, latest) => {
+    const next = updateFlowColorMappingRuleField(current, ruleIndex, field, input, { snapshot: latest, nodeId: props.nodeId });
+    if (field !== "operator") {
+      invalidFlowColorRule.value = next ? null : { index, ruleIndex, field };
+    }
+    return next;
+  });
+}
+
+function removeFlowColorRule(index: number, ruleIndex: number) {
+  return updateFlowColorMotion(index, (current) => removeFlowColorMappingRule(current, ruleIndex));
 }
 </script>
