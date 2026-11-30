@@ -5,8 +5,10 @@ import {
   getNodeMotionDataBindingRef,
   getNodeMotions,
   hasGlbImportManifestInSnapshot,
+  isExplodeMotion,
   isGlbClipMotion,
   isNodeMotionClipResolvedInSnapshot,
+  isNodeMotionExplodePartResolved,
   isNodeMotionFollowTargetResolved,
   isNumericOnlyDataOperator,
   isTargetConstraintMotion,
@@ -72,6 +74,11 @@ const CONFIG_PROBLEM_CODES = {
   "config-motion-clip-missing": {
     title: "Motion references a missing GLB animation clip",
     detail: "Motion on node {nodeId} references GLB animation clip {clipRef}, which is not available in the current asset.",
+    severity: "error"
+  },
+  "config-motion-part-missing": {
+    title: "Explode motion references an unavailable part",
+    detail: "Explode motion on node {nodeId} references part {partNodeId}, which is currently unavailable.",
     severity: "error"
   }
 } as const;
@@ -275,6 +282,37 @@ export function buildDataConfigProblems(
           `data:config:motion:${node.id}:${motionIndex}:config-motion-clip-missing`,
           assetId
         ));
+      }
+      if (isExplodeMotion(motion)) {
+        const target = motionConfigTarget(node, null, null, null);
+        if (motion.parts.length === 0) {
+          problems.push(createConfigProblem(
+            "config-motion-part-missing",
+            target,
+            {
+              nodeId: node.id,
+              partNodeId: "(none)",
+              motionIndex
+            },
+            `data:config:motion:${node.id}:${motionIndex}:config-motion-part-missing:empty`
+          ));
+        } else {
+          for (let partIndex = 0; partIndex < motion.parts.length; partIndex += 1) {
+            const part = motion.parts[partIndex]!;
+            if (isNodeMotionExplodePartResolved(snapshot, part.nodeId)) continue;
+            problems.push(createConfigProblem(
+              "config-motion-part-missing",
+              target,
+              {
+                nodeId: node.id,
+                partNodeId: part.nodeId,
+                partIndex,
+                motionIndex
+              },
+              `data:config:motion:${node.id}:${motionIndex}:config-motion-part-missing:${partIndex}`
+            ));
+          }
+        }
       }
       const inspection = inspectNodeMotionDataConfig(snapshot, node.id, motion);
       if (!inspection || inspection.status === "ok" || inspection.status === "query-missing") {

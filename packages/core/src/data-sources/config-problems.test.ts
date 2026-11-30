@@ -479,6 +479,125 @@ describe("data config problems", () => {
     };
     expect(buildDataConfigProblems(restored)).toEqual([]);
   });
+
+  it("reports config-motion-part-missing when an explode motion references missing or unresolved parts and clears on restore", () => {
+    const base = withObject(createEmptySnapshot("scene-a"));
+    const withUnresolvedPart: SceneSnapshot = {
+      ...base,
+      nodes: {
+        ...base.nodes,
+        "object-a": {
+          ...base.nodes["object-a"] as Extract<SceneSnapshot["nodes"][string], { kind: "object" }>,
+          children: ["part-cover", "part-rotor"],
+          motion: {
+            kind: "explode",
+            parts: [
+              { nodeId: "part-cover", direction: [0, 1, 0], distance: 1.5 },
+              { nodeId: "part-missing", direction: [1, 0, 0], distance: 1 }
+            ],
+            durationSeconds: 1,
+            staggerSeconds: 0.2,
+            easing: "ease-in-out"
+          }
+        },
+        "part-cover": {
+          id: "part-cover",
+          kind: "imported",
+          name: "TopCover",
+          ownerObjectId: "object-a",
+          importKey: "nodes/0",
+          source: { kind: "node", path: "nodes/0", index: 0, name: "TopCover" },
+          parentId: "object-a",
+          children: [],
+          remap: {
+            status: "unresolved",
+            previousImportKey: "nodes/0",
+            candidateImportKeys: []
+          }
+        },
+        "part-rotor": {
+          id: "part-rotor",
+          kind: "imported",
+          name: "Rotor",
+          ownerObjectId: "object-a",
+          importKey: "nodes/1",
+          source: { kind: "node", path: "nodes/1", index: 1, name: "Rotor" },
+          parentId: "object-a",
+          children: []
+        }
+      }
+    };
+
+    expect(buildDataConfigProblems(withUnresolvedPart)).toMatchObject([
+      {
+        code: "config-motion-part-missing",
+        target: { kind: "object", objectId: "object-a" },
+        metadata: { nodeId: "object-a", partNodeId: "part-cover", partIndex: 0, motionIndex: 0 }
+      },
+      {
+        code: "config-motion-part-missing",
+        target: { kind: "object", objectId: "object-a" },
+        metadata: { nodeId: "object-a", partNodeId: "part-missing", partIndex: 1, motionIndex: 0 }
+      }
+    ]);
+
+    // Empty parts list is also reported so the user can locate unconfigured explode motions.
+    const withEmptyParts: SceneSnapshot = {
+      ...base,
+      nodes: {
+        ...base.nodes,
+        "object-a": {
+          ...base.nodes["object-a"] as Extract<SceneSnapshot["nodes"][string], { kind: "object" }>,
+          motion: {
+            kind: "explode",
+            parts: [],
+            durationSeconds: 1,
+            staggerSeconds: 0,
+            easing: "ease-in-out"
+          }
+        }
+      }
+    };
+    expect(buildDataConfigProblems(withEmptyParts)).toMatchObject([
+      {
+        code: "config-motion-part-missing",
+        target: { kind: "object", objectId: "object-a" },
+        metadata: { nodeId: "object-a", partNodeId: "(none)", motionIndex: 0 }
+      }
+    ]);
+
+    // Once all referenced parts exist and are resolved, config problems clear.
+    const restored: SceneSnapshot = {
+      ...withUnresolvedPart,
+      nodes: {
+        ...withUnresolvedPart.nodes,
+        "object-a": {
+          ...withUnresolvedPart.nodes["object-a"] as Extract<SceneSnapshot["nodes"][string], { kind: "object" }>,
+          motion: {
+            kind: "explode",
+            parts: [
+              { nodeId: "part-cover", direction: [0, 1, 0], distance: 1.5 },
+              { nodeId: "part-rotor", direction: [1, 0, 0], distance: 1 }
+            ],
+            durationSeconds: 1,
+            staggerSeconds: 0.2,
+            easing: "ease-in-out"
+          }
+        },
+        "part-cover": {
+          id: "part-cover",
+          kind: "imported",
+          name: "TopCover",
+          ownerObjectId: "object-a",
+          importKey: "nodes/0",
+          source: { kind: "node", path: "nodes/0", index: 0, name: "TopCover" },
+          parentId: "object-a",
+          children: []
+        }
+      }
+    };
+    expect(buildDataConfigProblems(restored)).toEqual([]);
+  });
 });
 
 describe("data restore outcome classification", () => {

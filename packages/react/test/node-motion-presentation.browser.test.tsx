@@ -1591,6 +1591,256 @@ describe("node motion click-open-door browser acceptance", () => {
       document.body.innerHTML = "";
     }
   }, 60000);
+
+  it("authors multi-part motor explode and reassemble, previews and restores, toggles via viewport click after .ek3d restore, and recovers from missing parts in React and Vue", async () => {
+    await page.viewport(1440, 900);
+    installStyles("node-motion-presentation-styles", [
+      ReactWorkbenchStyles,
+      ReactInspectorStyles,
+      VueWorkbenchStyles,
+      VueInspectorStyles
+    ]);
+
+    const motorV1 = buildQuadAssemblyGlb(
+      1.5,
+      [
+        { name: "Housing", translation: [0, 0, 0], children: [4] },
+        { name: "TopCover", translation: [0, 0.6, 0], children: [5] },
+        { name: "Rotor", translation: [0, 0, 0], children: [6] },
+        { name: "BottomCap", translation: [0, -0.6, 0], children: [7] },
+        { name: "HousingPlate", mesh: 0 },
+        { name: "TopCoverPlate", mesh: 0 },
+        { name: "RotorPlate", mesh: 0 },
+        { name: "BottomCapPlate", mesh: 0 }
+      ],
+      [0, 1, 2, 3],
+      "MotorPartMesh"
+    );
+    const motorV2MissingCap = buildQuadAssemblyGlb(
+      1.5,
+      [
+        { name: "Housing", translation: [0, 0, 0], children: [3] },
+        { name: "TopCover", translation: [0, 0.6, 0], children: [4] },
+        { name: "Rotor", translation: [0, 0, 0], children: [5] },
+        { name: "HousingPlate", mesh: 0 },
+        { name: "TopCoverPlate", mesh: 0 },
+        { name: "RotorPlate", mesh: 0 }
+      ],
+      [0, 1, 2],
+      "MotorPartMesh"
+    );
+
+    const authorEditor = createEditor();
+    const imported = await authorEditor.importGlbAsset({
+      objectId: "motor",
+      name: "Motor",
+      expandImportedTargets: true,
+      loader: new ThreeGltfLoaderAdapter(),
+      asset: { id: "motor-glb", kind: "glb", label: "motor.glb", source: motorV1 }
+    });
+    expect(imported.ok, "import motor assembly GLB").toBe(true);
+    const authorSnap = authorEditor.getSnapshot();
+    const coverId = Object.values(authorSnap.nodes).find(
+      (node) => node.kind === "imported" && node.source?.kind === "node" && node.name === "TopCover"
+    )!.id;
+    const rotorId = Object.values(authorSnap.nodes).find(
+      (node) => node.kind === "imported" && node.source?.kind === "node" && node.name === "Rotor"
+    )!.id;
+    const capId = Object.values(authorSnap.nodes).find(
+      (node) => node.kind === "imported" && node.source?.kind === "node" && node.name === "BottomCap"
+    )!.id;
+
+    // 1. Author explode motion in React Workbench
+    const authorHost = await mountFrameworkHost("react", authorEditor, "en");
+    cleanup = authorHost.cleanup;
+    await waitForCondition(
+      () => authorEditor.getRuntime()?.getNodeMotionPreviewState?.("motor") === "ready",
+      "Motor runtime target ready"
+    );
+
+    await clickTreeItem(authorHost.host, "Motor");
+    await clickByText(authorHost.host, "Motion");
+    await clickByText(authorHost.host, "Add explode & reassemble");
+    await waitForCondition(
+      () => getNodeMotions(authorEditor.getSnapshot().nodes.motor).length === 1,
+      "explode motion added"
+    );
+
+    const card = () => authorHost.host.querySelector<HTMLElement>("[data-motion-index='0']")!;
+    // Remove Housing (part #1) so Housing stays stationary as the click anchor while TopCover, Rotor, BottomCap explode
+    await clickByText(card(), "Remove part 1");
+    await waitForCondition(() => {
+      const m = getNodeMotions(authorEditor.getSnapshot().nodes.motor)[0];
+      return m?.kind === "explode" && m.parts.length === 3 &&
+        m.parts[0]?.nodeId === coverId &&
+        m.parts[1]?.nodeId === rotorId &&
+        m.parts[2]?.nodeId === capId;
+    }, "three movable motor parts configured");
+
+    const fillNumber = async (input: HTMLInputElement, value: string) => {
+      await userEvent.clear(input);
+      await userEvent.fill(input, value);
+      await userEvent.keyboard("{Enter}");
+    };
+    const findByAria = (label: string) => {
+      const input = card().querySelector<HTMLInputElement>(`input[aria-label='${label}']`);
+      expect(input, `Expected input aria-label="${label}"`).toBeTruthy();
+      return input!;
+    };
+
+    await fillNumber(findSpinbutton(card(), "Duration (s)"), "0.18");
+    await fillNumber(findSpinbutton(card(), "Part stagger (s)"), "0.05");
+    // Configure TopCover (+Y, 1.8), Rotor (+X, 1.2), BottomCap (-Y, 1.0)
+    await fillNumber(findByAria("Part 1 direction Y"), "1");
+    await fillNumber(findByAria("Part 1 direction X"), "0");
+    await fillNumber(findByAria("Part 1 distance"), "1.8");
+    await fillNumber(findByAria("Part 2 direction X"), "1");
+    await fillNumber(findByAria("Part 2 direction Y"), "0");
+    await fillNumber(findByAria("Part 2 distance"), "1.2");
+    await fillNumber(findByAria("Part 3 direction Y"), "-1");
+    await fillNumber(findByAria("Part 3 direction Z"), "0");
+    await fillNumber(findByAria("Part 3 distance"), "1.0");
+
+    await waitForCondition(() => {
+      const m = getNodeMotions(authorEditor.getSnapshot().nodes.motor)[0];
+      return m?.kind === "explode" &&
+        m.durationSeconds === 0.18 &&
+        m.staggerSeconds === 0.05 &&
+        m.parts[0]?.distance === 1.8 &&
+        m.parts[1]?.distance === 1.2 &&
+        m.parts[2]?.distance === 1.0 &&
+        m.parts[2]?.direction[1] === -1;
+    }, "explode parameters committed");
+
+    // Edit preview separates all 3 parts; Stop restores exact edit poses
+    const authorCover = authorEditor.getRuntime()!.getNodeTarget(coverId)!;
+    const authorRotor = authorEditor.getRuntime()!.getNodeTarget(rotorId)!;
+    const authorCap = authorEditor.getRuntime()!.getNodeTarget(capId)!;
+    await clickByText(card(), "Preview");
+    await waitForCondition(
+      () => Math.abs(authorCover.position.y - 2.4) < 0.08 &&
+        Math.abs(authorRotor.position.x - 1.2) < 0.08 &&
+        Math.abs(authorCap.position.y - (-1.6)) < 0.08,
+      "edit preview explodes all 3 motor parts"
+    );
+    await clickByText(card(), "Stop");
+    await waitForCondition(
+      () => Math.abs(authorCover.position.y - 0.6) < 0.02 &&
+        Math.abs(authorRotor.position.x) < 0.02 &&
+        Math.abs(authorCap.position.y - (-0.6)) < 0.02,
+      "edit preview stop restores all 3 parts to edit poses"
+    );
+
+    // Export .ek3d from React Workbench
+    const exported = authorEditor.exportProject();
+    expect(exported.ok, "export motor explode .ek3d").toBe(true);
+    const packageBytes = new Uint8Array(exported.packageBytes!);
+    authorHost.cleanup();
+    cleanup = null;
+    document.body.innerHTML = "";
+
+    // 2. Reopen exact .ek3d in both React (en) and Vue (zh-CN) hosts with real WebGL viewports
+    for (const [framework, locale] of [["react", "en"], ["vue", "zh-CN"]] as const) {
+      const reopened = createEditor();
+      const restored = reopened.importProject(new Uint8Array(packageBytes));
+      expect(restored.ok, `${framework} import motor explode .ek3d`).toBe(true);
+
+      const mounted = await mountFrameworkHost(framework, reopened, locale);
+      cleanup = mounted.cleanup;
+      const runtime = reopened.getRuntime()!;
+      await waitForCondition(
+        () => runtime.getNodeMotionPreviewState?.("motor", 0) === "ready",
+        `${framework} motor explode ready`
+      );
+
+      const coverObj = runtime.getNodeTarget(coverId)!;
+      const rotorObj = runtime.getNodeTarget(rotorId)!;
+      const capObj = runtime.getNodeTarget(capId)!;
+      const canvas = mounted.host.querySelector("canvas")!;
+      expect(canvas.getContext("webgl2") ?? canvas.getContext("webgl"), `${framework} WebGL context`).toBeTruthy();
+
+      // Enter presentation mode and click Motor in the WebGL viewport:
+      // Click 1 -> explodes parts; Click 2 -> reassembles back to exact base poses!
+      await clickByText(mounted.host, locale === "en" ? "Presentation mode" : "展示模式");
+      await waitForCondition(() => Boolean(runtime.isPresentationMode?.()), `${framework} presentation active`);
+
+      const rect = canvas.getBoundingClientRect();
+      const centerPos = { x: Math.round(rect.width / 2), y: Math.round(rect.height / 2) };
+      await userEvent.click(canvas, { position: centerPos });
+
+      await waitForCondition(
+        () => Math.abs(coverObj.position.y - 2.4) < 0.08 &&
+          Math.abs(rotorObj.position.x - 1.2) < 0.08 &&
+          Math.abs(capObj.position.y - (-1.6)) < 0.08,
+        `${framework} first click explodes motor parts`
+      );
+
+      await userEvent.click(canvas, { position: centerPos });
+      await waitForCondition(
+        () => Math.abs(coverObj.position.y - 0.6) < 0.05 &&
+          Math.abs(rotorObj.position.x) < 0.05 &&
+          Math.abs(capObj.position.y - (-0.6)) < 0.05,
+        `${framework} second click reassembles motor parts back to base poses`
+      );
+
+      // Explode once more then exit presentation mode -> restores edit poses cleanly
+      await userEvent.click(canvas, { position: centerPos });
+      await waitForCondition(
+        () => Math.abs(coverObj.position.y - 2.4) < 0.08,
+        `${framework} third click explodes again`
+      );
+      await clickByText(mounted.host, locale === "en" ? "Exit presentation" : "退出展示");
+      await waitForCondition(() => !runtime.isPresentationMode?.(), `${framework} exit presentation`);
+      expect(coverObj.position.y, `${framework} TopCover restored`).toBeCloseTo(0.6, 2);
+      expect(rotorObj.position.x, `${framework} Rotor restored`).toBeCloseTo(0, 2);
+      expect(capObj.position.y, `${framework} BottomCap restored`).toBeCloseTo(-0.6, 2);
+
+      // Replace GLB with version missing BottomCap -> displays missing-part warning, preserves config, recovers on restore
+      await clickTreeItem(mounted.host, "Motor");
+      await clickByText(mounted.host, locale === "en" ? "Motion" : "动效");
+      const reimported = await reopened.reimportGlbAsset({
+        assetId: "motor-glb",
+        ownerObjectId: "motor",
+        source: motorV2MissingCap,
+        loader: new ThreeGltfLoaderAdapter()
+      });
+      expect(reimported.ok, `${framework} reimport motor without BottomCap`).toBe(true);
+      const expectedWarning = locale === "en"
+        ? "One or more explode parts are currently unavailable or cannot be transformed independently. Restore or replace them."
+        : "有一个或多个展开部件暂时无法解析或无法独立变换，请恢复或重新选择部件。";
+      await waitForCondition(
+        () => Boolean(mounted.host.textContent?.includes(expectedWarning)),
+        `${framework} displays missing explode part warning`
+      );
+      expect(getNodeMotions(reopened.getSnapshot().nodes.motor)).toMatchObject([
+        {
+          kind: "explode",
+          parts: [
+            { nodeId: coverId, distance: 1.8 },
+            { nodeId: rotorId, distance: 1.2 },
+            { nodeId: capId, distance: 1.0 }
+          ]
+        }
+      ]);
+
+      const restoredOriginal = await reopened.reimportGlbAsset({
+        assetId: "motor-glb",
+        ownerObjectId: "motor",
+        source: motorV1,
+        loader: new ThreeGltfLoaderAdapter()
+      });
+      expect(restoredOriginal.ok, `${framework} restore original motor GLB`).toBe(true);
+      await waitForCondition(
+        () => !mounted.host.textContent?.includes(expectedWarning) &&
+          runtime.getNodeMotionPreviewState?.("motor", 0) === "ready",
+        `${framework} recovers after original motor GLB restored`
+      );
+
+      mounted.cleanup();
+      cleanup = null;
+      document.body.innerHTML = "";
+    }
+  }, 60000);
 });
 
 async function mountFrameworkHost(

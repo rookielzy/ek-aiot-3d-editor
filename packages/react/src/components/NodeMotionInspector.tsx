@@ -1,13 +1,14 @@
-import { useId, useLayoutEffect, useState, useSyncExternalStore } from "react";
+import { useCallback, useId, useLayoutEffect, useRef, useState, useSyncExternalStore } from "react";
 import {
-  addPathMotionWaypoint, buildNodeMotionFields, createNodeMotionForNode, getAvailableGlbAnimationClips, getAvailableNodeMotionKindActions, getNodeMotionDataProblemKey, getNodeMotionFieldProblemKey, getNodeMotionPreviewStatusKey, getNodeMotions, getNodeMotionTitleKey, isNodeMotionClipMissing, isNodeMotionPathMissing, isNodeMotionTargetMissing, isNodeMotionTriggerTargetMissing, removePathMotionWaypoint, resolveNodeMotionPreviewStates, updateNodeMotionField, updatePathMotionWaypoint,
+  addExplodeMotionPart, addPathMotionWaypoint, buildExplodePartOptions, buildNodeMotionFields, createNodeMotionForNode, getAvailableGlbAnimationClips, getAvailableNodeMotionKindActions, getExplodePartCandidates, getExplodePartStatusForInspector, getNodeMotionDataProblemKey, getNodeMotionFieldProblemKey, getNodeMotionPreviewStatusKey, getNodeMotions, getNodeMotionTitleKey, isExplodePartStatusBroken, isNodeMotionClipMissing, isNodeMotionExplodePartsMissing, isNodeMotionPathMissing, isNodeMotionTargetMissing, isNodeMotionTriggerTargetMissing, removeExplodeMotionPart, removePathMotionWaypoint, resolveNodeMotionPreviewStates, updateExplodeMotionPartDirection, updateExplodeMotionPartDistance, updateExplodeMotionPartNode, updateNodeMotionField, updatePathMotionWaypoint,
   type Editor, type EditorRuntime, type NodeMotion, type NodeMotionFieldId, type NodeMotionKind, type NodeMotionPreviewState, type SceneSnapshot
 } from "@ek-aiot/3d-editor-core";
 import { InspectorFieldControl } from "./InspectorFieldControl";
 import { InspectorNumberInput } from "./InspectorNumberInput";
+import { InspectorSelect } from "./InspectorSelect";
 import { renderFieldLabel, type InspectorI18n } from "./inspector-i18n";
 
-const WAYPOINT_AXES = ["X", "Y", "Z"] as const;
+const VECTOR_AXES = ["X", "Y", "Z"] as const;
 
 interface NodeMotionInspectorProps {
   editor: Editor;
@@ -23,12 +24,22 @@ export function NodeMotionInspector({ editor, snapshot, runtime, nodeId, motions
   const problemId = useId();
   const [invalidTarget, setInvalidTarget] = useState<{ index: number; field: NodeMotionFieldId } | null>(null);
   const [invalidWaypoint, setInvalidWaypoint] = useState<{ index: number; waypointIndex: number; axisIndex: number } | null>(null);
+  const [invalidExplodePart, setInvalidExplodePart] = useState<{
+    index: number;
+    partIndex: number;
+    field: "direction" | "distance";
+    axisIndex?: number;
+  } | null>(null);
   const [editFailed, setEditFailed] = useState(false);
-  useSyncExternalStore(
-    (notify) => runtime?.subscribeProjection?.(notify) ?? (() => {}),
-    () => runtime?.getGlbAnimationClips?.(nodeId).map((clip) => `${clip.id}:${clip.name ?? ""}`).join("|") ?? "",
-    () => ""
+  const projectionVersionRef = useRef(0);
+  const subscribeProjection = useCallback(
+    (notify: () => void) => runtime?.subscribeProjection?.(() => {
+      projectionVersionRef.current += 1;
+      notify();
+    }) ?? (() => {}),
+    [runtime]
   );
+  useSyncExternalStore(subscribeProjection, () => projectionVersionRef.current, () => 0);
   const { playing, allPlaying, items: previewItems } = resolveNodeMotionPreviewStates(runtime, nodeId, motions, state);
   const kindActions = getAvailableNodeMotionKindActions(snapshot, nodeId);
   const glbClips = getAvailableGlbAnimationClips(snapshot, nodeId, runtime);
@@ -39,6 +50,7 @@ export function NodeMotionInspector({ editor, snapshot, runtime, nodeId, motions
     if (result.ok) {
       setInvalidTarget(null);
       setInvalidWaypoint(null);
+      setInvalidExplodePart(null);
     }
     setEditFailed(!result.ok);
     return result.ok;
@@ -92,6 +104,44 @@ export function NodeMotionInspector({ editor, snapshot, runtime, nodeId, motions
     return updatePathMotion(index, (current) => removePathMotionWaypoint(current, waypointIndex));
   }
 
+  function updateExplodeMotion(index: number, updater: (motion: Extract<NodeMotion, { kind: "explode" }>, latest: SceneSnapshot) => NodeMotion | null) {
+    const latest = editor.getSnapshot();
+    const currentList = getNodeMotions(latest.nodes[nodeId]);
+    const current = currentList[index];
+    if (!current || current.kind !== "explode") return false;
+    const next = updater(current, latest);
+    if (next === null) return false;
+    return save(currentList.map((entry, entryIndex) => entryIndex === index ? next : entry));
+  }
+
+  function addExplodePart(index: number) {
+    return updateExplodeMotion(index, (current, latest) => addExplodeMotionPart(current, latest, nodeId, runtime));
+  }
+
+  function commitExplodePartNode(index: number, partIndex: number, nextNodeId: string) {
+    return updateExplodeMotion(index, (current) => updateExplodeMotionPartNode(current, partIndex, nextNodeId));
+  }
+
+  function commitExplodePartDirection(index: number, partIndex: number, axisIndex: 0 | 1 | 2, input: string) {
+    return updateExplodeMotion(index, (current) => {
+      const next = updateExplodeMotionPartDirection(current, partIndex, axisIndex, input);
+      setInvalidExplodePart(next ? null : { index, partIndex, field: "direction", axisIndex });
+      return next;
+    });
+  }
+
+  function commitExplodePartDistance(index: number, partIndex: number, input: string) {
+    return updateExplodeMotion(index, (current) => {
+      const next = updateExplodeMotionPartDistance(current, partIndex, input);
+      setInvalidExplodePart(next ? null : { index, partIndex, field: "distance" });
+      return next;
+    });
+  }
+
+  function removeExplodePart(index: number, partIndex: number) {
+    return updateExplodeMotion(index, (current) => removeExplodeMotionPart(current, partIndex));
+  }
+
   return (
     <section className="ek-inspector-section">
       {motions.length > 0 ? (
@@ -101,11 +151,18 @@ export function NodeMotionInspector({ editor, snapshot, runtime, nodeId, motions
             const fields = buildNodeMotionFields(motion, playing ? "playing" : itemState, { snapshot, nodeId, runtime, glbClips });
             const fieldError = invalidTarget?.index === index ? invalidTarget.field : null;
             const waypointError = invalidWaypoint?.index === index ? invalidWaypoint : null;
+            const explodePartError = invalidExplodePart?.index === index ? invalidExplodePart : null;
             const dataProblemKey = getNodeMotionDataProblemKey(snapshot, nodeId, motion);
             const pathMissing = isNodeMotionPathMissing(snapshot, nodeId, motion);
             const targetMissing = isNodeMotionTargetMissing(snapshot, nodeId, motion);
             const clipMissing = isNodeMotionClipMissing(snapshot, nodeId, motion, runtime);
-            const previewStatusKey = getNodeMotionPreviewStatusKey(playing, itemState, { pathMissing, targetMissing, clipMissing });
+            const partsMissing = isNodeMotionExplodePartsMissing(snapshot, motion, runtime);
+            const previewStatusKey = getNodeMotionPreviewStatusKey(playing, itemState, { pathMissing, targetMissing, clipMissing, partsMissing });
+            const canAddExplodePart = motion.kind === "explode"
+              ? getExplodePartCandidates(snapshot, nodeId, runtime).some(
+                (candidate) => !motion.parts.some((part) => part.nodeId === candidate.value)
+              )
+              : false;
             return (
               <article key={motion.id ?? `${index}:${motion.kind}`} className="ek-motion-item" data-motion-index={index}>
                 <header className="ek-inspector-section__header">
@@ -138,7 +195,7 @@ export function NodeMotionInspector({ editor, snapshot, runtime, nodeId, motions
                     {motion.waypoints.map((point, wpIndex) => (
                       <div key={wpIndex} className="ek-motion-waypoint-row">
                         <span className="ek-motion-waypoint-index">#{wpIndex + 1}</span>
-                        {WAYPOINT_AXES.map((axis, axisIndex) => {
+                        {VECTOR_AXES.map((axis, axisIndex) => {
                           const isInvalid = waypointError?.waypointIndex === wpIndex && waypointError.axisIndex === axisIndex;
                           return (
                             <InspectorNumberInput
@@ -171,6 +228,94 @@ export function NodeMotionInspector({ editor, snapshot, runtime, nodeId, motions
                     ) : null}
                   </div>
                 ) : null}
+                {motion.kind === "explode" ? (
+                  <div className="ek-motion-explode-parts">
+                    <div className="ek-motion-waypoints__header">
+                      <span>{i18n.t("inspector.motion.explodeParts")}</span>
+                      <button type="button" disabled={playing || !canAddExplodePart} onClick={() => addExplodePart(index)}>
+                        {i18n.t("inspector.motion.addExplodePart")}
+                      </button>
+                    </div>
+                    {motion.parts.map((part, partIndex) => {
+                      const partStatus = getExplodePartStatusForInspector(snapshot, part.nodeId, runtime);
+                      const isPartBroken = isExplodePartStatusBroken(partStatus);
+                      const partOptions = buildExplodePartOptions(snapshot, nodeId, motion, partIndex, runtime);
+                      const isDistInvalid = explodePartError?.partIndex === partIndex && explodePartError.field === "distance";
+                      return (
+                        <div key={`${partIndex}:${part.nodeId}`} className="ek-motion-explode-part">
+                          <div className="ek-motion-explode-part__header">
+                            <span className="ek-motion-waypoint-index">#{partIndex + 1}</span>
+                            <InspectorSelect
+                              aria-label={i18n.t("inspector.motion.explodePartNode", { index: partIndex + 1 })}
+                              disabled={playing}
+                              value={part.nodeId}
+                              i18n={i18n}
+                              options={partOptions}
+                              onCommit={(value) => commitExplodePartNode(index, partIndex, value)}
+                            />
+                            <button
+                              type="button"
+                              aria-label={i18n.t("inspector.motion.removeExplodePart", { index: partIndex + 1 })}
+                              disabled={playing}
+                              onClick={() => removeExplodePart(index, partIndex)}
+                            >
+                              ×
+                            </button>
+                          </div>
+                          <div className="ek-motion-explode-part__params">
+                            {VECTOR_AXES.map((axis, axisIndex) => {
+                              const isDirInvalid = explodePartError?.partIndex === partIndex &&
+                                explodePartError.field === "direction" &&
+                                explodePartError.axisIndex === axisIndex;
+                              return (
+                                <InspectorNumberInput
+                                  key={axis}
+                                  aria-label={i18n.t("inspector.motion.explodePartDirectionAxis", { index: partIndex + 1, axis })}
+                                  aria-invalid={isDirInvalid || undefined}
+                                  aria-describedby={isDirInvalid ? `${problemId}-ep-${index}` : undefined}
+                                  disabled={playing}
+                                  value={String(part.direction[axisIndex])}
+                                  step={0.1}
+                                  onReset={() => setInvalidExplodePart((prev) => prev?.index === index ? null : prev)}
+                                  onCommit={(value) => commitExplodePartDirection(index, partIndex, axisIndex as 0 | 1 | 2, value)}
+                                />
+                              );
+                            })}
+                            <InspectorNumberInput
+                              aria-label={i18n.t("inspector.motion.explodePartDistance", { index: partIndex + 1 })}
+                              aria-invalid={isDistInvalid || undefined}
+                              aria-describedby={isDistInvalid ? `${problemId}-ep-${index}` : undefined}
+                              disabled={playing}
+                              value={String(part.distance)}
+                              min={0}
+                              step={0.1}
+                              onReset={() => setInvalidExplodePart((prev) => prev?.index === index ? null : prev)}
+                              onCommit={(value) => commitExplodePartDistance(index, partIndex, value)}
+                            />
+                          </div>
+                          {isPartBroken ? (
+                            <small className="ek-inspector-warning" role="status">
+                              {i18n.t(
+                                partStatus === "not-transformable"
+                                  ? "inspector.motion.explodePartNotTransformable"
+                                  : "inspector.motion.explodePartUnavailable"
+                              )}
+                            </small>
+                          ) : null}
+                        </div>
+                      );
+                    })}
+                    {explodePartError ? (
+                      <small className="ek-inspector-field-problem" id={`${problemId}-ep-${index}`} role="alert">
+                        {i18n.t(
+                          explodePartError.field === "direction"
+                            ? "inspector.motion.invalidPartDirection"
+                            : "inspector.motion.invalidPartDistance"
+                        )}
+                      </small>
+                    ) : null}
+                  </div>
+                ) : null}
                 <div className="ek-inspector-button-row">
                   <button type="button" data-ek-discard-draft disabled={!itemPlaying && (playing || itemState !== "ready")}
                     onClick={() => itemPlaying ? runtime?.stopNodeMotionPreview?.() : runtime?.startNodeMotionPreview?.(nodeId, index)}>
@@ -194,6 +339,9 @@ export function NodeMotionInspector({ editor, snapshot, runtime, nodeId, motions
                 ) : null}
                 {clipMissing ? (
                   <p className="ek-inspector-warning" role="status">{i18n.t("inspector.motion.clip-missing")}</p>
+                ) : null}
+                {partsMissing ? (
+                  <p className="ek-inspector-warning" role="status">{i18n.t("inspector.motion.part-missing")}</p>
                 ) : null}
                 {dataProblemKey ? (
                   <p className="ek-inspector-warning" role="status">{i18n.t(dataProblemKey)}</p>

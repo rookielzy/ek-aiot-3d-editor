@@ -66,6 +66,20 @@ export const NODE_MOTION_LOOK_AT_AXES = ["all", "y", "x", "z"] as const;
 
 export type NodeMotionLookAtAxis = (typeof NODE_MOTION_LOOK_AT_AXES)[number];
 
+export const NODE_MOTION_EXPLODE_ACTIONS = ["toggle", "explode", "reassemble"] as const;
+
+export type NodeMotionExplodeAction = (typeof NODE_MOTION_EXPLODE_ACTIONS)[number];
+
+export type ExplodePhase = "explode" | "reassemble";
+
+export type ExplodeDirection = [number, number, number];
+
+export interface ExplodeMotionPart {
+  nodeId: string;
+  direction: ExplodeDirection;
+  distance: number;
+}
+
 export type FollowOffset = [number, number, number];
 
 export type PathWaypoint = [number, number, number];
@@ -114,6 +128,7 @@ export const NODE_MOTION_KINDS = [
   "follow",
   "look-at",
   "glb-clip",
+  "explode",
   "data-mapping"
 ] as const;
 
@@ -126,7 +141,8 @@ export type NodeMotionPropertyChannel =
   | "material.color"
   | "material.highlight"
   | "material.opacity"
-  | "glb-clip";
+  | "glb-clip"
+  | "explode";
 
 export interface ContinuousSpinMotion {
   id?: string;
@@ -255,6 +271,27 @@ export interface GlbClipFrameEvaluation {
   resetToBase: boolean;
 }
 
+export interface ExplodeMotion {
+  id?: string;
+  kind: "explode";
+  action?: NodeMotionExplodeAction;
+  parts: ExplodeMotionPart[];
+  durationSeconds: number;
+  staggerSeconds: number;
+  easing: NodeMotionEasing;
+  playback?: NodeMotionPlayback;
+  trigger?: NodeMotionTrigger;
+}
+
+export interface ExplodeFrameEvaluation {
+  partProgress: number[];
+  active: boolean;
+  inDelay: boolean;
+  inFirstLeg: boolean;
+  reversing: boolean;
+  resetToBase: boolean;
+}
+
 export interface DataMappingMotion {
   id?: string;
   kind: "data-mapping";
@@ -283,6 +320,7 @@ export type TriggerableNodeMotion =
   | FollowMotion
   | LookAtMotion
   | GlbClipMotion
+  | ExplodeMotion
   | BoundedNodeMotion;
 
 export type NodeMotion =
@@ -389,6 +427,14 @@ export const DEFAULT_GLB_CLIP_MOTION: Readonly<GlbClipMotion> = Object.freeze<Gl
   speed: 1
 });
 
+export const DEFAULT_EXPLODE_MOTION: Readonly<ExplodeMotion> = Object.freeze<ExplodeMotion>({
+  kind: "explode",
+  parts: [],
+  durationSeconds: 1,
+  staggerSeconds: 0.15,
+  easing: "ease-in-out"
+});
+
 export const DEFAULT_DATA_MAPPING_MOTION: Readonly<DataMappingMotion> = Object.freeze({
   kind: "data-mapping",
   propertyKey: "",
@@ -454,6 +500,12 @@ export function createDefaultNodeMotion(kind: NodeMotionKind): NodeMotion {
     };
   }
   if (kind === "glb-clip") return { ...DEFAULT_GLB_CLIP_MOTION };
+  if (kind === "explode") {
+    return {
+      ...DEFAULT_EXPLODE_MOTION,
+      parts: []
+    };
+  }
   if (kind === "data-mapping") return { ...DEFAULT_DATA_MAPPING_MOTION };
   return { ...DEFAULT_CONTINUOUS_SPIN_MOTION };
 }
@@ -479,11 +531,40 @@ export function supportsNodeGlbClipMotion(node: SceneNode | undefined): boolean 
   return node?.kind === "object";
 }
 
+export function supportsNodeExplodeMotion(node: SceneNode | undefined): boolean {
+  return isRenderableMotionNode(node);
+}
+
+export function supportsNodeMotionExplodePart(node: SceneNode | undefined): boolean {
+  return node?.kind === "object" || node?.kind === "group" || (node?.kind === "imported" &&
+    (node.source?.kind === "node" || node.source?.kind === "mesh"));
+}
+
+export function isNodeMotionExplodePartResolved(
+  snapshot: Pick<SceneSnapshot, "nodes">,
+  partNodeId: string | undefined
+): boolean {
+  if (!partNodeId || partNodeId.trim().length === 0) return false;
+  const part = snapshot.nodes[partNodeId];
+  if (!supportsNodeMotionExplodePart(part)) return false;
+  if (part?.kind === "imported" && part.remap?.status === "unresolved") return false;
+  return true;
+}
+
+export function isExplodeMotion(motion: NodeMotion): motion is ExplodeMotion {
+  return motion.kind === "explode";
+}
+
+export function resolveNodeMotionExplodeAction(motion: Pick<ExplodeMotion, "action">): NodeMotionExplodeAction {
+  return motion.action ?? "toggle";
+}
+
 export function supportsNodeMotionKind(node: SceneNode | undefined, kind: NodeMotionKind): boolean {
   if (!supportsNodeMotion(node)) return false;
   if (kind === "material-transition") return supportsNodeMaterialMotion(node);
   if (kind === "scale") return supportsNodeScaleMotion(node);
   if (kind === "glb-clip") return supportsNodeGlbClipMotion(node);
+  if (kind === "explode") return supportsNodeExplodeMotion(node);
   return true;
 }
 
@@ -654,6 +735,8 @@ export function getNodeMotionPropertyChannel(motion: NodeMotion): NodeMotionProp
       return `material.${motion.property}`;
     case "glb-clip":
       return "glb-clip";
+    case "explode":
+      return "explode";
     case "data-mapping":
       return motion.property === "path-progress" ? "position" : motion.property;
   }
@@ -869,7 +952,7 @@ export function hasNodeMotions(node: SceneNode | undefined): boolean {
   return getNodeMotions(node).length > 0;
 }
 
-export function resolveNodeMotionPlayback(motion: BoundedNodeMotion | GlbClipMotion): NodeMotionPlayback {
+export function resolveNodeMotionPlayback(motion: BoundedNodeMotion | GlbClipMotion | ExplodeMotion): NodeMotionPlayback {
   return motion.playback ? { ...motion.playback } : { ...DEFAULT_NODE_MOTION_PLAYBACK };
 }
 
@@ -903,6 +986,14 @@ function clonePathWaypoints(waypoints: readonly PathWaypoint[]): PathWaypoint[] 
   return waypoints.map(([x, y, z]) => [x, y, z]);
 }
 
+function cloneExplodeParts(parts: readonly ExplodeMotionPart[]): ExplodeMotionPart[] {
+  return parts.map((part) => ({
+    nodeId: part.nodeId,
+    direction: [part.direction[0], part.direction[1], part.direction[2]],
+    distance: part.distance
+  }));
+}
+
 export function cloneNodeMotion(motion: NodeMotion): NodeMotion {
   if (motion.kind === "data-mapping") {
     return { ...motion };
@@ -925,6 +1016,15 @@ export function cloneNodeMotion(motion: NodeMotion): NodeMotion {
     const playback = motion.playback ? { ...motion.playback } : undefined;
     return {
       ...motion,
+      ...(playback ? { playback } : {}),
+      ...(trigger ? { trigger } : {})
+    };
+  }
+  if (motion.kind === "explode") {
+    const playback = motion.playback ? { ...motion.playback } : undefined;
+    return {
+      ...motion,
+      parts: cloneExplodeParts(motion.parts),
       ...(playback ? { playback } : {}),
       ...(trigger ? { trigger } : {})
     };
@@ -979,6 +1079,16 @@ export function remapNodeMotionTriggerTarget(
   }
   if (isTargetConstraintMotion(cloned) && cloned.targetNodeId && idMap[cloned.targetNodeId]) {
     cloned = { ...cloned, targetNodeId: idMap[cloned.targetNodeId] };
+  }
+  if (cloned.kind === "explode") {
+    cloned = {
+      ...cloned,
+      parts: cloned.parts.map((part) => ({
+        ...part,
+        nodeId: idMap[part.nodeId] ?? part.nodeId,
+        direction: [part.direction[0], part.direction[1], part.direction[2]]
+      }))
+    };
   }
   if (cloned.trigger?.kind === "click" && cloned.trigger.targetNodeId && idMap[cloned.trigger.targetNodeId]) {
     return {
@@ -1153,6 +1263,62 @@ export function isNodeMotionClipSpeed(value: unknown): value is number {
 
 export function isNodeMotionClipRepetitions(value: unknown): value is number {
   return typeof value === "number" && Number.isInteger(value) && value >= 1;
+}
+
+export function isNodeMotionExplodeAction(value: unknown): value is NodeMotionExplodeAction {
+  return NODE_MOTION_EXPLODE_ACTIONS.some((action) => action === value);
+}
+
+export function isExplodeDirection(value: unknown): value is ExplodeDirection {
+  if (!isVector(value, 3)) return false;
+  return Math.hypot(value[0], value[1], value[2]) > 1e-9;
+}
+
+export function isNodeMotionExplodeDistance(value: unknown): value is number {
+  return isFiniteRange(value, 0, Number.POSITIVE_INFINITY);
+}
+
+export function isNodeMotionExplodeStagger(value: unknown): value is number {
+  return typeof value === "number" && Number.isFinite(value) && value >= 0;
+}
+
+export function isExplodeMotionPart(value: unknown): value is ExplodeMotionPart {
+  if (!isPlainRecord(value)) return false;
+  return hasOnlyKeys(value, ["nodeId", "direction", "distance"]) &&
+    typeof value.nodeId === "string" &&
+    value.nodeId.trim().length > 0 &&
+    isExplodeDirection(value.direction) &&
+    isNodeMotionExplodeDistance(value.distance);
+}
+
+export function isExplodeMotionPartList(value: unknown): value is ExplodeMotionPart[] {
+  if (!Array.isArray(value)) return false;
+  const seen = new Set<string>();
+  for (const part of value) {
+    if (!isExplodeMotionPart(part)) return false;
+    if (seen.has(part.nodeId)) return false;
+    seen.add(part.nodeId);
+  }
+  return true;
+}
+
+export function computeExplodePartOffset(
+  direction: ExplodeDirection,
+  distance: number
+): [number, number, number] {
+  const length = Math.hypot(direction[0], direction[1], direction[2]);
+  if (!Number.isFinite(length) || length <= 1e-9 || !Number.isFinite(distance) || distance === 0) {
+    return [0, 0, 0];
+  }
+  const scale = distance / length;
+  const ox = direction[0] * scale;
+  const oy = direction[1] * scale;
+  const oz = direction[2] * scale;
+  return [
+    ox === 0 ? 0 : ox,
+    oy === 0 ? 0 : oy,
+    oz === 0 ? 0 : oz
+  ];
 }
 
 export function isNodeMotionPlayback(value: unknown): value is NodeMotionPlayback {
@@ -1373,6 +1539,95 @@ export function evaluateGlbClipFrame(
   };
 }
 
+export function evaluateExplodeFrame(
+  elapsedMs: number,
+  partCount: number,
+  durationSeconds: number,
+  staggerSeconds: number,
+  easing: NodeMotionEasing,
+  playback: NodeMotionPlayback,
+  phase: ExplodePhase
+): ExplodeFrameEvaluation {
+  const count = Math.max(0, Math.floor(partCount));
+  const elapsed = Math.max(0, elapsedMs);
+  const delayMs = playback.delaySeconds * 1000;
+  if (delayMs > 0 && elapsed < delayMs) {
+    return {
+      partProgress: Array.from({ length: count }, () => 0),
+      active: true,
+      inDelay: true,
+      inFirstLeg: true,
+      reversing: false,
+      resetToBase: false
+    };
+  }
+  const activeElapsed = Math.max(0, elapsed - delayMs);
+  const durationMs = durationSeconds * 1000;
+  const staggerMs = Math.max(0, staggerSeconds) * 1000;
+  const totalLegMs = Math.max(0, count - 1) * staggerMs + durationMs;
+
+  const sampleLeg = (legElapsedMs: number, reverseOrder: boolean, invert: boolean): number[] => {
+    const progresses = new Array<number>(count);
+    for (let index = 0; index < count; index += 1) {
+      const orderIndex = reverseOrder ? count - 1 - index : index;
+      const partStartMs = orderIndex * staggerMs;
+      const raw = Math.min(Math.max((legElapsedMs - partStartMs) / durationMs, 0), 1);
+      const eased = evaluateNodeMotionEasing(easing, raw);
+      progresses[index] = invert ? 1 - eased : eased;
+    }
+    return progresses;
+  };
+
+  const forwardReverseOrder = phase === "reassemble";
+
+  if (playback.mode === "once") {
+    if (activeElapsed >= totalLegMs) {
+      const resetToBase = phase === "explode" && playback.endBehavior === "reset";
+      return {
+        partProgress: Array.from({ length: count }, () => (resetToBase ? 0 : 1)),
+        active: false,
+        inDelay: false,
+        inFirstLeg: true,
+        reversing: false,
+        resetToBase
+      };
+    }
+    return {
+      partProgress: sampleLeg(activeElapsed, forwardReverseOrder, false),
+      active: true,
+      inDelay: false,
+      inFirstLeg: true,
+      reversing: false,
+      resetToBase: false
+    };
+  }
+
+  if (playback.mode === "loop") {
+    const cycleElapsed = activeElapsed % totalLegMs;
+    return {
+      partProgress: sampleLeg(cycleElapsed, forwardReverseOrder, false),
+      active: true,
+      inDelay: false,
+      inFirstLeg: activeElapsed < totalLegMs,
+      reversing: false,
+      resetToBase: false
+    };
+  }
+
+  const cycleElapsed = activeElapsed % (totalLegMs * 2);
+  const reversing = cycleElapsed > totalLegMs;
+  const legElapsed = reversing ? cycleElapsed - totalLegMs : cycleElapsed;
+  const reverseOrder = reversing ? !forwardReverseOrder : forwardReverseOrder;
+  return {
+    partProgress: sampleLeg(legElapsed, reverseOrder, reversing),
+    active: true,
+    inDelay: false,
+    inFirstLeg: activeElapsed < totalLegMs,
+    reversing,
+    resetToBase: false
+  };
+}
+
 function hasOnlyKeys(value: Record<string, unknown>, allowed: readonly string[]): boolean {
   return Object.keys(value).every((key) => allowed.includes(key));
 }
@@ -1466,6 +1721,25 @@ export function isNodeMotion(value: unknown): value is NodeMotion {
     }
     return isNodeMotionClipSpeed(value.speed) &&
       hasOnlyKeys(value, ["id", "kind", "clipName", "clipIndex", "speed", "playback", "repetitions", "trigger"]);
+  }
+  if (value.kind === "explode") {
+    if ("action" in value && !isNodeMotionExplodeAction(value.action)) return false;
+    if ("playback" in value && !isNodeMotionPlayback(value.playback)) return false;
+    return isExplodeMotionPartList(value.parts) &&
+      isNodeMotionDuration(value.durationSeconds) &&
+      isNodeMotionExplodeStagger(value.staggerSeconds) &&
+      isNodeMotionEasing(value.easing) &&
+      hasOnlyKeys(value, [
+        "id",
+        "kind",
+        "action",
+        "parts",
+        "durationSeconds",
+        "staggerSeconds",
+        "easing",
+        "playback",
+        "trigger"
+      ]);
   }
   if (value.kind === "path") {
     if ("playback" in value && !isNodeMotionPlayback(value.playback)) return false;
@@ -1596,6 +1870,18 @@ function arePathWaypointsEqual(left: readonly PathWaypoint[], right: readonly Pa
   });
 }
 
+function areExplodePartsEqual(left: readonly ExplodeMotionPart[], right: readonly ExplodeMotionPart[]): boolean {
+  if (left.length !== right.length) return false;
+  return left.every((part, index) => {
+    const other = right[index]!;
+    return part.nodeId === other.nodeId &&
+      part.direction[0] === other.direction[0] &&
+      part.direction[1] === other.direction[1] &&
+      part.direction[2] === other.direction[2] &&
+      part.distance === other.distance;
+  });
+}
+
 export function areNodeMotionsEqual(left: NodeMotion | undefined, right: NodeMotion | undefined): boolean {
   if (!left || !right || left.kind !== right.kind || left.id !== right.id) return false;
   if (left.kind === "data-mapping") {
@@ -1637,6 +1923,15 @@ export function areNodeMotionsEqual(left: NodeMotion | undefined, right: NodeMot
       left.repetitions === right.repetitions &&
       areNodeMotionPlaybacksEqual(left.playback, right.playback);
   }
+  if (left.kind === "explode") {
+    return right.kind === "explode" &&
+      left.action === right.action &&
+      areExplodePartsEqual(left.parts, right.parts) &&
+      left.durationSeconds === right.durationSeconds &&
+      left.staggerSeconds === right.staggerSeconds &&
+      left.easing === right.easing &&
+      areNodeMotionPlaybacksEqual(left.playback, right.playback);
+  }
   if (left.kind === "path") {
     return right.kind === "path" &&
       arePathWaypointsEqual(left.waypoints, right.waypoints) &&
@@ -1673,6 +1968,7 @@ export function areNodeMotionsEqual(left: NodeMotion | undefined, right: NodeMot
     right.kind === "follow" ||
     right.kind === "look-at" ||
     right.kind === "glb-clip" ||
+    right.kind === "explode" ||
     right.kind === "path" ||
     right.kind === "material-transition" ||
     right.kind === "scale" ||

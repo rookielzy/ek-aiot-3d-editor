@@ -2252,3 +2252,273 @@ export async function verifyWorkbenchGlbAnimationClips(
     host.remove();
   }
 }
+
+export async function verifyWorkbenchExplodeAndReassemble(
+  locale: SupportedLocale,
+  mountWorkbench: (props: {
+    editor: Editor;
+    resolver: AssetResolverBridge;
+    loader: GltfLoaderAdapter;
+    rendererFactory(container: HTMLElement): RendererLike;
+    defaultLocale: SupportedLocale;
+  }, host: HTMLElement) => { unmount(): void },
+  selectOption: (trigger: HTMLElement, value: string) => void | Promise<void>
+) {
+  window.localStorage?.removeItem?.("ek-aiot.workbench.locale");
+  const manifestV1 = createGlbImportManifest({
+    gltf: {
+      parser: {
+        json: {
+          asset: { version: "2.0" },
+          scenes: [{ nodes: [0, 1, 2] }],
+          nodes: [
+            { name: "TopCover", translation: [0, 1, 0] },
+            { name: "Rotor", translation: [0, 0, 0] },
+            { name: "BottomCap", translation: [0, -1, 0] }
+          ]
+        }
+      }
+    }
+  });
+  const manifestV2 = createGlbImportManifest({
+    gltf: {
+      parser: {
+        json: {
+          asset: { version: "2.0" },
+          scenes: [{ nodes: [0, 1] }],
+          nodes: [
+            { name: "TopCover", translation: [0, 1, 0] },
+            { name: "Rotor", translation: [0, 0, 0] }
+          ]
+        }
+      }
+    }
+  });
+
+  let currentVersion: "v1" | "v2" = "v1";
+  const buildMotorScene = () => {
+    const root = new Group();
+    const cover = new Mesh(new BoxGeometry(1, 0.3, 1), new MeshBasicMaterial());
+    cover.name = "TopCover";
+    cover.position.set(0, 1, 0);
+    const rotor = new Mesh(new BoxGeometry(0.6, 0.8, 0.6), new MeshBasicMaterial());
+    rotor.name = "Rotor";
+    rotor.position.set(0, 0, 0);
+    root.add(cover, rotor);
+    if (currentVersion === "v1") {
+      const cap = new Mesh(new BoxGeometry(1, 0.3, 1), new MeshBasicMaterial());
+      cap.name = "BottomCap";
+      cap.position.set(0, -1, 0);
+      root.add(cap);
+    }
+    return root;
+  };
+
+  const editor = createEditor();
+  editor.dispatch({
+    type: "import-glb",
+    objectId: "motor",
+    name: "Motor",
+    expandImportedTargets: true,
+    asset: {
+      id: "motor-asset",
+      metadata: attachGlbImportManifestMetadata(undefined, manifestV1)
+    }
+  });
+  const snap = editor.getSnapshot();
+  const coverId = Object.values(snap.nodes).find((n) => n.kind === "imported" && n.name === "TopCover")!.id;
+  const rotorId = Object.values(snap.nodes).find((n) => n.kind === "imported" && n.name === "Rotor")!.id;
+  const capId = Object.values(snap.nodes).find((n) => n.kind === "imported" && n.name === "BottomCap")!.id;
+
+  const host = document.createElement("div");
+  document.body.append(host);
+  const view = mountWorkbench({
+    editor,
+    resolver: new AssetResolverBridge((asset) => ({
+      uri: `/${asset.id}.glb?v=${currentVersion}`,
+      metadata: { checksum: currentVersion }
+    })),
+    loader: {
+      load: async () => buildMotorScene(),
+      analyze: async () => ({
+        scene: buildMotorScene(),
+        animations: [],
+        manifest: currentVersion === "v1" ? manifestV1 : manifestV2,
+        diagnostics: []
+      })
+    },
+    rendererFactory: (container) => {
+      container.getBoundingClientRect = () => new DOMRect(0, 0, 240, 240);
+      const canvas = container.ownerDocument.createElement("canvas");
+      canvas.setPointerCapture = () => {};
+      canvas.releasePointerCapture = () => {};
+      return { domElement: canvas, setSize() {}, render() {}, dispose() {} };
+    },
+    defaultLocale: locale
+  }, host);
+
+  const labels = locale === "en"
+    ? {
+      inspector: "Scene inspector",
+      tab: "Motion",
+      addExplode: "Add explode & reassemble",
+      explodeAction: "Action",
+      duration: "Duration (s)",
+      stagger: "Part stagger (s)",
+      addPart: "Add part",
+      part1Distance: "Part 1 distance",
+      part1DirX: "Part 1 direction X",
+      part1DirY: "Part 1 direction Y",
+      part1DirZ: "Part 1 direction Z",
+      removePart3: "Remove part 3",
+      invalidStagger: "Enter a finite stagger interval of zero or greater.",
+      invalidPartDirection: "Enter a nonzero 3D direction vector for the part.",
+      invalidPartDistance: "Enter a finite distance of zero or greater.",
+      partMissing: "One or more explode parts are currently unavailable or cannot be transformed independently. Restore or replace them.",
+      preview: "Preview",
+      stop: "Stop",
+      enterPresentation: "Presentation mode",
+      exitPresentation: "Exit presentation"
+    }
+    : {
+      inspector: "场景检查器",
+      tab: "动效",
+      addExplode: "添加部件展开与复原",
+      explodeAction: "动作方式",
+      duration: "时长 (秒)",
+      stagger: "部件间隔 (秒)",
+      addPart: "添加部件",
+      part1Distance: "部件 1 距离",
+      part1DirX: "部件 1 方向 X",
+      part1DirY: "部件 1 方向 Y",
+      part1DirZ: "部件 1 方向 Z",
+      removePart3: "移除部件 3",
+      invalidStagger: "请输入有限且大于等于零的部件间隔。",
+      invalidPartDirection: "请输入非零的三维展开方向向量。",
+      invalidPartDistance: "请输入有限且大于等于零的展开距离。",
+      partMissing: "有一个或多个展开部件暂时无法解析或无法独立变换，请恢复或重新选择部件。",
+      preview: "预览",
+      stop: "停止",
+      enterPresentation: "展示模式",
+      exitPresentation: "退出展示"
+    };
+
+  try {
+    const ui = within(host);
+    const inspector = within(ui.getByRole("complementary", { name: labels.inspector, exact: true }));
+    const tree = within(ui.getByRole("tree"));
+    await waitFor(() => expect(editor.getRuntime()?.getNodeMotionPreviewState?.("motor")).toBe("ready"));
+
+    fireEvent.click(tree.getByRole("treeitem", { name: "Motor" }));
+    fireEvent.click(await inspector.findByRole("tab", { name: labels.tab, exact: true }));
+    const motionPanel = await inspector.findByRole("tabpanel", { name: labels.tab, exact: true });
+    const motion = within(motionPanel);
+
+    // 1. Add explode motion -> auto-populates TopCover, Rotor, BottomCap
+    fireEvent.click(motion.getByRole("button", { name: labels.addExplode, exact: true }));
+    await waitFor(() => expect(getNodeMotions(editor.getSnapshot().nodes.motor)).toHaveLength(1));
+    expect(getNodeMotions(editor.getSnapshot().nodes.motor)[0]).toMatchObject({
+      kind: "explode",
+      parts: [
+        { nodeId: coverId },
+        { nodeId: rotorId },
+        { nodeId: capId }
+      ]
+    });
+
+    const card = within(motionPanel.querySelector<HTMLElement>("[data-motion-index='0']")!);
+
+    // 2. Edit duration, stagger, part 1 direction & distance, and verify validation alerts
+    const durationInput = card.getByRole<HTMLInputElement>("spinbutton", { name: labels.duration, exact: true });
+    fireEvent.input(durationInput, { target: { value: "0.08" } });
+    fireEvent.keyDown(durationInput, { key: "Enter" });
+    await waitFor(() => expect(getNodeMotions(editor.getSnapshot().nodes.motor)[0]).toMatchObject({ durationSeconds: 0.08 }));
+
+    const staggerInput = card.getByRole<HTMLInputElement>("spinbutton", { name: labels.stagger, exact: true });
+    fireEvent.input(staggerInput, { target: { value: "-0.1" } });
+    fireEvent.keyDown(staggerInput, { key: "Enter" });
+    expect((await card.findByRole("alert")).textContent).toBe(labels.invalidStagger);
+
+    fireEvent.input(staggerInput, { target: { value: "0.04" } });
+    fireEvent.keyDown(staggerInput, { key: "Enter" });
+    await waitFor(() => expect(getNodeMotions(editor.getSnapshot().nodes.motor)[0]).toMatchObject({ staggerSeconds: 0.04 }));
+
+    // Reject zero direction on part 1 ([0, 1, 0] -> setting Y to 0 makes [0, 0, 0])
+    const dirYInput = card.getByRole<HTMLInputElement>("spinbutton", { name: labels.part1DirY, exact: true });
+    fireEvent.input(dirYInput, { target: { value: "0" } });
+    fireEvent.keyDown(dirYInput, { key: "Enter" });
+    expect((await card.findByRole("alert")).textContent).toBe(labels.invalidPartDirection);
+
+    // Update part 1 distance to 2.5 (and reject negative distance first)
+    const distInput = card.getByRole<HTMLInputElement>("spinbutton", { name: labels.part1Distance, exact: true });
+    fireEvent.input(distInput, { target: { value: "-1" } });
+    fireEvent.keyDown(distInput, { key: "Enter" });
+    expect((await card.findByRole("alert")).textContent).toBe(labels.invalidPartDistance);
+
+    fireEvent.input(distInput, { target: { value: "2.5" } });
+    fireEvent.keyDown(distInput, { key: "Enter" });
+    await waitFor(() => expect(getNodeMotions(editor.getSnapshot().nodes.motor)[0]).toMatchObject({
+      parts: [
+        { nodeId: coverId, direction: [0, 1, 0], distance: 2.5 },
+        { nodeId: rotorId },
+        { nodeId: capId }
+      ]
+    }));
+
+    // Remove part 3 and re-add it via Add part button
+    fireEvent.click(card.getByRole("button", { name: labels.removePart3, exact: true }));
+    await waitFor(() => {
+      const m = getNodeMotions(editor.getSnapshot().nodes.motor)[0];
+      expect(m?.kind === "explode" && m.parts.length).toBe(2);
+    });
+    fireEvent.click(card.getByRole("button", { name: labels.addPart, exact: true }));
+    await waitFor(() => {
+      const m = getNodeMotions(editor.getSnapshot().nodes.motor)[0];
+      expect(m?.kind === "explode" && m.parts.length === 3 && m.parts[2]?.nodeId === capId).toBe(true);
+    });
+
+    // 3. Edit preview explodes TopCover to y = 3.5 and Stop restores y = 1.0
+    const runtime = editor.getRuntime()!;
+    const coverObj = runtime.getNodeTarget(coverId)!;
+    fireEvent.click(card.getByRole("button", { name: labels.preview, exact: true }));
+    await waitFor(() => expect(coverObj.position.y).toBeCloseTo(3.5, 1), { timeout: 3000 });
+    fireEvent.click(card.getByRole("button", { name: labels.stop, exact: true }));
+    await waitFor(() => expect(runtime.getNodeMotionPreviewState?.("motor", 0)).toBe("ready"));
+    expect(coverObj.position.y).toBeCloseTo(1, 3);
+
+    // 4. Missing part after GLB replacement surfaces warning, disables preview, preserves config, and recovers on restore
+    currentVersion = "v2";
+    await act(async () => {
+      await runtime.project();
+    });
+    await waitFor(() => expect(motionPanel.textContent).toContain(labels.partMissing));
+    expect((card.getByRole("button", { name: labels.preview, exact: true }) as HTMLButtonElement).disabled).toBe(true);
+
+    currentVersion = "v1";
+    await act(async () => {
+      await runtime.project();
+    });
+    await waitFor(() => expect(motionPanel.textContent).not.toContain(labels.partMissing));
+    await waitFor(() => expect((card.getByRole("button", { name: labels.preview, exact: true }) as HTMLButtonElement).disabled).toBe(false));
+
+    // 5. Presentation mode: trigger 1 explodes -> trigger 2 reassembles -> exit presentation restores
+    const restoredCover = runtime.getNodeTarget(coverId)!;
+    fireEvent.click(ui.getByRole("button", { name: labels.enterPresentation, exact: true }));
+    await waitFor(() => expect(runtime.isPresentationMode?.()).toBe(true));
+    act(() => {
+      runtime.triggerPresentationNode?.("motor", 0);
+    });
+    await waitFor(() => expect(restoredCover.position.y).toBeCloseTo(3.5, 1), { timeout: 3000 });
+    act(() => {
+      runtime.triggerPresentationNode?.("motor", 0);
+    });
+    await waitFor(() => expect(restoredCover.position.y).toBeCloseTo(1, 1), { timeout: 3000 });
+    fireEvent.click(ui.getByRole("button", { name: labels.exitPresentation, exact: true }));
+    await waitFor(() => expect(runtime.isPresentationMode?.()).toBe(false));
+    expect(restoredCover.position.y).toBeCloseTo(1, 3);
+  } finally {
+    view.unmount();
+    editor.dispose();
+    host.remove();
+  }
+}

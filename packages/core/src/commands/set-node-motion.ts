@@ -3,6 +3,8 @@ import {
   cloneNodeMotion,
   cloneNodeMotions,
   getNodeMotions,
+  isExplodeMotion,
+  isNodeMotionExplodePartResolved,
   isNodeMotionFollowTargetResolved,
   isTargetConstraintMotion,
   isTriggerableNodeMotion,
@@ -42,12 +44,20 @@ export function applySetNodeMotions(snapshot: SceneSnapshot, command: SetNodeMot
         : []
     )
   );
+  const previousExplodePartIds = new Set<string>(
+    previousMotions.flatMap((motion) =>
+      isExplodeMotion(motion)
+        ? motion.parts.map((part) => part.nodeId)
+        : []
+    )
+  );
   for (const motion of command.motions) {
     if (!supportsNodeMotionKind(node, motion.kind)) {
       throw new Error(`Node ${command.nodeId} does not support ${motion.kind} motions.`);
     }
     validateMotionTriggerTarget(snapshot, motion, previousTriggerTargetIds);
     validateMotionFollowTarget(snapshot, command.nodeId, motion, previousMotionTargetIds);
+    validateMotionExplodeParts(snapshot, motion, previousExplodePartIds);
   }
   if (areNodeMotionListsEqual(previousMotions, command.motions)) {
     return snapshot;
@@ -93,5 +103,18 @@ function validateMotionFollowTarget(
   }
   if (!previousTargetIds.has(nextTargetId) && !isNodeMotionFollowTargetResolved(snapshot, nodeId, nextTargetId)) {
     throw new Error(`Node ${nextTargetId} cannot be used as a ${motion.kind} motion target.`);
+  }
+}
+
+function validateMotionExplodeParts(
+  snapshot: SceneSnapshot,
+  motion: NodeMotion,
+  previousPartIds: ReadonlySet<string>
+): void {
+  if (!isExplodeMotion(motion)) return;
+  for (const part of motion.parts) {
+    if (!previousPartIds.has(part.nodeId) && !isNodeMotionExplodePartResolved(snapshot, part.nodeId)) {
+      throw new Error(`Node ${part.nodeId} cannot be used as an explode motion part.`);
+    }
   }
 }

@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { BoxGeometry, Color, Mesh, MeshBasicMaterial, MeshStandardMaterial, Vector3 } from "three";
 import { GLTFLoader } from "three/examples/jsm/loaders/GLTFLoader.js";
-import { AssetResolverBridge, attachGlbImportManifestMetadata, buildDataConfigProblems, buildNodeMotionFields, buildSaveDataConnectionCommand, buildSaveDataObjectBindingCommand, buildSaveDataQueryCommand, buildWorkbenchModel, computePathMotionLength, createDefaultDataQueryUpdatePolicy, createEditor, createGlbImportManifest, createNodeMotionForNode, DEFAULT_DATA_MAPPING_MOTION, DEFAULT_FOLLOW_MOTION, DEFAULT_GLB_CLIP_MOTION, DEFAULT_LOOK_AT_MOTION, DEFAULT_PATH_MOTION, DEFAULT_SCALE_MOTION, evaluateGlbClipFrame, evaluateNodeMotionDataCondition, evaluateNodeMotionDataMapping, evaluatePathMotionSample, getGlbAnimationClipsFromSnapshot, getNodeMotionPropertyChannel, getNodeMotionPropertyChannels, getNodeMotions, isNodeMotionClipMissing, isNodeMotionClipResolvedInSnapshot, isNodeMotionFollowTargetResolved, isNodeMotionTargetMissing, isNodeMotionTriggerTargetMissing, NODE_MOTION_DATA_MAPPING_PROPERTIES, NODE_MOTION_DATA_OPERATORS, NODE_MOTION_EASINGS, NODE_MOTION_FOLLOW_AXES, NODE_MOTION_KINDS, NODE_MOTION_LOOK_AT_AXES, NODE_MOTION_PATH_FORWARD_AXES, NODE_MOTION_PATH_TIMING_MODES, NODE_MOTION_SCALE_ORIGINS, NODE_MOTION_TRIGGER_KINDS, resolveGlbAnimationClip, resolveNodeMotionPathTarget, resolveNodeMotionTrigger, resolvePathMotionDurationSeconds, supportsNodeGlbClipMotion, supportsNodeScaleMotion, updateNodeMotionField, validateSceneSnapshot, type DataMappingMotion, type DataRequestExecutor, type DataResponseDescriptor, type Editor, type FollowMotion, type GlbClipMotion, type LookAtMotion, type NodeMotion, type NodeMotionDataConditionTrigger, type PathMotion, type ScaleMotion } from "../index";
+import { AssetResolverBridge, attachGlbImportManifestMetadata, buildDataConfigProblems, buildNodeMotionFields, buildSaveDataConnectionCommand, buildSaveDataObjectBindingCommand, buildSaveDataQueryCommand, buildWorkbenchModel, computeExplodePartOffset, computePathMotionLength, createDefaultDataQueryUpdatePolicy, createEditor, createGlbImportManifest, createNodeClipboardPayload, createNodeMotionForNode, DEFAULT_DATA_MAPPING_MOTION, DEFAULT_EXPLODE_MOTION, DEFAULT_FOLLOW_MOTION, DEFAULT_GLB_CLIP_MOTION, DEFAULT_LOOK_AT_MOTION, DEFAULT_PATH_MOTION, DEFAULT_SCALE_MOTION, evaluateExplodeFrame, evaluateGlbClipFrame, evaluateNodeMotionDataCondition, evaluateNodeMotionDataMapping, evaluatePathMotionSample, getGlbAnimationClipsFromSnapshot, getNodeMotionPropertyChannel, getNodeMotionPropertyChannels, getNodeMotions, isNodeMotionClipMissing, isNodeMotionClipResolvedInSnapshot, isNodeMotionExplodePartResolved, isNodeMotionFollowTargetResolved, isNodeMotionTargetMissing, isNodeMotionTriggerTargetMissing, NODE_MOTION_DATA_MAPPING_PROPERTIES, NODE_MOTION_DATA_OPERATORS, NODE_MOTION_EASINGS, NODE_MOTION_EXPLODE_ACTIONS, NODE_MOTION_FOLLOW_AXES, NODE_MOTION_KINDS, NODE_MOTION_LOOK_AT_AXES, NODE_MOTION_PATH_FORWARD_AXES, NODE_MOTION_PATH_TIMING_MODES, NODE_MOTION_SCALE_ORIGINS, NODE_MOTION_TRIGGER_KINDS, resolveGlbAnimationClip, resolveNodeMotionPathTarget, resolveNodeMotionTrigger, resolvePathMotionDurationSeconds, supportsNodeExplodeMotion, supportsNodeGlbClipMotion, supportsNodeScaleMotion, updateNodeMotionField, validateSceneSnapshot, type DataMappingMotion, type DataRequestExecutor, type DataResponseDescriptor, type Editor, type ExplodeMotion, type FollowMotion, type GlbClipMotion, type LookAtMotion, type NodeMotion, type NodeMotionDataConditionTrigger, type PathMotion, type ScaleMotion } from "../index";
 
 describe("node motion authoring", () => {
   it("commits, validates, copies, removes, and restores motion through Editor", () => {
@@ -5046,6 +5046,685 @@ describe("device data motion authoring, evaluation, and diagnostics", () => {
     }
   });
 });
+
+describe("explode and reassemble motions", () => {
+  it("evaluates normalized part offsets, staggered explode/reassemble frames, playback modes, and validates/persists/remaps explode config", () => {
+    expect(NODE_MOTION_KINDS).toContain("explode");
+    expect(NODE_MOTION_EXPLODE_ACTIONS).toEqual(["toggle", "explode", "reassemble"]);
+    expect(DEFAULT_EXPLODE_MOTION).toMatchObject({
+      kind: "explode",
+      parts: [],
+      durationSeconds: 1,
+      staggerSeconds: 0.15,
+      easing: "ease-in-out"
+    });
+    expect(getNodeMotionPropertyChannel(DEFAULT_EXPLODE_MOTION)).toBe("explode");
+
+    // Offset normalizes arbitrary 3D direction vector before scaling by distance
+    expect(computeExplodePartOffset([0, 2, 0], 1.5)).toEqual([0, 1.5, 0]);
+    const diag = computeExplodePartOffset([3, 4, 0], 5);
+    expect(diag[0]).toBeCloseTo(3, 6);
+    expect(diag[1]).toBeCloseTo(4, 6);
+    expect(diag[2]).toBeCloseTo(0, 6);
+
+    // Pure staggered explode: 2 parts, duration=1s, stagger=0.5s -> total span=1.5s
+    const onceHold = { mode: "once", delaySeconds: 0, endBehavior: "hold" } as const;
+    expect(evaluateExplodeFrame(0, 2, 1, 0.5, "linear", onceHold, "explode")).toEqual({
+      partProgress: [0, 0],
+      active: true,
+      inDelay: false,
+      inFirstLeg: true,
+      reversing: false,
+      resetToBase: false
+    });
+    expect(evaluateExplodeFrame(500, 2, 1, 0.5, "linear", onceHold, "explode")).toEqual({
+      partProgress: [0.5, 0],
+      active: true,
+      inDelay: false,
+      inFirstLeg: true,
+      reversing: false,
+      resetToBase: false
+    });
+    expect(evaluateExplodeFrame(1000, 2, 1, 0.5, "linear", onceHold, "explode")).toEqual({
+      partProgress: [1, 0.5],
+      active: true,
+      inDelay: false,
+      inFirstLeg: true,
+      reversing: false,
+      resetToBase: false
+    });
+    expect(evaluateExplodeFrame(1500, 2, 1, 0.5, "linear", onceHold, "explode")).toEqual({
+      partProgress: [1, 1],
+      active: false,
+      inDelay: false,
+      inFirstLeg: true,
+      reversing: false,
+      resetToBase: false
+    });
+
+    // Reassemble reverses stagger order: part 1 starts at 0ms, part 0 starts at 500ms
+    expect(evaluateExplodeFrame(500, 2, 1, 0.5, "linear", onceHold, "reassemble")).toEqual({
+      partProgress: [0, 0.5],
+      active: true,
+      inDelay: false,
+      inFirstLeg: true,
+      reversing: false,
+      resetToBase: false
+    });
+    expect(evaluateExplodeFrame(1000, 2, 1, 0.5, "linear", onceHold, "reassemble")).toEqual({
+      partProgress: [0.5, 1],
+      active: true,
+      inDelay: false,
+      inFirstLeg: true,
+      reversing: false,
+      resetToBase: false
+    });
+    expect(evaluateExplodeFrame(1500, 2, 1, 0.5, "linear", onceHold, "reassemble")).toEqual({
+      partProgress: [1, 1],
+      active: false,
+      inDelay: false,
+      inFirstLeg: true,
+      reversing: false,
+      resetToBase: false
+    });
+
+    // Delay + once reset
+    const onceReset = { mode: "once", delaySeconds: 0.25, endBehavior: "reset" } as const;
+    expect(evaluateExplodeFrame(100, 2, 1, 0.5, "linear", onceReset, "explode")).toMatchObject({
+      partProgress: [0, 0],
+      active: true,
+      inDelay: true,
+      resetToBase: false
+    });
+    expect(evaluateExplodeFrame(1750, 2, 1, 0.5, "linear", onceReset, "explode")).toMatchObject({
+      partProgress: [0, 0],
+      active: false,
+      resetToBase: true
+    });
+
+    // Ping-pong: forward leg [0..1500ms] explodes, return leg [1500..3000ms] reassembles in reverse stagger
+    const pingPong = { mode: "ping-pong", delaySeconds: 0, endBehavior: "hold" } as const;
+    expect(evaluateExplodeFrame(2000, 2, 1, 0.5, "linear", pingPong, "explode")).toEqual({
+      partProgress: [1, 0.5],
+      active: true,
+      inDelay: false,
+      inFirstLeg: false,
+      reversing: true,
+      resetToBase: false
+    });
+    expect(evaluateExplodeFrame(2500, 2, 1, 0.5, "linear", pingPong, "explode")).toEqual({
+      partProgress: [0.5, 0],
+      active: true,
+      inDelay: false,
+      inFirstLeg: false,
+      reversing: true,
+      resetToBase: false
+    });
+
+    // Authoring via Editor: validation, undo/redo, duplicate remapping, .ek3d round-trip
+    const editor = createEditor();
+    const manifest = createGlbImportManifest({
+      gltf: {
+        parser: {
+          json: {
+            asset: { version: "2.0" },
+            scenes: [{ nodes: [0, 1, 2] }],
+            nodes: [{ name: "TopCover" }, { name: "Rotor" }, { name: "Base" }]
+          }
+        }
+      }
+    });
+    expect(editor.dispatch({
+      type: "import-glb",
+      objectId: "motor",
+      name: "Motor",
+      expandImportedTargets: true,
+      asset: {
+        id: "motor-asset",
+        source: new Uint8Array([103, 108, 84, 70]),
+        metadata: attachGlbImportManifestMetadata(undefined, manifest)
+      }
+    }).ok).toBe(true);
+    const snap = editor.getSnapshot();
+    const coverId = Object.values(snap.nodes).find((n) => n.name === "TopCover")!.id;
+    const rotorId = Object.values(snap.nodes).find((n) => n.name === "Rotor")!.id;
+    const baseId = Object.values(snap.nodes).find((n) => n.name === "Base")!.id;
+
+    expect(supportsNodeExplodeMotion(snap.nodes.motor)).toBe(true);
+    expect(supportsNodeExplodeMotion(snap.nodes[coverId])).toBe(true);
+    expect(isNodeMotionExplodePartResolved(snap, coverId)).toBe(true);
+    expect(isNodeMotionExplodePartResolved(snap, "missing-part")).toBe(false);
+
+    const explode: ExplodeMotion = {
+      id: "explode-motor",
+      kind: "explode",
+      action: "toggle",
+      parts: [
+        { nodeId: coverId, direction: [0, 1, 0], distance: 2 },
+        { nodeId: rotorId, direction: [1, 0, 0], distance: 1.5 },
+        { nodeId: baseId, direction: [0, -1, 0], distance: 1 }
+      ],
+      durationSeconds: 0.8,
+      staggerSeconds: 0.2,
+      easing: "ease-out",
+      playback: { mode: "once", delaySeconds: 0, endBehavior: "hold" },
+      trigger: { kind: "click" }
+    };
+
+    expect(editor.dispatch({ type: "set-node-motion", nodeId: "motor", motion: explode }).ok).toBe(true);
+    expect(getNodeMotions(editor.getSnapshot().nodes.motor)).toEqual([explode]);
+    expect(validateSceneSnapshot(editor.getSnapshot()).ok).toBe(true);
+
+    // Reject invalid explode configurations
+    const invalidCases: unknown[] = [
+      { ...explode, parts: [{ nodeId: coverId, direction: [0, 0, 0], distance: 1 }] },
+      { ...explode, parts: [{ nodeId: coverId, direction: [0, 1, 0], distance: -0.5 }] },
+      { ...explode, parts: [{ nodeId: coverId, direction: [0, 1, 0], distance: 1 }, { nodeId: coverId, direction: [1, 0, 0], distance: 1 }] },
+      { ...explode, durationSeconds: 0 },
+      { ...explode, staggerSeconds: -0.1 },
+      { ...explode, action: "invalid" },
+      { ...explode, parts: [{ nodeId: "missing-part", direction: [0, 1, 0], distance: 1 }] }
+    ];
+    for (const invalid of invalidCases) {
+      expect(editor.dispatch({ type: "set-node-motion", nodeId: "motor", motion: invalid as NodeMotion }).ok).toBe(false);
+    }
+
+    // Undo/redo
+    expect(editor.undo().ok).toBe(true);
+    expect(getNodeMotions(editor.getSnapshot().nodes.motor)).toEqual([]);
+    expect(editor.redo().ok).toBe(true);
+    expect(getNodeMotions(editor.getSnapshot().nodes.motor)).toEqual([explode]);
+
+    // Copy/paste selected node remaps part nodeIds to the duplicated imported child nodes
+    const clipboard = createNodeClipboardPayload(editor.getSnapshot(), ["motor"]);
+    const pasted = editor.dispatch({ type: "paste-objects", payload: clipboard, objectIdMap: { motor: "motor-copy" } });
+    expect(pasted.ok).toBe(true);
+    const copiedMotion = getNodeMotions(pasted.snapshot.nodes["motor-copy"])[0] as ExplodeMotion;
+    expect(copiedMotion.kind).toBe("explode");
+    expect(copiedMotion.parts).toHaveLength(3);
+    expect(copiedMotion.parts.map((p) => p.nodeId)).not.toEqual([coverId, rotorId, baseId]);
+    for (const part of copiedMotion.parts) {
+      const copiedPartNode = pasted.snapshot.nodes[part.nodeId];
+      expect(copiedPartNode?.kind === "imported" && copiedPartNode.ownerObjectId === "motor-copy").toBe(true);
+    }
+
+    // .ek3d export/import round-trip preserves exact explode config
+    const exported = editor.exportProject();
+    expect(exported.problems).toEqual([]);
+    expect(exported.ok).toBe(true);
+    const reopened = createEditor();
+    const restored = reopened.importProject(new Uint8Array(exported.packageBytes!));
+    expect(restored.ok).toBe(true);
+    expect(getNodeMotions(reopened.getSnapshot().nodes.motor)).toEqual([explode]);
+    reopened.dispose();
+    editor.dispose();
+  });
+
+  it("previews staggered explode and reassemble in edit mode, restores edit poses on stop, and plays toggle/explicit explode and reassemble after .ek3d restore", async () => {
+    const motorGlb = createMotorAssemblyGlb();
+    const author = createEditor();
+    try {
+      const imported = await author.importGlbAsset({
+        objectId: "motor",
+        name: "Motor",
+        expandImportedTargets: true,
+        loader: createGlbParseLoader(motorGlb),
+        asset: { id: "motor-glb", kind: "glb", label: "motor.glb", source: motorGlb }
+      });
+      expect(imported.ok).toBe(true);
+      const snap = author.getSnapshot();
+      const coverId = Object.values(snap.nodes).find((n) => n.kind === "imported" && n.name === "TopCover")!.id;
+      const rotorId = Object.values(snap.nodes).find((n) => n.kind === "imported" && n.name === "Rotor")!.id;
+      const capId = Object.values(snap.nodes).find((n) => n.kind === "imported" && n.name === "BottomCap")!.id;
+
+      const toggleExplode: ExplodeMotion = {
+        id: "motor-toggle",
+        kind: "explode",
+        action: "toggle",
+        parts: [
+          { nodeId: coverId, direction: [0, 1, 0], distance: 2 },
+          { nodeId: rotorId, direction: [1, 0, 0], distance: 1.5 },
+          { nodeId: capId, direction: [0, -1, 0], distance: 1 }
+        ],
+        durationSeconds: 1,
+        staggerSeconds: 0.5,
+        easing: "linear",
+        playback: { mode: "once", delaySeconds: 0, endBehavior: "hold" },
+        trigger: { kind: "click" }
+      };
+      const explicitExplode: ExplodeMotion = {
+        ...toggleExplode,
+        id: "motor-explode",
+        action: "explode"
+      };
+      const explicitReassemble: ExplodeMotion = {
+        ...toggleExplode,
+        id: "motor-reassemble",
+        action: "reassemble"
+      };
+
+      expect(author.dispatch({
+        type: "set-node-motions",
+        nodeId: "motor",
+        motions: [toggleExplode, explicitExplode, explicitReassemble]
+      }).ok).toBe(true);
+      expect(author.dispatch({ type: "select-node", nodeId: "motor" }).ok).toBe(true);
+
+      const authorHarness = createAnimatedGlbRuntimeHarness(() => motorGlb);
+      const authorRuntime = authorHarness.mount(author);
+      await authorRuntime.project();
+      expect(authorRuntime.getNodeMotionPreviewState!("motor", 0)).toBe("ready");
+
+      const coverObj = authorRuntime.getNodeTarget(coverId)!;
+      const rotorObj = authorRuntime.getNodeTarget(rotorId)!;
+      const capObj = authorRuntime.getNodeTarget(capId)!;
+      expect(coverObj.position.toArray()).toEqual([0, 1, 0]);
+      expect(rotorObj.position.toArray()).toEqual([0, 0, 0]);
+      expect(capObj.position.toArray()).toEqual([0, -1, 0]);
+
+      // 1. Edit preview: staggered explode -> Cover starts at 0ms, Rotor at 500ms, BottomCap at 1000ms
+      expect(authorRuntime.startNodeMotionPreview!("motor", 0)).toBe(true);
+      authorHarness.frame(0);
+      expect(coverObj.position.y).toBeCloseTo(1, 3);
+      expect(rotorObj.position.x).toBeCloseTo(0, 3);
+      expect(capObj.position.y).toBeCloseTo(-1, 3);
+
+      authorHarness.frame(500);
+      expect(coverObj.position.y).toBeCloseTo(2, 3);
+      expect(rotorObj.position.x).toBeCloseTo(0, 3);
+      expect(capObj.position.y).toBeCloseTo(-1, 3);
+
+      authorHarness.frame(1000);
+      expect(coverObj.position.y).toBeCloseTo(3, 3);
+      expect(rotorObj.position.x).toBeCloseTo(0.75, 3);
+      expect(capObj.position.y).toBeCloseTo(-1, 3);
+
+      authorHarness.frame(2000);
+      expect(coverObj.position.y).toBeCloseTo(3, 3);
+      expect(rotorObj.position.x).toBeCloseTo(1.5, 3);
+      expect(capObj.position.y).toBeCloseTo(-2, 3);
+
+      // Stop edit preview restores all parts to exact base edit poses
+      authorRuntime.stopNodeMotionPreview!();
+      expect(coverObj.position.toArray()).toEqual([0, 1, 0]);
+      expect(rotorObj.position.toArray()).toEqual([0, 0, 0]);
+      expect(capObj.position.toArray()).toEqual([0, -1, 0]);
+
+      // Preview explicit reassemble starts from exploded pose and returns to base pose
+      expect(authorRuntime.startNodeMotionPreview!("motor", 2)).toBe(true);
+      authorHarness.frame(0);
+      expect(coverObj.position.y).toBeCloseTo(3, 3);
+      expect(rotorObj.position.x).toBeCloseTo(1.5, 3);
+      expect(capObj.position.y).toBeCloseTo(-2, 3);
+      authorHarness.frame(500);
+      expect(capObj.position.y).toBeCloseTo(-1.5, 3);
+      expect(rotorObj.position.x).toBeCloseTo(1.5, 3);
+      expect(coverObj.position.y).toBeCloseTo(3, 3);
+      authorHarness.frame(2000);
+      expect(coverObj.position.y).toBeCloseTo(1, 3);
+      expect(rotorObj.position.x).toBeCloseTo(0, 3);
+      expect(capObj.position.y).toBeCloseTo(-1, 3);
+      authorRuntime.stopNodeMotionPreview!();
+      expect(coverObj.position.toArray()).toEqual([0, 1, 0]);
+
+      // 2. Save .ek3d and reopen in a clean editor for presentation mode verification
+      const exported = author.exportProject();
+      expect(exported.ok).toBe(true);
+      const reopened = createEditor();
+      try {
+        expect(reopened.importProject(new Uint8Array(exported.packageBytes!)).ok).toBe(true);
+        const harness = createAnimatedGlbRuntimeHarness(() => motorGlb);
+        const runtime = harness.mount(reopened);
+        await runtime.project();
+        const cover = runtime.getNodeTarget(coverId)!;
+        const rotor = runtime.getNodeTarget(rotorId)!;
+        const cap = runtime.getNodeTarget(capId)!;
+
+        runtime.setPresentationMode!(true);
+
+        // First trigger on toggle motion -> explodes with stagger and holds
+        expect(runtime.triggerPresentationNode!("motor", "motor-toggle")).toBe(true);
+        harness.frame(0);
+        harness.frame(2000);
+        expect(cover.position.y).toBeCloseTo(3, 3);
+        expect(rotor.position.x).toBeCloseTo(1.5, 3);
+        expect(cap.position.y).toBeCloseTo(-2, 3);
+
+        // Second trigger on same toggle motion -> reassembles in reverse stagger back to exact base poses
+        expect(runtime.triggerPresentationNode!("motor", "motor-toggle")).toBe(true);
+        harness.frame(2100);
+        expect(cover.position.y).toBeCloseTo(3, 3);
+        expect(rotor.position.x).toBeCloseTo(1.5, 3);
+        expect(cap.position.y).toBeCloseTo(-2, 3);
+        harness.frame(2600); // 500ms into reassemble: cap halfway back, rotor/cover still waiting
+        expect(cap.position.y).toBeCloseTo(-1.5, 3);
+        expect(rotor.position.x).toBeCloseTo(1.5, 3);
+        expect(cover.position.y).toBeCloseTo(3, 3);
+        harness.frame(4100); // 2000ms into reassemble: all back at exact base poses
+        expect(cover.position.y).toBeCloseTo(1, 3);
+        expect(rotor.position.x).toBeCloseTo(0, 3);
+        expect(cap.position.y).toBeCloseTo(-1, 3);
+
+        // Mid-flight toggle reversal: explode halfway (750ms) then toggle -> smooth handoff without teleport!
+        expect(runtime.triggerPresentationNode!("motor", "motor-toggle")).toBe(true);
+        harness.frame(5000);
+        harness.frame(5750); // Cover at 75% (y=2.5), Rotor at 25% (x=0.375), Cap still at base (y=-1)
+        expect(cover.position.y).toBeCloseTo(2.5, 3);
+        expect(rotor.position.x).toBeCloseTo(0.375, 3);
+        expect(cap.position.y).toBeCloseTo(-1, 3);
+
+        expect(runtime.triggerPresentationNode!("motor", "motor-toggle")).toBe(true);
+        harness.frame(5800); // t=0 of reassemble: stays at exact live positions (zero jump!)
+        expect(cover.position.y).toBeCloseTo(2.5, 3);
+        expect(rotor.position.x).toBeCloseTo(0.375, 3);
+        expect(cap.position.y).toBeCloseTo(-1, 3);
+        harness.frame(7800); // Completed reassemble: all back to exact base poses
+        expect(cover.position.y).toBeCloseTo(1, 3);
+        expect(rotor.position.x).toBeCloseTo(0, 3);
+        expect(cap.position.y).toBeCloseTo(-1, 3);
+
+        // Explicit separate Explode and Reassemble motions hand off smoothly too
+        expect(runtime.triggerPresentationNode!("motor", "motor-explode")).toBe(true);
+        harness.frame(8000);
+        harness.frame(9000); // Cover at 3, Rotor at 0.75, Cap at -1
+        expect(cover.position.y).toBeCloseTo(3, 3);
+        expect(rotor.position.x).toBeCloseTo(0.75, 3);
+        expect(runtime.triggerPresentationNode!("motor", "motor-reassemble")).toBe(true);
+        harness.frame(9100); // Continuous from live pose
+        expect(cover.position.y).toBeCloseTo(3, 3);
+        expect(rotor.position.x).toBeCloseTo(0.75, 3);
+        harness.frame(11100);
+        expect(cover.position.y).toBeCloseTo(1, 3);
+        expect(rotor.position.x).toBeCloseTo(0, 3);
+        expect(cap.position.y).toBeCloseTo(-1, 3);
+
+        // Explode again then exit presentation mode mid-exploded -> restores edit transforms cleanly
+        expect(runtime.triggerPresentationNode!("motor", "motor-explode")).toBe(true);
+        harness.frame(12000);
+        harness.frame(14000);
+        expect(cover.position.y).toBeCloseTo(3, 3);
+        runtime.setPresentationMode!(false);
+        expect(cover.position.toArray()).toEqual([0, 1, 0]);
+        expect(rotor.position.toArray()).toEqual([0, 0, 0]);
+        expect(cap.position.toArray()).toEqual([0, -1, 0]);
+      } finally {
+        reopened.dispose();
+      }
+    } finally {
+      author.dispose();
+    }
+  });
+
+  it("enforces ADR 0002 for explode: parallel rotation on parts, data-mapping precedence on part position, and smooth handoff with parametric position motions", async () => {
+    const motorGlb = createMotorAssemblyGlb();
+    const editor = createEditor();
+    try {
+      const imported = await editor.importGlbAsset({
+        objectId: "motor",
+        name: "Motor",
+        expandImportedTargets: true,
+        loader: createGlbParseLoader(motorGlb),
+        asset: { id: "motor-glb", kind: "glb", label: "motor.glb", source: motorGlb }
+      });
+      expect(imported.ok).toBe(true);
+      const snap = editor.getSnapshot();
+      const coverId = Object.values(snap.nodes).find((n) => n.kind === "imported" && n.name === "TopCover")!.id;
+      const rotorId = Object.values(snap.nodes).find((n) => n.kind === "imported" && n.name === "Rotor")!.id;
+
+      // Motor has explode (Cover +Y 2, Rotor +X 1.5); Rotor also spins on Y (parallel channel!) and has a slide-position motion.
+      expect(editor.dispatch({
+        type: "set-node-motion",
+        nodeId: "motor",
+        motion: {
+          id: "explode-all",
+          kind: "explode",
+          action: "explode",
+          parts: [
+            { nodeId: coverId, direction: [0, 1, 0], distance: 2 },
+            { nodeId: rotorId, direction: [1, 0, 0], distance: 1.5 }
+          ],
+          durationSeconds: 1,
+          staggerSeconds: 0,
+          easing: "linear",
+          trigger: { kind: "click" }
+        }
+      }).ok).toBe(true);
+      expect(editor.dispatch({
+        type: "set-node-motions",
+        nodeId: rotorId,
+        motions: [
+          { id: "spin", kind: "continuous-spin", axis: "y", degreesPerSecond: 180, trigger: { kind: "scene-load" } },
+          { id: "slide", kind: "one-way-translation", axis: "x", distance: 4, durationSeconds: 1, easing: "linear", trigger: { kind: "click" } }
+        ]
+      }).ok).toBe(true);
+
+      const harness = createAnimatedGlbRuntimeHarness(() => motorGlb);
+      const runtime = harness.mount(editor);
+      await runtime.project();
+      const cover = runtime.getNodeTarget(coverId)!;
+      const rotor = runtime.getNodeTarget(rotorId)!;
+      const baseRotorQuat = rotor.quaternion.clone();
+
+      runtime.setPresentationMode!(true);
+
+      // 1. Trigger explode while Rotor is spinning -> both run in parallel!
+      expect(runtime.triggerPresentationNode!("motor", "explode-all")).toBe(true);
+      harness.frame(0);
+      harness.frame(500);
+      expect(cover.position.y).toBeCloseTo(2, 3);
+      expect(rotor.position.x).toBeCloseTo(0.75, 3);
+      expect(rotor.quaternion.angleTo(baseRotorQuat) * (180 / Math.PI)).toBeCloseTo(90, 1);
+
+      // 2. Parametric position motion on Rotor ("slide") takes over Rotor.position smoothly from x=0.75 while Cover finishes exploding!
+      expect(runtime.triggerPresentationNode!(rotorId, "slide")).toBe(true);
+      harness.frame(500); // First frame of slide: continuous at x=0.75 (no jump to 0!)
+      expect(rotor.position.x).toBeCloseTo(0.75, 3);
+      harness.frame(1000); // Cover reached exploded y=3, Rotor halfway from 0.75 to 4 -> 2.375
+      expect(cover.position.y).toBeCloseTo(3, 3);
+      expect(rotor.position.x).toBeCloseTo(2.375, 2);
+
+      // 3. Real-time data-mapping on Rotor.position preempts explode on Rotor while Cover still explodes!
+      runtime.setPresentationMode!(false);
+      runtime.setPresentationMode!(true);
+      runtime.setDataMotionMappings!([
+        { nodeId: rotorId, motionIndex: 99, property: "position", axis: "x", pathMotion: null, value: 0.4 }
+      ]);
+      expect(rotor.position.x).toBeCloseTo(0.4, 3);
+      expect(runtime.triggerPresentationNode!("motor", "explode-all")).toBe(true);
+      harness.frame(2000);
+      harness.frame(3000);
+      expect(cover.position.y).toBeCloseTo(3, 3); // Unblocked part explodes normally
+      expect(rotor.position.x).toBeCloseTo(0.4, 3); // Data-mapped part stays under real-time mapping control
+
+      runtime.setPresentationMode!(false);
+      expect(cover.position.y).toBeCloseTo(1, 3);
+      expect(rotor.position.x).toBeCloseTo(0, 3);
+    } finally {
+      editor.dispose();
+    }
+  });
+
+  it("preserves explode config and reports locatable problems when a part becomes unresolvable on GLB reimport, then recovers", async () => {
+    const motorV1 = createMotorAssemblyGlb();
+    const motorV2NoCap = createMotorWithoutBottomCapGlb();
+    let activeGlb = motorV1;
+
+    const editor = createEditor();
+    try {
+      const imported = await editor.importGlbAsset({
+        objectId: "motor",
+        name: "Motor",
+        expandImportedTargets: true,
+        loader: createGlbParseLoader(motorV1),
+        asset: { id: "motor-glb", kind: "glb", label: "motor.glb", source: motorV1 }
+      });
+      expect(imported.ok).toBe(true);
+      const snap = editor.getSnapshot();
+      const coverId = Object.values(snap.nodes).find((n) => n.kind === "imported" && n.name === "TopCover")!.id;
+      const rotorId = Object.values(snap.nodes).find((n) => n.kind === "imported" && n.name === "Rotor")!.id;
+      const capId = Object.values(snap.nodes).find((n) => n.kind === "imported" && n.name === "BottomCap")!.id;
+
+      const savedExplode: ExplodeMotion = {
+        id: "explode-motor",
+        kind: "explode",
+        action: "toggle",
+        parts: [
+          { nodeId: coverId, direction: [0, 1, 0], distance: 2 },
+          { nodeId: rotorId, direction: [1, 0, 0], distance: 1.5 },
+          { nodeId: capId, direction: [0, -1, 0], distance: 1 }
+        ],
+        durationSeconds: 1,
+        staggerSeconds: 0.2,
+        easing: "ease-out"
+      };
+      expect(editor.dispatch({ type: "set-node-motion", nodeId: "motor", motion: savedExplode }).ok).toBe(true);
+
+      const harness = createAnimatedGlbRuntimeHarness(() => activeGlb);
+      const runtime = harness.mount(editor);
+      await runtime.project();
+      expect(runtime.getNodeMotionPreviewState!("motor", 0)).toBe("ready");
+
+      // Reimport replacement GLB without BottomCap (nodes/2) -> BottomCap becomes unresolved, config preserved, problem reported
+      activeGlb = motorV2NoCap;
+      const reimported = await editor.reimportGlbAsset({
+        assetId: "motor-glb",
+        ownerObjectId: "motor",
+        source: motorV2NoCap,
+        loader: createGlbParseLoader(motorV2NoCap)
+      });
+      expect(reimported.ok).toBe(true);
+      await runtime.project();
+
+      expect(getNodeMotions(editor.getSnapshot().nodes.motor)).toEqual([savedExplode]);
+      expect(runtime.getNodeMotionPreviewState!("motor", 0)).toBe("part-missing");
+      expect(runtime.getExplodePartStatus!(capId)).toBe("unresolved");
+      expect(buildDataConfigProblems(editor.getSnapshot()).filter((p) => p.code === "config-motion-part-missing")).toMatchObject([
+        {
+          code: "config-motion-part-missing",
+          target: { kind: "object", objectId: "motor" },
+          metadata: { nodeId: "motor", partNodeId: capId, partIndex: 2, motionIndex: 0 }
+        }
+      ]);
+
+      // Restore original GLB -> problem clears and explode is ready again!
+      activeGlb = motorV1;
+      const restored = await editor.reimportGlbAsset({
+        assetId: "motor-glb",
+        ownerObjectId: "motor",
+        source: motorV1,
+        loader: createGlbParseLoader(motorV1)
+      });
+      expect(restored.ok).toBe(true);
+      await runtime.project();
+
+      expect(buildDataConfigProblems(editor.getSnapshot()).filter((p) => p.code === "config-motion-part-missing")).toEqual([]);
+      expect(runtime.getExplodePartStatus!(capId)).toBe("ready");
+      expect(runtime.getNodeMotionPreviewState!("motor", 0)).toBe("ready");
+    } finally {
+      editor.dispose();
+    }
+  });
+
+  it("explodes parts inside rotated/scaled nested sub-groups along owner axes and settles cleanly on reassemble even in loop mode", async () => {
+    const nestedGlb = encodeBinaryGlb(
+      {
+        asset: { version: "2.0" },
+        scene: 0,
+        scenes: [{ nodes: [0] }],
+        nodes: [
+          // SubAssembly rotated +90° around Y and scaled by 2x
+          { name: "SubAssembly", rotation: [0, Math.SQRT1_2, 0, Math.SQRT1_2], scale: [2, 2, 2], children: [1] },
+          { name: "NestedCover", translation: [0, 0.5, 0] }
+        ]
+      },
+      []
+    );
+    const editor = createEditor();
+    try {
+      const imported = await editor.importGlbAsset({
+        objectId: "motor",
+        name: "Motor",
+        expandImportedTargets: true,
+        loader: createGlbParseLoader(nestedGlb),
+        asset: { id: "nested-glb", kind: "glb", label: "nested.glb", source: nestedGlb }
+      });
+      expect(imported.ok).toBe(true);
+      const coverId = Object.values(editor.getSnapshot().nodes).find((n) => n.kind === "imported" && n.name === "NestedCover")!.id;
+
+      // Loop mode + toggle: explode along Motor +X by 2 units, then toggle to reassemble -> must settle at base!
+      expect(editor.dispatch({
+        type: "set-node-motion",
+        nodeId: "motor",
+        motion: {
+          id: "nested-loop-toggle",
+          kind: "explode",
+          action: "toggle",
+          parts: [{ nodeId: coverId, direction: [1, 0, 0], distance: 2 }],
+          durationSeconds: 1,
+          staggerSeconds: 0,
+          easing: "linear",
+          playback: { mode: "loop", delaySeconds: 0, endBehavior: "hold" }
+        }
+      }).ok).toBe(true);
+
+      const harness = createAnimatedGlbRuntimeHarness(() => nestedGlb);
+      const runtime = harness.mount(editor);
+      await runtime.project();
+      const coverObj = runtime.getNodeTarget(coverId)!;
+      const baseWorld = coverObj.getWorldPosition(new Vector3());
+
+      runtime.setPresentationMode!(true);
+      expect(runtime.triggerPresentationNode!("motor", "nested-loop-toggle")).toBe(true);
+      harness.frame(0);
+      harness.frame(500); // Halfway along Motor +X (1 unit in world space!)
+      const midWorld = coverObj.getWorldPosition(new Vector3());
+      expect(midWorld.x - baseWorld.x).toBeCloseTo(1, 2);
+      expect(midWorld.y - baseWorld.y).toBeCloseTo(0, 2);
+      expect(midWorld.z - baseWorld.z).toBeCloseTo(0, 2);
+
+      // Toggle while looping -> reassemble plays ONCE and settles at exact base pose!
+      expect(runtime.triggerPresentationNode!("motor", "nested-loop-toggle")).toBe(true);
+      harness.frame(600);
+      harness.frame(1600); // Reassemble complete
+      const settledWorld = coverObj.getWorldPosition(new Vector3());
+      expect(settledWorld.distanceTo(baseWorld)).toBeLessThan(0.01);
+      expect(harness.frames.size).toBe(0); // Settled, no endless loop frames scheduled!
+    } finally {
+      editor.dispose();
+    }
+  });
+});
+
+function createMotorAssemblyGlb(): Uint8Array<ArrayBuffer> {
+  return encodeBinaryGlb(
+    {
+      asset: { version: "2.0" },
+      scene: 0,
+      scenes: [{ nodes: [0, 1, 2] }],
+      nodes: [
+        { name: "TopCover", translation: [0, 1, 0] },
+        { name: "Rotor", translation: [0, 0, 0] },
+        { name: "BottomCap", translation: [0, -1, 0] }
+      ]
+    },
+    []
+  );
+}
+
+function createMotorWithoutBottomCapGlb(): Uint8Array<ArrayBuffer> {
+  return encodeBinaryGlb(
+    {
+      asset: { version: "2.0" },
+      scene: 0,
+      scenes: [{ nodes: [0, 1] }],
+      nodes: [
+        { name: "TopCover", translation: [0, 1, 0] },
+        { name: "Rotor", translation: [0, 0, 0] }
+      ]
+    },
+    []
+  );
+}
 
 function createGlbParseLoader(glb: Uint8Array<ArrayBuffer>) {
   return {

@@ -520,6 +520,58 @@ export function createMotionGlbClipMissingProblem(
   };
 }
 
+export function createMotionExplodePartUnresolvedProblem(
+  nodeId: string,
+  objectId: string | undefined,
+  motionIndex: number,
+  partIndex: number,
+  partNodeId: string,
+  reason: "unresolved" | "not-transformable",
+  assetId?: string,
+  explicitTarget?: Problem["target"]
+): Problem {
+  const notTransformable = reason === "not-transformable";
+  const detail = notTransformable
+    ? `Explode motion on node ${nodeId} references part ${partNodeId}, which cannot be transformed independently.`
+    : `Explode motion on node ${nodeId} references part ${partNodeId}, which could not be resolved in the loaded scene.`;
+  return {
+    id: `motion-explode-part-unresolved:${nodeId}:${motionIndex}:${partIndex}`,
+    severity: "warning",
+    code: "motion-explode-part-unresolved",
+    ...(objectId ? { objectId } : {}),
+    ...(assetId ? { assetId } : {}),
+    source: "runtime",
+    target: explicitTarget ?? (objectId ? { kind: "object", objectId } : { kind: "scene", sceneId: nodeId }),
+    recoverability: "user-action",
+    message: detail,
+    display: {
+      title: notTransformable ? "Explode part cannot be transformed independently" : "Explode part could not be resolved",
+      titleDescriptor: problemDescriptor(
+        notTransformable ? "motionExplodePart.notTransformable" : "motionExplodePart.unresolved",
+        "title",
+        notTransformable ? "Explode part cannot be transformed independently" : "Explode part could not be resolved",
+        { nodeId, partNodeId, motionIndex, partIndex, reason }
+      ),
+      detail,
+      detailDescriptor: problemDescriptor(
+        notTransformable ? "motionExplodePart.notTransformable" : "motionExplodePart.unresolved",
+        "detail",
+        notTransformable
+          ? "Explode motion on node {nodeId} references part {partNodeId}, which cannot be transformed independently."
+          : "Explode motion on node {nodeId} references part {partNodeId}, which could not be resolved in the loaded scene.",
+        { nodeId, partNodeId, motionIndex, partIndex, reason }
+      )
+    },
+    metadata: {
+      nodeId,
+      motionIndex,
+      partIndex,
+      partNodeId,
+      reason
+    }
+  };
+}
+
 function formatRole(role: EnvironmentProjectionRole): string {
   return role === "background" ? "Background" : "Environment";
 }

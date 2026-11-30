@@ -16,17 +16,23 @@ import {
   getNodeMotionPropertyChannel,
   getNodeMotionPropertyChannels,
   getNodeMotions,
+  isExplodeMotion,
   isGlbClipMotion,
+  isNodeMotionExplodePartResolved,
   isNodeMotionFollowTargetResolved,
   isTargetConstraintMotion,
   resolveGlbAnimationClip,
+  resolveNodeMotionExplodeAction,
   resolveNodeMotionPathTarget,
   resolveNodeMotionPlayback,
   resolveNodeMotionTrigger,
   resolvePathMotionDurationSeconds,
   supportsNodeMotion,
+  supportsNodeMotionExplodePart,
   supportsNodeMotionKind,
   supportsNodeMotionPlayback,
+  type ExplodeMotion,
+  type ExplodePhase,
   type GlbAnimationClipInfo,
   type GlbClipMotion,
   type NodeMotion,
@@ -35,6 +41,12 @@ import {
   type PathMotion
 } from "../snapshot/node-motion";
 import type { NodeMotionDataMappingAssignment } from "./node-motion-data";
+import {
+  applyExplodeTrackFrame,
+  createActiveExplodeTrack,
+  yieldExplodeTrackParts,
+  type ActiveExplodeTrack
+} from "./node-motion-explode";
 import { computeDampingAlpha, computeFollowLocalPosition, computeLookAtLocalQuaternion } from "./node-motion-follow";
 import {
   glbClipBindingKey,
@@ -45,7 +57,7 @@ import {
 import { NodeMotionMaterialController, type ActiveMaterialMotionTrack } from "./node-motion-material";
 import { computePathOrientationQuaternion } from "./node-motion-path";
 import { computeLocalScalePivot, computeScaleLocalOffset, rotateScaleLocalOffset } from "./node-motion-scale";
-import { createMotionGlbClipMissingProblem } from "./problems";
+import { createMotionExplodePartUnresolvedProblem, createMotionGlbClipMissingProblem } from "./problems";
 import type { AuthoredCameraView, AuthoredCameraViewInput } from "../cameras/types";
 import type { GltfLoaderAdapter } from "./gltf-loader-adapter";
 import type { RuntimePmremAdapter } from "./pmrem-adapter";
@@ -149,6 +161,7 @@ export interface EditorRuntime {
   startDataDisplayAnchorPick?(onComplete: (nodeId: string | null) => void): (() => void) | null;
   subscribeProjection?(subscriber: RuntimeProjectionSubscriber): Unsubscribe;
   getNodeMotionPreviewState?(nodeId: string, motionIndex?: number): NodeMotionPreviewState;
+  getExplodePartStatus?(partNodeId: string): NodeMotionExplodePartStatus;
   getGlbAnimationClips?(nodeId: string): readonly GlbAnimationClipInfo[];
   getActiveNodeMotionPreview?(): ActiveNodeMotionPreviewRef | null;
   subscribeNodeMotionPreview?(subscriber: RuntimeProjectionSubscriber): Unsubscribe;
@@ -165,8 +178,9 @@ export interface EditorRuntime {
 }
 
 export type RuntimeProjectionSubscriber = () => void;
+export type NodeMotionExplodePartStatus = "loading" | "missing" | "unresolved" | "not-transformable" | "ready";
 export type NodeMotionPreviewState = "unavailable" | "loading" | "asset-unavailable" |
-  "target-unresolved" | "target-not-transformable" | "material-unsupported" | "path-missing" | "target-missing" | "clip-missing" | "ready" | "playing";
+  "target-unresolved" | "target-not-transformable" | "material-unsupported" | "path-missing" | "target-missing" | "clip-missing" | "part-missing" | "ready" | "playing";
 
 export interface ActiveNodeMotionPreviewRef {
   nodeId: string;
@@ -211,6 +225,7 @@ interface RuntimeMotionTrack {
   rotationYielded: boolean;
   materialTrack: ActiveMaterialMotionTrack | null;
   glbClipTrack: ActiveGlbClipTrack | null;
+  explodeTrack: ActiveExplodeTrack<RuntimeNodeMotionBase> | null;
   firstFrame: number | null;
   lastFrame: number | null;
   active: boolean;
@@ -220,6 +235,7 @@ interface ActiveNodeMotionPreviewSession {
   nodeId: string;
   motionIndex: number | null;
   base: RuntimeNodeMotionBase;
+  extraBases: RuntimeNodeMotionBase[];
   tracks: RuntimeMotionTrack[];
 }
 
@@ -257,6 +273,7 @@ interface RuntimeViewportMetrics {
 export class ThreeEditorRuntime implements EditorRuntime {
   #dataDisplayProblems: readonly Problem[] = [];
   #motionClipProblems: readonly Problem[] = [];
+  #motionExplodeProblems: readonly Problem[] = [];
   readonly scene = new Scene();
   readonly camera = new PerspectiveCamera(50, 1, 0.1, 1000);
   readonly projector: SceneProjector;
@@ -500,6 +517,7 @@ export class ThreeEditorRuntime implements EditorRuntime {
     this.#transformControls?.sync(snapshot);
     this.invalidateRender();
     this.#motionClipProblems = this.#deriveMotionClipProblems(snapshot);
+    this.#motionExplodeProblems = this.#deriveMotionExplodeProblems(snapshot);
     this.#publishProblems();
     this.#projectedSnapshot = snapshot;
     if (this.#presentationMode) {
@@ -627,6 +645,20 @@ export class ThreeEditorRuntime implements EditorRuntime {
         }
         continue;
       }
+      if (track.motion.kind === "explode" && track.explodeTrack) {
+        if (!claimedChannels.includes("position")) continue;
+        const { yieldedAny, remaining } = yieldExplodeTrackParts(
+          track.explodeTrack,
+          (binding) => binding.nodeId === nodeId || (targetObject !== undefined && binding.object === targetObject)
+        );
+        if (yieldedAny) {
+          affected.push(track);
+          if (!remaining) {
+            this.#presentationTracks.delete(key);
+          }
+        }
+        continue;
+      }
       if (track.nodeId !== nodeId) continue;
       if (!track.channels.some((channel) => claimedChannels.includes(channel))) continue;
       affected.push(track);
@@ -667,6 +699,67 @@ export class ThreeEditorRuntime implements EditorRuntime {
           formatGlbClipRef(motion),
           object?.asset.id
         ));
+      }
+    }
+    return problems;
+  }
+
+  getExplodePartStatus(partNodeId: string): NodeMotionExplodePartStatus {
+    if (this.#disposed || !this.#projectedSnapshot) return "loading";
+    return this.#resolveExplodePartStatus(this.#projectedSnapshot, partNodeId);
+  }
+
+  #isPartOwnerAssetUnavailable(snapshot: SceneSnapshot, partNodeId: string): boolean {
+    const partNode = snapshot.nodes[partNodeId];
+    if (partNode?.kind !== "object" && partNode?.kind !== "imported") return false;
+    const owner = partNode.kind === "object"
+      ? this.projector.objects.getTarget(partNode.id)?.object
+      : this.projector.objects.getObject(partNode.ownerObjectId);
+    return !owner || Boolean(owner.userData.problem) || Boolean(owner.userData.runtimePlaceholder);
+  }
+
+  #resolveExplodePartStatus(snapshot: SceneSnapshot, partNodeId: string): NodeMotionExplodePartStatus {
+    const partNode = snapshot.nodes[partNodeId];
+    if (!supportsNodeMotionExplodePart(partNode)) return "missing";
+    if (partNode.kind === "imported" && partNode.remap?.status === "unresolved") return "unresolved";
+    if (this.#isPartOwnerAssetUnavailable(snapshot, partNodeId)) return "unresolved";
+    const target = this.projector.objects.getTarget(partNodeId);
+    if (!target) return "unresolved";
+    return target.transformable ? "ready" : "not-transformable";
+  }
+
+  #deriveMotionExplodeProblems(snapshot: SceneSnapshot): Problem[] {
+    const problems: Problem[] = [];
+    for (const node of Object.values(snapshot.nodes)) {
+      if (!supportsNodeMotion(node)) continue;
+      const motions = getNodeMotions(node);
+      if (motions.length === 0) continue;
+      const ownerObjectId = node.kind === "object" ? node.objectId : node.ownerObjectId;
+      const object = snapshot.objects[ownerObjectId];
+      const problemTarget: Problem["target"] = node.kind === "imported"
+        ? { kind: "imported-target", objectId: node.ownerObjectId, nodeId: node.id, importKey: node.importKey }
+        : { kind: "object", objectId: node.objectId };
+      for (let motionIndex = 0; motionIndex < motions.length; motionIndex += 1) {
+        const motion = motions[motionIndex]!;
+        if (!isExplodeMotion(motion)) continue;
+        for (let partIndex = 0; partIndex < motion.parts.length; partIndex += 1) {
+          const part = motion.parts[partIndex]!;
+          if (!isNodeMotionExplodePartResolved(snapshot, part.nodeId)) continue;
+          if (this.#isPartOwnerAssetUnavailable(snapshot, part.nodeId)) continue;
+          const status = this.#resolveExplodePartStatus(snapshot, part.nodeId);
+          if (status === "not-transformable" || status === "unresolved") {
+            problems.push(createMotionExplodePartUnresolvedProblem(
+              node.id,
+              ownerObjectId,
+              motionIndex,
+              partIndex,
+              part.nodeId,
+              status,
+              object?.asset.id,
+              problemTarget
+            ));
+          }
+        }
       }
     }
     return problems;
@@ -835,6 +928,14 @@ export class ThreeEditorRuntime implements EditorRuntime {
     if (motion?.kind === "glb-clip") {
       return this.#resolveRuntimeGlbClip(nodeId, motion) ? "ready" : "clip-missing";
     }
+    if (motion?.kind === "explode") {
+      if (motion.parts.length === 0) return "part-missing";
+      for (const part of motion.parts) {
+        const partStatus = this.#resolveExplodePartStatus(this.#projectedSnapshot, part.nodeId);
+        if (partStatus !== "ready") return "part-missing";
+      }
+      return "ready";
+    }
     return target.transformable ? "ready" : "target-not-transformable";
   }
 
@@ -876,12 +977,84 @@ export class ThreeEditorRuntime implements EditorRuntime {
 
     this.#restoreEditDataMappings();
     const base = createRuntimeNodeMotionBase(nodeId, object);
+    const previewBasesByNodeId = new Map<string, RuntimeNodeMotionBase>([[nodeId, base]]);
+    const getOrCreatePreviewBase = (partNodeId: string): RuntimeNodeMotionBase | null => {
+      const existing = previewBasesByNodeId.get(partNodeId);
+      if (existing) return existing;
+      const partObject = this.getNodeTarget(partNodeId);
+      if (!partObject) return null;
+      const created = createRuntimeNodeMotionBase(partNodeId, partObject);
+      previewBasesByNodeId.set(partNodeId, created);
+      return created;
+    };
     const channelTracks = new Map<string, RuntimeMotionTrack>();
     for (const entry of selectedEntries) {
       if (this.#getNodeMotionTargetState(nodeId, entry.motion) !== "ready") {
         if (motionIndex !== undefined) {
           this.#previewMaterials.restoreAll();
           return false;
+        }
+        continue;
+      }
+      if (entry.motion.kind === "explode") {
+        const phase: ExplodePhase = resolveNodeMotionExplodeAction(entry.motion) === "reassemble"
+          ? "reassemble"
+          : "explode";
+        const explodeTrack = createActiveExplodeTrack({
+          nodeId,
+          motionIndex: entry.index,
+          ownerObject: object,
+          motion: cloneNodeMotion(entry.motion) as ExplodeMotion,
+          phase,
+          startFromExploded: phase === "reassemble",
+          resolvePartBase: getOrCreatePreviewBase
+        });
+        if (!explodeTrack) {
+          if (motionIndex !== undefined) {
+            this.#previewMaterials.restoreAll();
+            this.#previewGlbClips.restoreAll();
+            return false;
+          }
+          continue;
+        }
+        const claimedObjects = new Set(explodeTrack.parts.map((part) => part.object));
+        for (const [existingKey, existingTrack] of [...channelTracks]) {
+          if (existingTrack.motion.kind === "explode" && existingTrack.explodeTrack) {
+            const { remaining } = yieldExplodeTrackParts(
+              existingTrack.explodeTrack,
+              (binding) => claimedObjects.has(binding.object)
+            );
+            if (!remaining) {
+              channelTracks.delete(existingKey);
+            }
+          } else if (existingTrack.motion.kind === "glb-clip" && existingTrack.glbClipTrack) {
+            const { remaining } = this.#previewGlbClips.yieldChannels(
+              existingTrack.glbClipTrack,
+              (binding) => binding.channel === "position" && claimedObjects.has(binding.targetObject)
+            );
+            if (!remaining) {
+              this.#previewGlbClips.disposeTrack(existingTrack.glbClipTrack);
+              channelTracks.delete(existingKey);
+            }
+          } else if (existingTrack.channels.includes("position") && claimedObjects.has(existingTrack.base.object)) {
+            channelTracks.delete(existingKey);
+          }
+        }
+        const track = createRuntimeMotionTrack(
+          nodeId,
+          entry.index,
+          base,
+          entry.motion,
+          {
+            materials: this.#previewMaterials,
+            objects: this.projector.objects,
+            isChannelHandoff: false,
+            node,
+            explodeTrack
+          }
+        );
+        if (track) {
+          channelTracks.set(`explode\0${entry.index}`, track);
         }
         continue;
       }
@@ -919,7 +1092,15 @@ export class ThreeEditorRuntime implements EditorRuntime {
             .map((binding) => glbClipBindingKey(binding.targetObject, binding.channel))
         );
         for (const [existingKey, existingTrack] of [...channelTracks]) {
-          if (existingTrack.motion.kind === "glb-clip" && existingTrack.glbClipTrack) {
+          if (existingTrack.motion.kind === "explode" && existingTrack.explodeTrack) {
+            const { remaining } = yieldExplodeTrackParts(
+              existingTrack.explodeTrack,
+              (binding) => claimedKeys.has(glbClipBindingKey(binding.object, "position"))
+            );
+            if (!remaining) {
+              channelTracks.delete(existingKey);
+            }
+          } else if (existingTrack.motion.kind === "glb-clip" && existingTrack.glbClipTrack) {
             const { remaining } = this.#previewGlbClips.yieldChannels(
               existingTrack.glbClipTrack,
               (binding) => claimedKeys.has(glbClipBindingKey(binding.targetObject, binding.channel))
@@ -988,6 +1169,18 @@ export class ThreeEditorRuntime implements EditorRuntime {
         continue;
       }
       for (const [existingKey, existingTrack] of [...channelTracks]) {
+        if (existingTrack.motion.kind === "explode" && existingTrack.explodeTrack) {
+          if (track.channels.includes("position")) {
+            const { remaining } = yieldExplodeTrackParts(
+              existingTrack.explodeTrack,
+              (binding) => binding.object === object
+            );
+            if (!remaining) {
+              channelTracks.delete(existingKey);
+            }
+          }
+          continue;
+        }
         if (existingTrack.motion.kind === "glb-clip" && existingTrack.glbClipTrack) {
           const { remaining } = this.#previewGlbClips.yieldChannels(
             existingTrack.glbClipTrack,
@@ -1018,6 +1211,7 @@ export class ThreeEditorRuntime implements EditorRuntime {
       nodeId,
       motionIndex: motionIndex ?? null,
       base,
+      extraBases: [...previewBasesByNodeId.values()].filter((entry) => entry !== base),
       tracks: [...channelTracks.values()]
     };
     this.setTransformEnabled(this.#transformEnabled, this.#allowDataDisplays);
@@ -1030,11 +1224,13 @@ export class ThreeEditorRuntime implements EditorRuntime {
     const preview = this.#motionPreview;
     if (!preview) return;
     this.#motionPreview = null;
-    preview.base.object.position.copy(preview.base.basePosition);
-    preview.base.object.quaternion.copy(preview.base.baseQuaternion);
-    preview.base.object.scale.copy(preview.base.baseScale);
-    preview.base.object.updateMatrix();
-    preview.base.object.updateWorldMatrix(true, true);
+    for (const targetBase of [preview.base, ...preview.extraBases]) {
+      targetBase.object.position.copy(targetBase.basePosition);
+      targetBase.object.quaternion.copy(targetBase.baseQuaternion);
+      targetBase.object.scale.copy(targetBase.baseScale);
+      targetBase.object.updateMatrix();
+      targetBase.object.updateWorldMatrix(true, true);
+    }
     this.#previewMaterials.restoreAll();
     this.#previewGlbClips.restoreAll();
     this.#syncSelectionVisuals();
@@ -1157,6 +1353,9 @@ export class ThreeEditorRuntime implements EditorRuntime {
     if (motion.kind === "glb-clip") {
       return this.#triggerPresentationGlbClipMotion(nodeId, motionIndex, motion, object, node);
     }
+    if (motion.kind === "explode") {
+      return this.#triggerPresentationExplodeMotion(nodeId, motionIndex, motion, object, node);
+    }
 
     const primaryChannel = getNodeMotionPropertyChannel(motion);
     const trackKey = `${nodeId}\0${primaryChannel}`;
@@ -1225,6 +1424,117 @@ export class ThreeEditorRuntime implements EditorRuntime {
     return true;
   }
 
+  #hasPositionDataMappingForPart(partNodeId: string): boolean {
+    if (this.#hasDataMappingForChannel(partNodeId, "position")) return true;
+    const partObj = this.getNodeTarget(partNodeId);
+    if (!partObj) return false;
+    return this.projector.objects.getLinkedNodeIds(partObj).some(
+      (linkedId) => linkedId !== partNodeId && this.#hasDataMappingForChannel(linkedId, "position")
+    );
+  }
+
+  #hasExplodeTrackReclaimableParts(track: ActiveExplodeTrack<RuntimeNodeMotionBase>): boolean {
+    return track.parts.some((part) => part.yielded && !this.#hasPositionDataMappingForPart(part.nodeId));
+  }
+
+  #getOrCreatePresentationNodeBase(targetNodeId: string, targetObject: Object3D): RuntimeNodeMotionBase {
+    let targetBase = this.#presentationNodeBases.get(targetNodeId);
+    if (!targetBase) {
+      targetBase = createRuntimeNodeMotionBase(
+        targetNodeId,
+        targetObject,
+        this.#presentationGlbClips.getOriginalState(targetObject)
+      );
+      this.#presentationNodeBases.set(targetNodeId, targetBase);
+    }
+    return targetBase;
+  }
+
+  #triggerPresentationExplodeMotion(
+    nodeId: string,
+    motionIndex: number,
+    motion: ExplodeMotion,
+    object: Object3D,
+    node: SceneNode | undefined
+  ): boolean {
+    if (motion.parts.length === 0) return false;
+    const action = resolveNodeMotionExplodeAction(motion);
+    const trackKey = `${nodeId}\0explode\0${motionIndex}`;
+    const existing = this.#presentationTracks.get(trackKey);
+
+    let nextPhase: ExplodePhase;
+    if (action === "toggle") {
+      const holdingOrExploding = Boolean(
+        existing?.explodeTrack?.phase === "explode" &&
+        (existing.active || !isMotionFinishedReset(existing.motion))
+      );
+      nextPhase = holdingOrExploding ? "reassemble" : "explode";
+    } else if (action === "reassemble") {
+      nextPhase = "reassemble";
+      if (existing?.explodeTrack?.phase === "reassemble") {
+        if (!this.#hasExplodeTrackReclaimableParts(existing.explodeTrack) && existing.active) {
+          return true;
+        }
+      }
+    } else {
+      nextPhase = "explode";
+      if (existing?.explodeTrack?.phase === "explode") {
+        if (!this.#hasExplodeTrackReclaimableParts(existing.explodeTrack) && (existing.active || !isMotionFinishedReset(existing.motion))) {
+          return true;
+        }
+      }
+    }
+
+    const unblockedPartIds = motion.parts
+      .map((part) => part.nodeId)
+      .filter((partNodeId) => !this.#hasPositionDataMappingForPart(partNodeId));
+    if (unblockedPartIds.length === 0) {
+      return false;
+    }
+
+    if (existing) {
+      this.#presentationTracks.delete(trackKey);
+    }
+
+    const conflicting: RuntimeMotionTrack[] = [];
+    for (const partNodeId of unblockedPartIds) {
+      conflicting.push(...this.#yieldOrEvictPresentationTracks(partNodeId, ["position"]));
+    }
+
+    const explodeTrack = createActiveExplodeTrack({
+      nodeId,
+      motionIndex,
+      ownerObject: object,
+      motion: cloneNodeMotion(motion) as ExplodeMotion,
+      phase: nextPhase,
+      resolvePartBase: (partNodeId) => {
+        const partObj = this.getNodeTarget(partNodeId);
+        return partObj ? this.#getOrCreatePresentationNodeBase(partNodeId, partObj) : null;
+      },
+      isPartBlocked: (partNodeId) => this.#hasPositionDataMappingForPart(partNodeId)
+    });
+    if (!explodeTrack) return false;
+
+    const base = this.#getOrCreatePresentationNodeBase(nodeId, object);
+    const nextTrack = createRuntimeMotionTrack(
+      nodeId,
+      motionIndex,
+      base,
+      motion,
+      {
+        materials: this.#presentationMaterials,
+        objects: this.projector.objects,
+        isChannelHandoff: Boolean(existing) || conflicting.some((track) => isTrackHoldingOrActive(track)),
+        node,
+        explodeTrack
+      }
+    );
+    if (!nextTrack) return false;
+    this.#presentationTracks.set(trackKey, nextTrack);
+    this.invalidateRender();
+    return true;
+  }
+
   #triggerPresentationGlbClipMotion(
     nodeId: string,
     motionIndex: number,
@@ -1282,6 +1592,25 @@ export class ThreeEditorRuntime implements EditorRuntime {
     const handoffKeys = new Set<string>();
 
     for (const [otherKey, otherTrack] of [...this.#presentationTracks]) {
+      if (otherTrack.motion.kind === "explode" && otherTrack.explodeTrack) {
+        const overlappingParts = otherTrack.explodeTrack.parts.filter(
+          (part) => !part.yielded && unblockedKeys.has(glbClipBindingKey(part.object, "position"))
+        );
+        if (overlappingParts.length === 0) continue;
+        const { remaining } = yieldExplodeTrackParts(
+          otherTrack.explodeTrack,
+          (part) => unblockedKeys.has(glbClipBindingKey(part.object, "position"))
+        );
+        if (isTrackHoldingOrActive(otherTrack)) {
+          for (const part of overlappingParts) {
+            handoffKeys.add(glbClipBindingKey(part.object, "position"));
+          }
+        }
+        if (!remaining) {
+          this.#presentationTracks.delete(otherKey);
+        }
+        continue;
+      }
       if (otherTrack.motion.kind === "glb-clip" && otherTrack.glbClipTrack) {
         const overlappingBindings = otherTrack.glbClipTrack.bindings.filter(
           (binding) =>
@@ -1543,7 +1872,12 @@ export class ThreeEditorRuntime implements EditorRuntime {
   }
 
   getProblems(): Problem[] {
-    return [...this.projector.problems, ...this.#dataDisplayProblems, ...this.#motionClipProblems];
+    return [
+      ...this.projector.problems,
+      ...this.#dataDisplayProblems,
+      ...this.#motionClipProblems,
+      ...this.#motionExplodeProblems
+    ];
   }
 
   subscribeProblems(subscriber: RuntimeProblemSubscriber): Unsubscribe {
@@ -2246,6 +2580,10 @@ function isMotionFinishedReset(motion: NodeMotion): boolean {
     const finite = playback.mode === "once" || motion.repetitions !== undefined;
     return finite && playback.endBehavior === "reset";
   }
+  if (motion.kind === "explode") {
+    const playback = resolveNodeMotionPlayback(motion);
+    return playback.mode === "once" && playback.endBehavior === "reset";
+  }
   return false;
 }
 
@@ -2294,6 +2632,18 @@ function stepMotionTracks(
       continue;
     }
     track.firstFrame ??= time;
+    if (track.motion.kind === "explode" && track.explodeTrack) {
+      const elapsedMs = Math.max(0, time - track.firstFrame);
+      const stepped = applyExplodeTrackFrame(track.explodeTrack, elapsedMs, syncNodeMotionObjectPosition);
+      track.active = stepped.active;
+      track.lastFrame = time;
+      for (const updated of stepped.updatedObjects) {
+        primaryUpdated.add(updated);
+        updatedObjects.add(updated);
+      }
+      if (track.active) continueMotion = true;
+      continue;
+    }
     if (track.motion.kind === "glb-clip" && track.glbClipTrack) {
       const elapsedMs = Math.max(0, time - track.firstFrame);
       const stepped = glbClips.applyFrame(track.glbClipTrack, elapsedMs);
@@ -2377,6 +2727,7 @@ interface CreateRuntimeMotionTrackOptions {
   node?: SceneNode;
   rotationYielded?: boolean;
   glbClipTrack?: ActiveGlbClipTrack | null;
+  explodeTrack?: ActiveExplodeTrack<RuntimeNodeMotionBase> | null;
 }
 
 const TEMP_PATH_QUATERNION = new Quaternion();
@@ -2506,9 +2857,12 @@ function createRuntimeMotionTrack(
   let pathHandoffRotation = false;
   let materialTrack: ActiveMaterialMotionTrack | null = null;
   const glbClipTrack = options.glbClipTrack ?? null;
+  const explodeTrack = options.explodeTrack ?? null;
 
   if (cloned.kind === "glb-clip") {
     if (!glbClipTrack) return null;
+  } else if (cloned.kind === "explode") {
+    if (!explodeTrack) return null;
   } else if (cloned.kind === "data-mapping") {
     if (cloned.property === "path-progress") {
       const resolved = resolveNodeMotionPathTarget(options.node, cloned.pathMotionId);
@@ -2569,6 +2923,7 @@ function createRuntimeMotionTrack(
     rotationYielded,
     materialTrack,
     glbClipTrack,
+    explodeTrack,
     firstFrame: null,
     lastFrame: null,
     active: true
@@ -2584,7 +2939,7 @@ function applyNodeMotionFrame(
 ): boolean {
   const start = track.firstFrame ?? time;
   const elapsedMs = Math.max(0, time - start);
-  if (track.motion.kind === "glb-clip") {
+  if (track.motion.kind === "glb-clip" || track.motion.kind === "explode") {
     return false;
   }
   if (isTargetConstraintMotion(track.motion)) {

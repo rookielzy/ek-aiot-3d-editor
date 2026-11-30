@@ -651,3 +651,27 @@
   font-size: 0.7rem;
   font-variant-numeric: tabular-nums;
 }
+
+.ek-motion-explode-parts {
+  display: grid;
+  gap: 0.45rem;
+}
+
+.ek-motion-explode-part {
+  display: grid;
+  gap: 0.3rem;
+}
+
+.ek-motion-explode-part__header {
+  display: grid;
+  grid-template-columns: 1.5rem minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 0.3rem;
+}
+
+.ek-motion-explode-part__params {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  align-items: center;
+  gap: 0.3rem;
+}

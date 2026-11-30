@@ -1,7 +1,8 @@
 import { inspectNodeMotionDataConfig } from "../data-sources/config-problems";
 import type { DataParameterValue, DataPropertyMapping } from "../data-sources/types";
 import { createDisplayMessageDescriptor } from "../i18n/display-messages";
-import type { EditorRuntime, NodeMotionPreviewState } from "../runtime/editor-runtime";
+import type { EditorRuntime, NodeMotionExplodePartStatus, NodeMotionPreviewState } from "../runtime/editor-runtime";
+import { collectNodeSubtreeIds } from "../snapshot/hierarchy";
 import {
   createDefaultMaterialTransitionMotion,
   createDefaultNodeMotion,
@@ -12,6 +13,7 @@ import {
   getNodeMotions,
   hasGlbImportManifestInSnapshot,
   isCompatibleLookAtForwardAxis,
+  isExplodeDirection,
   isNodeMotionAxis,
   isNodeMotionClipRepetitions,
   isNodeMotionClipResolvedInSnapshot,
@@ -26,6 +28,10 @@ import {
   isNodeMotionEasing,
   isNodeMotionEmissiveIntensity,
   isNodeMotionEndBehavior,
+  isNodeMotionExplodeAction,
+  isNodeMotionExplodeDistance,
+  isNodeMotionExplodePartResolved,
+  isNodeMotionExplodeStagger,
   isNodeMotionFollowAxes,
   isNodeMotionFollowTargetResolved,
   isNodeMotionKind,
@@ -51,6 +57,7 @@ import {
   NODE_MOTION_DATA_OPERATORS,
   NODE_MOTION_EASINGS,
   NODE_MOTION_END_BEHAVIORS,
+  NODE_MOTION_EXPLODE_ACTIONS,
   NODE_MOTION_FOLLOW_AXES,
   NODE_MOTION_KINDS,
   NODE_MOTION_LOOK_AT_AXES,
@@ -62,6 +69,7 @@ import {
   NODE_MOTION_TRIGGER_KINDS,
   resolveGlbAnimationClip,
   resolveNodeMotionDataSourceNodeId,
+  resolveNodeMotionExplodeAction,
   resolveNodeMotionPathTarget,
   resolveNodeMotionPlayback,
   resolveNodeMotionTrigger,
@@ -71,6 +79,9 @@ import {
   supportsNodeMotionTriggerTarget,
   type BoundedNodeMotion,
   type DataMappingMotion,
+  type ExplodeDirection,
+  type ExplodeMotion,
+  type ExplodeMotionPart,
   type FollowMotion,
   type GlbAnimationClipInfo,
   type GlbClipMotion,
@@ -81,6 +92,7 @@ import {
   type NodeMotionDataOperator,
   type NodeMotionEasing,
   type NodeMotionEndBehavior,
+  type NodeMotionExplodeAction,
   type NodeMotionFollowAxes,
   type NodeMotionKind,
   type NodeMotionLookAtAxis,
@@ -131,6 +143,8 @@ export type NodeMotionFieldId =
   | "motion.clip"
   | "motion.clipSpeed"
   | "motion.repetitions"
+  | "motion.explodeAction"
+  | "motion.stagger"
   | "motion.playbackMode"
   | "motion.delay"
   | "motion.endBehavior"
@@ -166,8 +180,95 @@ export const NODE_MOTION_KIND_ACTIONS = [
   { kind: "follow", titleKey: "inspector.motion.follow", addKey: "inspector.motion.addFollow" },
   { kind: "look-at", titleKey: "inspector.motion.lookAt", addKey: "inspector.motion.addLookAt" },
   { kind: "glb-clip", titleKey: "inspector.motion.glbClip", addKey: "inspector.motion.addGlbClip" },
+  { kind: "explode", titleKey: "inspector.motion.explode", addKey: "inspector.motion.addExplode" },
   { kind: "data-mapping", titleKey: "inspector.motion.dataMapping", addKey: "inspector.motion.addDataMapping" }
 ] as const;
+
+const DEFAULT_EXPLODE_PART_DIRECTIONS: readonly ExplodeDirection[] = [
+  [0, 1, 0],
+  [1, 0, 0],
+  [-1, 0, 0],
+  [0, 0, 1],
+  [0, 0, -1],
+  [0, -1, 0]
+];
+
+export interface ExplodePartCandidate {
+  value: string;
+  label: string;
+  descendant: boolean;
+}
+
+export function isExplodePartStatusBroken(status: NodeMotionExplodePartStatus): boolean {
+  return status !== "ready" && status !== "loading";
+}
+
+export function getExplodePartStatusForInspector(
+  snapshot: SceneSnapshot,
+  partNodeId: string,
+  runtime?: EditorRuntime | null
+): NodeMotionExplodePartStatus {
+  if (!isNodeMotionExplodePartResolved(snapshot, partNodeId)) {
+    return snapshot.nodes[partNodeId] ? "unresolved" : "missing";
+  }
+  if (runtime?.getExplodePartStatus) {
+    return runtime.getExplodePartStatus(partNodeId);
+  }
+  return "ready";
+}
+
+export function getExplodePartCandidates(
+  snapshot: SceneSnapshot | undefined,
+  nodeId: string | undefined,
+  runtime?: EditorRuntime | null
+): ExplodePartCandidate[] {
+  if (!snapshot) return [];
+  const descendantIds = nodeId && snapshot.nodes[nodeId]
+    ? collectNodeSubtreeIds(snapshot, nodeId).filter((id) => id !== nodeId)
+    : [];
+  const descendantSet = new Set(descendantIds);
+  const orderedIds = [
+    ...descendantIds,
+    ...Object.keys(snapshot.nodes).filter((id) => id !== nodeId && !descendantSet.has(id))
+  ];
+  const candidates: ExplodePartCandidate[] = [];
+  for (const candidateId of orderedIds) {
+    if (!isNodeMotionExplodePartResolved(snapshot, candidateId)) continue;
+    const status = runtime?.getExplodePartStatus?.(candidateId);
+    if (status && isExplodePartStatusBroken(status)) continue;
+    candidates.push({
+      value: candidateId,
+      label: formatNodePath(snapshot, candidateId),
+      descendant: descendantSet.has(candidateId)
+    });
+  }
+  return candidates;
+}
+
+export function buildExplodePartOptions(
+  snapshot: SceneSnapshot | undefined,
+  nodeId: string | undefined,
+  motion: ExplodeMotion,
+  partIndex: number,
+  runtime?: EditorRuntime | null
+): { value: string; label: string }[] {
+  const currentId = motion.parts[partIndex]?.nodeId ?? "";
+  const usedByOther = new Set(
+    motion.parts
+      .filter((_, index) => index !== partIndex)
+      .map((part) => part.nodeId)
+  );
+  const candidates = getExplodePartCandidates(snapshot, nodeId, runtime)
+    .filter((candidate) => candidate.value === currentId || !usedByOther.has(candidate.value));
+  const options = candidates.map(({ value, label }) => ({ value, label }));
+  if (currentId && !options.some((option) => option.value === currentId)) {
+    const label = snapshot && snapshot.nodes[currentId]
+      ? formatNodePath(snapshot, currentId)
+      : currentId;
+    options.unshift({ value: currentId, label });
+  }
+  return options;
+}
 
 export function getAvailableGlbAnimationClips(
   snapshot: SceneSnapshot | undefined,
@@ -203,6 +304,39 @@ export function createNodeMotionForNode(
       };
     }
     return base;
+  }
+  if (kind === "explode" && snapshot && nodeId) {
+    const descendantCandidates = getExplodePartCandidates(snapshot, nodeId, options?.runtime)
+      .filter((candidate) => candidate.descendant);
+    const selectedIds = new Set<string>();
+    const topLevelDescendants: ExplodePartCandidate[] = [];
+    for (const candidate of descendantCandidates) {
+      let ancestorId = snapshot.nodes[candidate.value]?.parentId ?? null;
+      let hasSelectedAncestor = false;
+      while (ancestorId && ancestorId !== nodeId) {
+        if (selectedIds.has(ancestorId)) {
+          hasSelectedAncestor = true;
+          break;
+        }
+        ancestorId = snapshot.nodes[ancestorId]?.parentId ?? null;
+      }
+      if (!hasSelectedAncestor) {
+        selectedIds.add(candidate.value);
+        topLevelDescendants.push(candidate);
+      }
+    }
+    const parts: ExplodeMotionPart[] = topLevelDescendants.map((candidate, index) => {
+      const dir = DEFAULT_EXPLODE_PART_DIRECTIONS[index % DEFAULT_EXPLODE_PART_DIRECTIONS.length]!;
+      return {
+        nodeId: candidate.value,
+        direction: [dir[0], dir[1], dir[2]],
+        distance: 1
+      };
+    });
+    return {
+      ...(base as ExplodeMotion),
+      parts
+    };
   }
   if (isTargetConstraintMotion(base) && snapshot && nodeId) {
     const defaultTarget = Object.values(snapshot.nodes).find((candidate) =>
@@ -497,6 +631,29 @@ export function buildNodeMotionFields(
       ...triggerFields
     ];
   }
+  if (motion.kind === "explode") {
+    return [
+      kindField,
+      {
+        ...selectField(
+          "motion.explodeAction",
+          "Action",
+          resolveNodeMotionExplodeAction(motion),
+          NODE_MOTION_EXPLODE_ACTIONS.map(motionExplodeActionOption),
+          locked
+        ),
+        id: "motion.explodeAction" as const
+      },
+      buildBoundedDurationField(motion.durationSeconds, locked),
+      {
+        ...numberField("motion.stagger", "Part stagger (s)", motion.staggerSeconds, { disabled: locked, min: 0, step: 0.05 }),
+        id: "motion.stagger" as const
+      },
+      { ...selectField("motion.easing", "Easing", motion.easing, NODE_MOTION_EASINGS.map(motionEasingOption), locked), id: "motion.easing" as const },
+      ...buildPlaybackFields(motion, locked),
+      ...triggerFields
+    ];
+  }
   if (isTargetConstraintMotion(motion)) {
     const targetField = {
       ...selectField(
@@ -788,6 +945,32 @@ export function updateNodeMotionField(
     }
     return null;
   }
+  if (motion.kind === "explode") {
+    if (field === "motion.explodeAction") {
+      return isNodeMotionExplodeAction(input) ? { ...motion, action: input } : null;
+    }
+    if (field === "motion.easing") {
+      return isNodeMotionEasing(input) ? { ...motion, easing: input } : null;
+    }
+    if (field === "motion.playbackMode") {
+      return isNodeMotionPlaybackMode(input) ? patchNodeMotionPlayback(motion, { mode: input }) : null;
+    }
+    if (field === "motion.endBehavior") {
+      return isNodeMotionEndBehavior(input) ? patchNodeMotionPlayback(motion, { endBehavior: input }) : null;
+    }
+    if (input.trim() === "") return null;
+    const value = Number(input);
+    if (field === "motion.delay") {
+      return isNodeMotionDelay(value) ? patchNodeMotionPlayback(motion, { delaySeconds: value }) : null;
+    }
+    if (field === "motion.duration") {
+      return isNodeMotionDuration(value) ? { ...motion, durationSeconds: value } : null;
+    }
+    if (field === "motion.stagger") {
+      return isNodeMotionExplodeStagger(value) ? { ...motion, staggerSeconds: value } : null;
+    }
+    return null;
+  }
   if (isTargetConstraintMotion(motion)) {
     if (field === "motion.targetNode") {
       const trimmed = input.trim();
@@ -920,6 +1103,107 @@ export function removePathMotionWaypoint(motion: PathMotion, waypointIndex: numb
   };
 }
 
+function cloneExplodeMotionParts(parts: readonly ExplodeMotionPart[]): ExplodeMotionPart[] {
+  return parts.map((part) => ({
+    nodeId: part.nodeId,
+    direction: [part.direction[0], part.direction[1], part.direction[2]],
+    distance: part.distance
+  }));
+}
+
+export function addExplodeMotionPart(
+  motion: ExplodeMotion,
+  snapshot: SceneSnapshot,
+  nodeId: string,
+  runtime?: EditorRuntime | null
+): ExplodeMotion | null {
+  const used = new Set(motion.parts.map((part) => part.nodeId));
+  const nextCandidate = getExplodePartCandidates(snapshot, nodeId, runtime)
+    .find((candidate) => !used.has(candidate.value));
+  if (!nextCandidate) return null;
+  const dir = DEFAULT_EXPLODE_PART_DIRECTIONS[motion.parts.length % DEFAULT_EXPLODE_PART_DIRECTIONS.length]!;
+  return {
+    ...motion,
+    parts: [
+      ...cloneExplodeMotionParts(motion.parts),
+      {
+        nodeId: nextCandidate.value,
+        direction: [dir[0], dir[1], dir[2]],
+        distance: 1
+      }
+    ]
+  };
+}
+
+export function updateExplodeMotionPartNode(
+  motion: ExplodeMotion,
+  partIndex: number,
+  nextNodeId: string
+): ExplodeMotion | null {
+  if (partIndex < 0 || partIndex >= motion.parts.length) return null;
+  const trimmed = nextNodeId.trim();
+  if (trimmed.length === 0) return null;
+  if (motion.parts.some((part, index) => index !== partIndex && part.nodeId === trimmed)) {
+    return null;
+  }
+  const parts = cloneExplodeMotionParts(motion.parts);
+  parts[partIndex]!.nodeId = trimmed;
+  return { ...motion, parts };
+}
+
+export function updateExplodeMotionPartDirection(
+  motion: ExplodeMotion,
+  partIndex: number,
+  axisIndex: 0 | 1 | 2,
+  input: string
+): ExplodeMotion | null {
+  if (partIndex < 0 || partIndex >= motion.parts.length || input.trim() === "") return null;
+  const value = Number(input);
+  if (!isFiniteNumber(value)) return null;
+  const parts = cloneExplodeMotionParts(motion.parts);
+  parts[partIndex]!.direction[axisIndex] = value;
+  if (!isExplodeDirection(parts[partIndex]!.direction)) return null;
+  return { ...motion, parts };
+}
+
+export function updateExplodeMotionPartDistance(
+  motion: ExplodeMotion,
+  partIndex: number,
+  input: string
+): ExplodeMotion | null {
+  if (partIndex < 0 || partIndex >= motion.parts.length || input.trim() === "") return null;
+  const value = Number(input);
+  if (!isNodeMotionExplodeDistance(value)) return null;
+  const parts = cloneExplodeMotionParts(motion.parts);
+  parts[partIndex]!.distance = value;
+  return { ...motion, parts };
+}
+
+export function removeExplodeMotionPart(
+  motion: ExplodeMotion,
+  partIndex: number
+): ExplodeMotion | null {
+  if (partIndex < 0 || partIndex >= motion.parts.length) return null;
+  return {
+    ...motion,
+    parts: cloneExplodeMotionParts(motion.parts.filter((_, index) => index !== partIndex))
+  };
+}
+
+export function isNodeMotionExplodePartsMissing(
+  snapshot: SceneSnapshot,
+  motion: NodeMotion | undefined,
+  runtime?: EditorRuntime | null
+): boolean {
+  if (!motion || motion.kind !== "explode") {
+    return false;
+  }
+  if (motion.parts.length === 0) {
+    return true;
+  }
+  return motion.parts.some((part) => isExplodePartStatusBroken(getExplodePartStatusForInspector(snapshot, part.nodeId, runtime)));
+}
+
 export function isNodeMotionPathMissing(
   snapshot: SceneSnapshot,
   nodeId: string,
@@ -982,6 +1266,7 @@ export function getNodeMotionFieldProblemKey(field: NodeMotionFieldId, motion?: 
   if (field === "motion.targetNode") return "inspector.motion.invalidTargetNode" as const;
   if (field === "motion.clipSpeed") return "inspector.motion.invalidClipSpeed" as const;
   if (field === "motion.repetitions") return "inspector.motion.invalidRepetitions" as const;
+  if (field === "motion.stagger") return "inspector.motion.invalidStagger" as const;
   if (field === "motion.inputMin" || field === "motion.inputMax") return "inspector.motion.invalidDataRange" as const;
   if (field === "motion.outputMin" || field === "motion.outputMax") return "inspector.motion.invalidDataOutput" as const;
   if (field === "motion.dataValue") return "inspector.motion.invalidDataValue" as const;
@@ -1007,16 +1292,17 @@ export function getNodeMotionDataProblemKey(
 export function getNodeMotionPreviewStatusKey(
   playing: boolean,
   itemState: NodeMotionPreviewState,
-  inlineWarnings: { pathMissing: boolean; targetMissing: boolean; clipMissing: boolean }
+  inlineWarnings: { pathMissing: boolean; targetMissing: boolean; clipMissing: boolean; partsMissing?: boolean }
 ): `inspector.motion.${Exclude<NodeMotionPreviewState, "ready" | "playing">}` | null {
   if (playing || itemState === "ready" || itemState === "playing") return null;
   if (itemState === "path-missing" && inlineWarnings.pathMissing) return null;
   if (itemState === "target-missing" && inlineWarnings.targetMissing) return null;
   if (itemState === "clip-missing" && inlineWarnings.clipMissing) return null;
+  if (itemState === "part-missing" && inlineWarnings.partsMissing) return null;
   return `inspector.motion.${itemState}`;
 }
 
-function patchNodeMotionPlayback<T extends BoundedNodeMotion | GlbClipMotion>(
+function patchNodeMotionPlayback<T extends BoundedNodeMotion | GlbClipMotion | ExplodeMotion>(
   motion: T,
   patch: Partial<NodeMotionPlayback>
 ): T {
@@ -1097,7 +1383,7 @@ function buildBoundedDurationField(durationSeconds: number, locked: boolean) {
   };
 }
 
-function buildPlaybackFields(motion: BoundedNodeMotion, locked: boolean) {
+function buildPlaybackFields(motion: BoundedNodeMotion | ExplodeMotion, locked: boolean) {
   const playback = resolveNodeMotionPlayback(motion);
   return [
     {
@@ -1733,6 +2019,7 @@ function motionKindOption(kind: NodeMotionKind) {
     follow: "Follow target",
     "look-at": "Look at target",
     "glb-clip": "GLB animation clip",
+    explode: "Explode & reassemble",
     "data-mapping": "Real-time mapping"
   };
   return motionDescriptorOption("kind", kind, labels[kind], "kind");
@@ -1817,6 +2104,15 @@ function motionTriggerOption(kind: NodeMotionTriggerKind) {
   return motionDescriptorOption("trigger", kind, labels[kind], "kind");
 }
 
+function motionExplodeActionOption(action: NodeMotionExplodeAction) {
+  const labels: Record<NodeMotionExplodeAction, string> = {
+    toggle: "Explode / reassemble toggle",
+    explode: "Explode only",
+    reassemble: "Reassemble only"
+  };
+  return motionDescriptorOption("explodeAction", action, labels[action], "action");
+}
+
 export const NODE_MOTION_INSPECTOR_MESSAGES = {
   en: {
     "inspector.motion.tab": "Motion",
@@ -1830,6 +2126,7 @@ export const NODE_MOTION_INSPECTOR_MESSAGES = {
     "inspector.motion.addFollow": "Add follow target",
     "inspector.motion.addLookAt": "Add look-at target",
     "inspector.motion.addGlbClip": "Add GLB animation clip",
+    "inspector.motion.addExplode": "Add explode & reassemble",
     "inspector.motion.addDataMapping": "Add real-time mapping",
     "inspector.motion.spin": "Continuous spin",
     "inspector.motion.pingPong": "Ping-pong translation",
@@ -1841,11 +2138,20 @@ export const NODE_MOTION_INSPECTOR_MESSAGES = {
     "inspector.motion.follow": "Follow target",
     "inspector.motion.lookAt": "Look at target",
     "inspector.motion.glbClip": "GLB animation clip",
+    "inspector.motion.explode": "Explode & reassemble",
     "inspector.motion.dataMapping": "Real-time mapping",
     "inspector.motion.waypoints": "Waypoints",
     "inspector.motion.addWaypoint": "Add waypoint",
     "inspector.motion.removeWaypoint": "Remove waypoint {index}",
     "inspector.motion.waypointAxis": "Waypoint {index} {axis}",
+    "inspector.motion.explodeParts": "Explode parts",
+    "inspector.motion.addExplodePart": "Add part",
+    "inspector.motion.explodePartNode": "Part {index}",
+    "inspector.motion.explodePartDirectionAxis": "Part {index} direction {axis}",
+    "inspector.motion.explodePartDistance": "Part {index} distance",
+    "inspector.motion.removeExplodePart": "Remove part {index}",
+    "inspector.motion.explodePartUnavailable": "Unavailable part",
+    "inspector.motion.explodePartNotTransformable": "Cannot transform independently",
     "inspector.motion.remove": "Remove",
     "inspector.motion.preview": "Preview",
     "inspector.motion.previewAll": "Preview all",
@@ -1860,6 +2166,7 @@ export const NODE_MOTION_INSPECTOR_MESSAGES = {
     "inspector.motion.path-missing": "The referenced path motion is missing. Add a path motion on this object or choose another path.",
     "inspector.motion.target-missing": "The referenced target object is currently unavailable. Restore it or choose another target.",
     "inspector.motion.clip-missing": "The referenced GLB animation clip is unavailable in the current model. Restore the asset or choose another clip.",
+    "inspector.motion.part-missing": "One or more explode parts are currently unavailable or cannot be transformed independently. Restore or replace them.",
     "inspector.motion.trigger-target-missing": "The configured trigger object is missing. Choose another object or restore it.",
     "inspector.motion.data-binding-missing": "The referenced device data binding is missing. Bind the object or choose another data source.",
     "inspector.motion.data-query-missing": "The data query for this device binding is missing.",
@@ -1883,6 +2190,9 @@ export const NODE_MOTION_INSPECTOR_MESSAGES = {
     "inspector.motion.invalidTargetNode": "Select a different scene object as the target.",
     "inspector.motion.invalidClipSpeed": "Enter a finite playback speed greater than zero.",
     "inspector.motion.invalidRepetitions": "Enter 0 for infinite looping or a positive integer loop count.",
+    "inspector.motion.invalidStagger": "Enter a finite stagger interval of zero or greater.",
+    "inspector.motion.invalidPartDirection": "Enter a nonzero 3D direction vector for the part.",
+    "inspector.motion.invalidPartDistance": "Enter a finite distance of zero or greater.",
     "inspector.motion.invalidDataRange": "Enter a finite input range where min and max differ.",
     "inspector.motion.invalidDataOutput": "Enter a finite output bound.",
     "inspector.motion.invalidDataValue": "Enter a valid comparison value for the selected field.",
@@ -1923,6 +2233,8 @@ export const NODE_MOTION_INSPECTOR_MESSAGES = {
     "inspector.field.motion.clip.label": "Animation clip",
     "inspector.field.motion.clipSpeed.label": "Playback speed",
     "inspector.field.motion.repetitions.label": "Loop count (0 = infinite)",
+    "inspector.field.motion.explodeAction.label": "Action",
+    "inspector.field.motion.stagger.label": "Part stagger (s)",
     "inspector.field.motion.playbackMode.label": "Playback",
     "inspector.field.motion.delay.label": "Start delay (s)",
     "inspector.field.motion.endBehavior.label": "End behavior",
@@ -1949,7 +2261,11 @@ export const NODE_MOTION_INSPECTOR_MESSAGES = {
     "inspector.option.motion.kind.follow.label": "Follow target",
     "inspector.option.motion.kind.look-at.label": "Look at target",
     "inspector.option.motion.kind.glb-clip.label": "GLB animation clip",
+    "inspector.option.motion.kind.explode.label": "Explode & reassemble",
     "inspector.option.motion.kind.data-mapping.label": "Real-time mapping",
+    "inspector.option.motion.explodeAction.toggle.label": "Explode / reassemble toggle",
+    "inspector.option.motion.explodeAction.explode.label": "Explode only",
+    "inspector.option.motion.explodeAction.reassemble.label": "Reassemble only",
     "inspector.option.motion.clip.none.label": "Select animation clip",
     "inspector.option.motion.targetNode.none.label": "Select target object",
     "inspector.option.motion.followAxes.xyz.label": "All axes (X, Y, Z)",
@@ -2010,8 +2326,13 @@ export const NODE_MOTION_INSPECTOR_MESSAGES = {
     "problem.dataConfigProblem.configMotionPathMissing.detail": "Path progress mapping on node {nodeId} requires a configured path motion ({pathMotionId}).",
     "problem.dataConfigProblem.configMotionTargetMissing.detail": "Motion on node {nodeId} references target {targetNodeId}, which is currently unavailable.",
     "problem.dataConfigProblem.configMotionClipMissing.detail": "Motion on node {nodeId} references GLB animation clip {clipRef}, which is not available in the current asset.",
+    "problem.dataConfigProblem.configMotionPartMissing.detail": "Explode motion on node {nodeId} references part {partNodeId}, which is currently unavailable.",
     "problem.motionGlbClip.missing.title": "GLB animation clip is unavailable",
-    "problem.motionGlbClip.missing.detail": "Motion on node {nodeId} references GLB animation clip {clipRef}, which is not available in the loaded asset."
+    "problem.motionGlbClip.missing.detail": "Motion on node {nodeId} references GLB animation clip {clipRef}, which is not available in the loaded asset.",
+    "problem.motionExplodePart.unresolved.title": "Explode part could not be resolved",
+    "problem.motionExplodePart.unresolved.detail": "Explode motion on node {nodeId} references part {partNodeId}, which could not be resolved in the loaded scene.",
+    "problem.motionExplodePart.notTransformable.title": "Explode part cannot be transformed independently",
+    "problem.motionExplodePart.notTransformable.detail": "Explode motion on node {nodeId} references part {partNodeId}, which cannot be transformed independently."
   },
   "zh-CN": {
     "inspector.motion.tab": "动效",
@@ -2025,6 +2346,7 @@ export const NODE_MOTION_INSPECTOR_MESSAGES = {
     "inspector.motion.addFollow": "添加跟随目标",
     "inspector.motion.addLookAt": "添加朝向目标",
     "inspector.motion.addGlbClip": "添加 GLB 动画片段",
+    "inspector.motion.addExplode": "添加部件展开与复原",
     "inspector.motion.addDataMapping": "添加实时映射",
     "inspector.motion.spin": "持续自转",
     "inspector.motion.pingPong": "往返移动",
@@ -2036,11 +2358,20 @@ export const NODE_MOTION_INSPECTOR_MESSAGES = {
     "inspector.motion.follow": "跟随目标",
     "inspector.motion.lookAt": "朝向目标",
     "inspector.motion.glbClip": "GLB 动画片段",
+    "inspector.motion.explode": "部件展开与复原",
     "inspector.motion.dataMapping": "实时映射",
     "inspector.motion.waypoints": "路径点",
     "inspector.motion.addWaypoint": "添加路径点",
     "inspector.motion.removeWaypoint": "移除路径点 {index}",
     "inspector.motion.waypointAxis": "路径点 {index} {axis}",
+    "inspector.motion.explodeParts": "展开部件",
+    "inspector.motion.addExplodePart": "添加部件",
+    "inspector.motion.explodePartNode": "部件 {index}",
+    "inspector.motion.explodePartDirectionAxis": "部件 {index} 方向 {axis}",
+    "inspector.motion.explodePartDistance": "部件 {index} 距离",
+    "inspector.motion.removeExplodePart": "移除部件 {index}",
+    "inspector.motion.explodePartUnavailable": "部件不可用",
+    "inspector.motion.explodePartNotTransformable": "无法独立变换",
     "inspector.motion.remove": "移除",
     "inspector.motion.preview": "预览",
     "inspector.motion.previewAll": "预览全部",
@@ -2055,6 +2386,7 @@ export const NODE_MOTION_INSPECTOR_MESSAGES = {
     "inspector.motion.path-missing": "引用的路径动效缺失，请先为该对象添加沿路径移动或重新选择路径。",
     "inspector.motion.target-missing": "引用的目标对象暂时不可用，请恢复该对象或重新选择目标。",
     "inspector.motion.clip-missing": "引用的 GLB 动画片段在当前模型中不可用，请恢复资源或重新选择片段。",
+    "inspector.motion.part-missing": "有一个或多个展开部件暂时无法解析或无法独立变换，请恢复或重新选择部件。",
     "inspector.motion.trigger-target-missing": "已配置的触发对象暂时缺失，请恢复该对象或重新选择触发对象。",
     "inspector.motion.data-binding-missing": "引用的设备数据绑定缺失，请先为对象绑定数据或选择其他数据来源。",
     "inspector.motion.data-query-missing": "该设备绑定指向的数据查询已缺失。",
@@ -2078,6 +2410,9 @@ export const NODE_MOTION_INSPECTOR_MESSAGES = {
     "inspector.motion.invalidTargetNode": "请选择其他场景对象作为目标。",
     "inspector.motion.invalidClipSpeed": "请输入有限且大于零的倍速。",
     "inspector.motion.invalidRepetitions": "请输入 0（无限循环）或正整数循环次数。",
+    "inspector.motion.invalidStagger": "请输入有限且大于等于零的部件间隔。",
+    "inspector.motion.invalidPartDirection": "请输入非零的三维展开方向向量。",
+    "inspector.motion.invalidPartDistance": "请输入有限且大于等于零的展开距离。",
     "inspector.motion.invalidDataRange": "请输入有限的输入范围，且最小值与最大值不能相等。",
     "inspector.motion.invalidDataOutput": "请输入有限的输出范围值。",
     "inspector.motion.invalidDataValue": "请输入与所选字段类型匹配的比较值。",
@@ -2118,6 +2453,8 @@ export const NODE_MOTION_INSPECTOR_MESSAGES = {
     "inspector.field.motion.clip.label": "动画片段",
     "inspector.field.motion.clipSpeed.label": "倍速",
     "inspector.field.motion.repetitions.label": "循环次数 (0 为无限)",
+    "inspector.field.motion.explodeAction.label": "动作方式",
+    "inspector.field.motion.stagger.label": "部件间隔 (秒)",
     "inspector.field.motion.playbackMode.label": "播放方式",
     "inspector.field.motion.delay.label": "启动延迟 (秒)",
     "inspector.field.motion.endBehavior.label": "末帧行为",
@@ -2144,7 +2481,11 @@ export const NODE_MOTION_INSPECTOR_MESSAGES = {
     "inspector.option.motion.kind.follow.label": "跟随目标",
     "inspector.option.motion.kind.look-at.label": "朝向目标",
     "inspector.option.motion.kind.glb-clip.label": "GLB 动画片段",
+    "inspector.option.motion.kind.explode.label": "部件展开与复原",
     "inspector.option.motion.kind.data-mapping.label": "实时映射",
+    "inspector.option.motion.explodeAction.toggle.label": "展开与复原切换",
+    "inspector.option.motion.explodeAction.explode.label": "仅展开",
+    "inspector.option.motion.explodeAction.reassemble.label": "仅复原",
     "inspector.option.motion.clip.none.label": "选择动画片段",
     "inspector.option.motion.targetNode.none.label": "选择目标对象",
     "inspector.option.motion.followAxes.xyz.label": "全部轴 (X, Y, Z)",
@@ -2205,7 +2546,12 @@ export const NODE_MOTION_INSPECTOR_MESSAGES = {
     "problem.dataConfigProblem.configMotionPathMissing.detail": "节点 {nodeId} 的路径进度映射缺少可用的路径动效 ({pathMotionId})。",
     "problem.dataConfigProblem.configMotionTargetMissing.detail": "节点 {nodeId} 的动效引用了暂时不可用的目标对象 {targetNodeId}。",
     "problem.dataConfigProblem.configMotionClipMissing.detail": "节点 {nodeId} 的动效引用了 GLB 动画片段 {clipRef}，但当前资源中不存在该片段。",
+    "problem.dataConfigProblem.configMotionPartMissing.detail": "节点 {nodeId} 的部件展开动效引用了暂时不可用的部件 {partNodeId}。",
     "problem.motionGlbClip.missing.title": "GLB 动画片段不可用",
-    "problem.motionGlbClip.missing.detail": "节点 {nodeId} 的动效引用了 GLB 动画片段 {clipRef}，但当前加载的资源中不存在该片段。"
+    "problem.motionGlbClip.missing.detail": "节点 {nodeId} 的动效引用了 GLB 动画片段 {clipRef}，但当前加载的资源中不存在该片段。",
+    "problem.motionExplodePart.unresolved.title": "展开部件无法解析",
+    "problem.motionExplodePart.unresolved.detail": "节点 {nodeId} 的部件展开动效引用了部件 {partNodeId}，但当前场景无法解析该部件。",
+    "problem.motionExplodePart.notTransformable.title": "展开部件无法独立变换",
+    "problem.motionExplodePart.notTransformable.detail": "节点 {nodeId} 的部件展开动效引用了部件 {partNodeId}，该部件无法独立变换。"
   }
 } as const;

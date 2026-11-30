@@ -2,6 +2,7 @@ import { render } from "@testing-library/react";
 import { it } from "vitest";
 import {
   verifyWorkbenchDeviceDataMotion,
+  verifyWorkbenchExplodeAndReassemble,
   verifyWorkbenchFollowAndLookAt,
   verifyWorkbenchGlbAnimationClips,
   verifyWorkbenchMultiMotionAndMaterial,
@@ -79,6 +80,14 @@ it("authors follow and look-at motions with axes, offset, damping, and target di
 
 it("authors GLB animation clips with clip selection, speed, loop count, hold, and missing-clip diagnostics in the React Workbench", async () => {
   await verifyWorkbenchGlbAnimationClips(
+    "en",
+    (props, host) => render(<EditorWorkbench {...props} />, { container: host }),
+    (trigger, value) => selectInspectorOption(trigger, value)
+  );
+}, 20_000);
+
+it("authors explode and reassemble with part offsets, stagger, toggle playback, and missing-part diagnostics in the React Workbench", async () => {
+  await verifyWorkbenchExplodeAndReassemble(
     "en",
     (props, host) => render(<EditorWorkbench {...props} />, { container: host }),
     (trigger, value) => selectInspectorOption(trigger, value)

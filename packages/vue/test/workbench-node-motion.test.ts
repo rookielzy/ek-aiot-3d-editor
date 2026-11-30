@@ -3,6 +3,7 @@ import { markRaw } from "vue";
 import { it } from "vitest";
 import {
   verifyWorkbenchDeviceDataMotion,
+  verifyWorkbenchExplodeAndReassemble,
   verifyWorkbenchFollowAndLookAt,
   verifyWorkbenchGlbAnimationClips,
   verifyWorkbenchMultiMotionAndMaterial,
@@ -88,6 +89,15 @@ it("authors follow and look-at motions with axes, offset, damping, and target di
 
 it("authors GLB animation clips with clip selection, speed, loop count, hold, and missing-clip diagnostics in the Vue Workbench", async () => {
   await verifyWorkbenchGlbAnimationClips(
+    "zh-CN",
+    (props, host) =>
+      mount(EditorWorkbench, { attachTo: host, props: { ...props, editor: markRaw(props.editor), resolver: markRaw(props.resolver) } }),
+    (trigger, value) => selectInspectorOption(new DOMWrapper(trigger), value)
+  );
+}, 20_000);
+
+it("authors explode and reassemble with part offsets, stagger, toggle playback, and missing-part diagnostics in the Vue Workbench", async () => {
+  await verifyWorkbenchExplodeAndReassemble(
     "zh-CN",
     (props, host) =>
       mount(EditorWorkbench, { attachTo: host, props: { ...props, editor: markRaw(props.editor), resolver: markRaw(props.resolver) } }),
