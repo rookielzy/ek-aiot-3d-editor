@@ -84,6 +84,7 @@ import {
   DEFAULT_ONE_WAY_TRANSLATION_MOTION,
   DEFAULT_SCALE_MOTION,
   DEFAULT_UV_MOTION,
+  createDefaultUvMotion,
   createNodeMotionForNode,
   evaluateNodeMotionDataCondition,
   evaluateNodeMotionDataMapping,
@@ -107,7 +108,9 @@ import {
   NODE_MOTION_UV_DIRECTIONS,
   NODE_MOTION_UV_PRESETS,
   NODE_MOTION_UV_SOURCES,
+  NODE_MOTION_UV_TEXTURE_SLOTS,
   resolveNodeMotionUvAction,
+  resolveNodeMotionUvTextureSlot,
   supportsNodeScaleMotion,
   supportsNodeUvMotion,
   wrapUvMotionPhase,
@@ -127,6 +130,7 @@ import {
   type NodeMotionUvDirection,
   type NodeMotionUvPreset,
   type NodeMotionUvSource,
+  type NodeMotionUvTextureSlot,
   type OneWayTranslationMotion,
   type ScaleMotion,
   type SetNodeMotionsCommand,
@@ -887,13 +891,17 @@ describe("core public API", () => {
     expect(materialTransition.property).toBe("color");
     expect(scaleMotion.kind).toBe("scale");
     const uvMotion: UvMotion = { ...DEFAULT_UV_MOTION };
+    const textureUvMotion: UvMotion = createDefaultUvMotion("texture");
     const uvSource: NodeMotionUvSource = uvMotion.source;
     const uvPreset: NodeMotionUvPreset = uvMotion.preset;
+    const uvTextureSlot: NodeMotionUvTextureSlot = resolveNodeMotionUvTextureSlot(textureUvMotion);
     const uvAxis: NodeMotionUvAxis = uvMotion.axis;
     const uvDirection: NodeMotionUvDirection = uvMotion.direction;
     const uvAction: NodeMotionUvAction = resolveNodeMotionUvAction(uvMotion);
     expect(NODE_MOTION_UV_SOURCES).toContain(uvSource);
+    expect(NODE_MOTION_UV_SOURCES).toContain("texture");
     expect(NODE_MOTION_UV_PRESETS).toContain(uvPreset);
+    expect(NODE_MOTION_UV_TEXTURE_SLOTS).toContain(uvTextureSlot);
     expect(NODE_MOTION_UV_AXES).toContain(uvAxis);
     expect(NODE_MOTION_UV_DIRECTIONS).toContain(uvDirection);
     expect(NODE_MOTION_UV_ACTIONS).toContain(uvAction);

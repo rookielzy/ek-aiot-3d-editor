@@ -15,6 +15,7 @@ import {
   verifyWorkbenchPresentationRoundtrip,
   verifyWorkbenchScaleMotion,
   verifyWorkbenchScanLightAndFlow,
+  verifyWorkbenchNodeTextureUvMotion,
   verifyWorkbenchUvMotion
 } from "../../test/workbench-node-motion";
 import EditorWorkbench from "../src/components/EditorWorkbench.vue";
@@ -138,6 +139,15 @@ it("authors camera transitions between saved views, previews and restores browsi
 
 it("authors preset UV motion, previews/toggles flow alongside material transitions, and diagnoses missing UVs in the Vue Workbench", async () => {
   await verifyWorkbenchUvMotion(
+    "zh-CN",
+    (props, host) =>
+      mount(EditorWorkbench, { attachTo: host, props: { ...props, editor: markRaw(props.editor), resolver: markRaw(props.resolver) } }),
+    (trigger, value) => selectInspectorOption(new DOMWrapper(trigger), value)
+  );
+}, 20_000);
+
+it("authors node-texture UV motion with shared-texture isolation, pause/resume, and missing-texture diagnostics in the Vue Workbench", async () => {
+  await verifyWorkbenchNodeTextureUvMotion(
     "zh-CN",
     (props, host) =>
       mount(EditorWorkbench, { attachTo: host, props: { ...props, editor: markRaw(props.editor), resolver: markRaw(props.resolver) } }),

@@ -1,5 +1,6 @@
 import type { Problem } from "../problems/types";
 import type { TextureSlotName } from "../materials/types";
+import type { NodeMotionUvTextureSlot } from "../snapshot/node-motion";
 import type { SceneImportedGlbNode } from "../snapshot/types";
 import { createDisplayMessageDescriptor } from "../i18n/display-messages";
 import type { RuntimeImportedTargetMatch } from "./imported-target-resolver";
@@ -572,30 +573,57 @@ export function createMotionExplodePartUnresolvedProblem(
   };
 }
 
+const UV_TEXTURE_SLOT_LABELS: Record<NodeMotionUvTextureSlot, string> = {
+  map: "Base color map",
+  emissiveMap: "Emissive map",
+  alphaMap: "Alpha map"
+};
+
+const UV_UNSUPPORTED_PROBLEM_SPECS = {
+  "no-mesh": {
+    code: "motion-uv-no-mesh",
+    path: "motionUv.noMesh",
+    title: "UV motion requires mesh geometry",
+    detailTemplate: "UV motion on node {nodeId} was skipped because this object has no renderable mesh geometry."
+  },
+  "missing-uv": {
+    code: "motion-uv-missing",
+    path: "motionUv.missingUv",
+    title: "UV motion requires vertex UV coordinates",
+    detailTemplate: "UV motion on node {nodeId} was skipped because its mesh geometry has no vertex UV coordinates. Use Flow indicator instead."
+  },
+  "missing-texture": {
+    code: "motion-uv-texture-missing",
+    path: "motionUv.missingTexture",
+    title: "UV motion requires a target texture",
+    detailTemplate: "UV motion on node {nodeId} was skipped because no mesh has a valid texture in {textureSlotLabel}. Assign a texture or switch to Built-in pattern preset."
+  }
+} as const;
+
 export function createMotionUvUnsupportedProblem(
   nodeId: string,
   objectId: string | undefined,
   motionIndex: number,
-  reason: "no-mesh" | "missing-uv",
+  reason: "no-mesh" | "missing-uv" | "missing-texture",
   assetId?: string,
-  explicitTarget?: Problem["target"]
+  explicitTarget?: Problem["target"],
+  textureSlot?: NodeMotionUvTextureSlot
 ): Problem {
-  const missingUv = reason === "missing-uv";
-  const code = missingUv ? "motion-uv-missing" : "motion-uv-no-mesh";
-  const path = missingUv ? "motionUv.missingUv" : "motionUv.noMesh";
-  const title = missingUv
-    ? "UV motion requires vertex UV coordinates"
-    : "UV motion requires mesh geometry";
-  const detail = missingUv
-    ? `UV motion on node ${nodeId} was skipped because its mesh geometry has no vertex UV coordinates. Use Flow indicator instead.`
-    : `UV motion on node ${nodeId} was skipped because this object has no renderable mesh geometry.`;
-  const detailTemplate = missingUv
-    ? "UV motion on node {nodeId} was skipped because its mesh geometry has no vertex UV coordinates. Use Flow indicator instead."
-    : "UV motion on node {nodeId} was skipped because this object has no renderable mesh geometry.";
+  const resolvedSlot = textureSlot ?? "map";
+  const spec = UV_UNSUPPORTED_PROBLEM_SPECS[reason];
+  const detailPath = reason === "missing-texture" ? `${spec.path}.${resolvedSlot}` : spec.path;
+  const detailFallback = spec.detailTemplate.replace("{textureSlotLabel}", UV_TEXTURE_SLOT_LABELS[resolvedSlot]);
+  const detail = detailFallback.replace("{nodeId}", nodeId);
+  const descriptorValues = {
+    nodeId,
+    motionIndex,
+    reason,
+    ...(reason === "missing-texture" ? { textureSlot: resolvedSlot } : {})
+  };
   return {
     id: `motion-uv-unsupported:${nodeId}:${motionIndex}`,
     severity: "warning",
-    code,
+    code: spec.code,
     ...(objectId ? { objectId } : {}),
     ...(assetId ? { assetId } : {}),
     source: "runtime",
@@ -603,16 +631,12 @@ export function createMotionUvUnsupportedProblem(
     recoverability: "user-action",
     message: detail,
     display: {
-      title,
-      titleDescriptor: problemDescriptor(path, "title", title, { nodeId, motionIndex, reason }),
+      title: spec.title,
+      titleDescriptor: problemDescriptor(spec.path, "title", spec.title, descriptorValues),
       detail,
-      detailDescriptor: problemDescriptor(path, "detail", detailTemplate, { nodeId, motionIndex, reason })
+      detailDescriptor: problemDescriptor(detailPath, "detail", detailFallback, descriptorValues)
     },
-    metadata: {
-      nodeId,
-      motionIndex,
-      reason
-    }
+    metadata: descriptorValues
   };
 }
 

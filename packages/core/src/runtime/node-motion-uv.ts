@@ -5,17 +5,25 @@ import {
   Mesh,
   NormalBlending,
   Object3D,
+  RepeatWrapping,
   Scene,
   ShaderMaterial
 } from "three";
 import {
   evaluateUvMotionPhaseDelta,
+  resolveNodeMotionUvTextureSlot,
   wrapUvMotionPhase,
   type NodeMotionUvAxis,
   type NodeMotionUvDirection,
   type NodeMotionUvPreset,
+  type NodeMotionUvTextureSlot,
   type UvMotion
 } from "../snapshot/node-motion";
+import {
+  getMaterialTextureSlot,
+  NodeMotionMaterialController,
+  type ClonedMaterialTextureBinding
+} from "./node-motion-material";
 import { collectOwnedNodeMeshes, isHierarchyVisible } from "./node-motion-overlay";
 import type { ThreeObjectMap } from "./three-object-map";
 
@@ -93,14 +101,15 @@ void main() {
 }
 `;
 
-export type UvMotionTargetStatus = "ready" | "no-mesh" | "missing-uv";
+export type UvMotionTargetStatus = "ready" | "no-mesh" | "missing-uv" | "missing-texture";
 
 export interface UvMotionTargetInspection {
   readonly status: UvMotionTargetStatus;
   readonly meshes: readonly Mesh[];
 }
 
-export interface ActiveUvMotionTrack {
+export interface ActivePresetUvMotionTrack {
+  readonly source: "preset";
   readonly nodeId: string;
   readonly motionIndex: number;
   readonly root: Object3D;
@@ -110,6 +119,20 @@ export interface ActiveUvMotionTrack {
   readonly overlays: readonly { source: Mesh; overlay: Mesh }[];
   phase: number;
 }
+
+export interface ActiveTextureUvMotionTrack {
+  readonly source: "texture";
+  readonly nodeId: string;
+  readonly motionIndex: number;
+  readonly root: Object3D;
+  readonly motion: UvMotion;
+  readonly textureSlot: NodeMotionUvTextureSlot;
+  bindings: ClonedMaterialTextureBinding[];
+  phase: number;
+  paused: boolean;
+}
+
+export type ActiveUvMotionTrack = ActivePresetUvMotionTrack | ActiveTextureUvMotionTrack;
 
 function uvPresetIndex(preset: NodeMotionUvPreset): number {
   if (preset === "water") return 0;
@@ -130,25 +153,69 @@ function meshHasVertexUvs(mesh: Mesh): boolean {
   return Boolean(uv && uv.itemSize >= 2 && uv.count > 0);
 }
 
+function configureTextureTrackBindings(track: ActiveTextureUvMotionTrack): void {
+  const along = track.motion.repeatAlong;
+  const across = track.motion.repeatAcross;
+  const repeatScaleX = track.motion.axis === "u" ? along : across;
+  const repeatScaleY = track.motion.axis === "u" ? across : along;
+  for (const binding of track.bindings) {
+    const tex = binding.texture;
+    tex.wrapS = RepeatWrapping;
+    tex.wrapT = RepeatWrapping;
+    tex.repeat.set(
+      binding.baseRepeat.x * repeatScaleX,
+      binding.baseRepeat.y * repeatScaleY
+    );
+  }
+  applyTextureTrackOffset(track);
+}
+
+function applyTextureTrackOffset(track: ActiveTextureUvMotionTrack): void {
+  // Three.js evaluates sampledUv = repeat * uv + offset, so shifting the texture visually
+  // along +U/+V ("forward") requires subtracting phase from offset, matching preset shaders.
+  for (const binding of track.bindings) {
+    const tex = binding.texture;
+    if (track.motion.axis === "u") {
+      tex.offset.set(
+        wrapUvMotionPhase(binding.baseOffset.x - track.phase),
+        binding.baseOffset.y
+      );
+    } else {
+      tex.offset.set(
+        binding.baseOffset.x,
+        wrapUvMotionPhase(binding.baseOffset.y - track.phase)
+      );
+    }
+    tex.updateMatrix();
+  }
+}
+
 /**
  * Manages runtime-only surface overlay meshes for built-in preset UV motions
- * without mutating authored mesh materials, geometries, or durable snapshots.
+ * and isolated cloned-material/texture transforms for node-texture UV scrolling
+ * without mutating authored mesh materials, shared textures, or durable snapshots.
  */
 export class NodeMotionUvController {
   readonly #scene: Scene;
   readonly #objects: ThreeObjectMap;
+  readonly #materials: NodeMotionMaterialController;
   readonly #container: Group;
   readonly #tracks = new Set<ActiveUvMotionTrack>();
 
-  constructor(scene: Scene, objects: ThreeObjectMap) {
+  constructor(scene: Scene, objects: ThreeObjectMap, materials: NodeMotionMaterialController) {
     this.#scene = scene;
     this.#objects = objects;
+    this.#materials = materials;
     this.#container = new Group();
     this.#container.name = "runtime-uv-motion-effects";
     this.#container.userData.runtimeOnly = true;
   }
 
-  inspectTarget(nodeId: string, root: Object3D): UvMotionTargetInspection {
+  inspectTarget(
+    nodeId: string,
+    root: Object3D,
+    motion?: Pick<UvMotion, "source" | "textureSlot">
+  ): UvMotionTargetInspection {
     const ownedMeshes = collectOwnedNodeMeshes(nodeId, root, this.#objects);
     if (ownedMeshes.length === 0) {
       return { status: "no-mesh", meshes: [] };
@@ -156,6 +223,19 @@ export class NodeMotionUvController {
     const uvMeshes = ownedMeshes.filter(meshHasVertexUvs);
     if (uvMeshes.length === 0) {
       return { status: "missing-uv", meshes: [] };
+    }
+    if (motion?.source === "texture") {
+      const textureSlot = resolveNodeMotionUvTextureSlot(motion);
+      const texturedMeshes = uvMeshes.filter((mesh) =>
+        this.#materials.readAuthoredMaterials(mesh).some((material) => getMaterialTextureSlot(material, textureSlot) !== null)
+      );
+      if (texturedMeshes.length === 0) {
+        return { status: "missing-texture", meshes: [] };
+      }
+      return {
+        status: "ready",
+        meshes: texturedMeshes
+      };
     }
     return {
       status: "ready",
@@ -167,10 +247,31 @@ export class NodeMotionUvController {
     nodeId: string,
     motionIndex: number,
     root: Object3D,
-    motion: UvMotion
+    motion: UvMotion,
+    options?: { initialPhase?: number }
   ): ActiveUvMotionTrack | null {
-    const inspection = this.inspectTarget(nodeId, root);
+    const inspection = this.inspectTarget(nodeId, root, motion);
     if (inspection.status !== "ready" || inspection.meshes.length === 0) return null;
+
+    if (motion.source === "texture") {
+      const textureSlot = resolveNodeMotionUvTextureSlot(motion);
+      const bindings = this.#acquireTextureBindings(inspection.meshes, textureSlot);
+      if (bindings.length === 0) return null;
+      const track: ActiveTextureUvMotionTrack = {
+        source: "texture",
+        nodeId,
+        motionIndex,
+        root,
+        motion,
+        textureSlot,
+        bindings,
+        phase: wrapUvMotionPhase(options?.initialPhase ?? 0),
+        paused: false
+      };
+      configureTextureTrackBindings(track);
+      this.#tracks.add(track);
+      return track;
+    }
 
     const material = new ShaderMaterial({
       vertexShader: UV_MOTION_VERTEX_SHADER,
@@ -230,7 +331,8 @@ export class NodeMotionUvController {
       this.#scene.add(this.#container);
     }
     this.#container.add(group);
-    const track: ActiveUvMotionTrack = {
+    const track: ActivePresetUvMotionTrack = {
+      source: "preset",
       nodeId,
       motionIndex,
       root,
@@ -244,9 +346,14 @@ export class NodeMotionUvController {
     return track;
   }
 
-  applyTrack(track: ActiveUvMotionTrack, dtSeconds: number): void {
+  applyTrack(track: ActiveUvMotionTrack, dtSeconds: number): boolean {
+    if (track.source === "texture" && track.paused) return false;
     const delta = evaluateUvMotionPhaseDelta(dtSeconds, track.motion.speed, track.motion.direction);
     track.phase = wrapUvMotionPhase(track.phase + delta);
+    if (track.source === "texture") {
+      applyTextureTrackOffset(track);
+      return true;
+    }
     track.material.uniforms.uPhase!.value = track.phase;
     track.root.updateWorldMatrix(true, true);
     for (const entry of track.overlays) {
@@ -254,13 +361,70 @@ export class NodeMotionUvController {
       entry.overlay.matrix.copy(entry.source.matrixWorld);
       entry.overlay.matrixWorldNeedsUpdate = true;
     }
+    return true;
+  }
+
+  isTrackPaused(track: ActiveUvMotionTrack): boolean {
+    return track.source === "texture" && track.paused;
+  }
+
+  setTrackPaused(track: ActiveUvMotionTrack, paused: boolean): boolean {
+    if (track.source !== "texture") return false;
+    track.paused = paused;
+    return true;
+  }
+
+  getHandoffPhase(existing: ActiveUvMotionTrack, nextMotion: UvMotion): number {
+    if (
+      existing.source === "texture" &&
+      nextMotion.source === "texture" &&
+      existing.textureSlot === resolveNodeMotionUvTextureSlot(nextMotion) &&
+      existing.motion.axis === nextMotion.axis
+    ) {
+      return existing.phase;
+    }
+    return 0;
+  }
+
+  suspendTextureTracks(): void {
+    for (const track of this.#tracks) {
+      if (track.source === "texture") {
+        this.#releaseTrackBindings(track);
+      }
+    }
+  }
+
+  rebindTextureTracks(): void {
+    for (const track of this.#tracks) {
+      if (track.source !== "texture") continue;
+      const inspection = this.inspectTarget(track.nodeId, track.root, track.motion);
+      if (inspection.status !== "ready" || inspection.meshes.length === 0) {
+        track.bindings = [];
+        continue;
+      }
+      track.bindings = this.#acquireTextureBindings(inspection.meshes, track.textureSlot);
+      if (track.bindings.length > 0) {
+        configureTextureTrackBindings(track);
+      }
+    }
   }
 
   disposeTrack(track: ActiveUvMotionTrack): void {
     if (!this.#tracks.delete(track)) return;
+    if (track.source === "texture") {
+      this.#releaseTrackBindings(track);
+      return;
+    }
     track.group.removeFromParent();
     track.material.dispose();
-    if (this.#tracks.size === 0) {
+    let hasPresetTracks = false;
+    for (const remaining of this.#tracks) {
+      if (remaining.source === "preset") {
+        hasPresetTracks = true;
+        break;
+      }
+    }
+    if (!hasPresetTracks) {
       this.#container.removeFromParent();
     }
   }
@@ -275,5 +439,29 @@ export class NodeMotionUvController {
   dispose(): void {
     this.restoreAll();
     this.#container.removeFromParent();
+  }
+
+  #releaseTrackBindings(track: ActiveTextureUvMotionTrack): void {
+    for (const binding of track.bindings) {
+      this.#materials.releaseClonedTextureSlot(binding);
+    }
+    track.bindings = [];
+  }
+
+  #acquireTextureBindings(
+    meshes: readonly Mesh[],
+    textureSlot: NodeMotionUvTextureSlot
+  ): ClonedMaterialTextureBinding[] {
+    const bindings: ClonedMaterialTextureBinding[] = [];
+    for (const mesh of meshes) {
+      const authoredMaterials = this.#materials.readAuthoredMaterials(mesh);
+      for (let materialIndex = 0; materialIndex < authoredMaterials.length; materialIndex += 1) {
+        const binding = this.#materials.acquireClonedTextureSlot(mesh, materialIndex, textureSlot);
+        if (binding) {
+          bindings.push(binding);
+        }
+      }
+    }
+    return bindings;
   }
 }

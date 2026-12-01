@@ -1,7 +1,7 @@
 import React from "react";
 import { createRoot } from "react-dom/client";
 import { createApp, markRaw, type App as VueApp } from "vue";
-import { Mesh, MeshStandardMaterial, Points, Vector3, type Object3D } from "three";
+import { ClampToEdgeWrapping, Mesh, MeshStandardMaterial, Points, RepeatWrapping, Vector3, type Object3D } from "three";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { page, userEvent } from "vitest/browser";
 import {
@@ -2830,6 +2830,250 @@ describe("node motion click-open-door browser acceptance", () => {
       errorSpy.mockRestore();
     }
   }, 60000);
+
+  it("authors node-texture UV scrolling with shared-texture isolation, pause-in-place resume, and missing-texture diagnostics in React and Vue real WebGL viewports", async () => {
+    await page.viewport(1440, 900);
+    installStyles("ek-uv-texture-browser-test-styles", [
+      ReactWorkbenchStyles,
+      ReactInspectorStyles,
+      VueWorkbenchStyles,
+      VueInspectorStyles,
+      "html, body, #app { margin: 0; padding: 0; width: 100%; height: 100%; }"
+    ]);
+
+    const consoleErrors: string[] = [];
+    const errorSpy = vi.spyOn(console, "error").mockImplementation((...args) => {
+      consoleErrors.push(args.map(String).join(" "));
+    });
+
+    try {
+      const texturePng = await createStripedPngBytes();
+      const uvBeltGlb = createUvBoxMeshBrowserGlb("BeltMesh", [2.4, 1.4, 0.8]);
+
+      const authorEditor = createEditor();
+      expect(authorEditor.dispatch({
+        type: "register-asset",
+        asset: { id: "belt-tex", kind: "texture", label: "belt.png", source: texturePng }
+      }).ok, "register shared belt texture asset").toBe(true);
+      expect((await authorEditor.importGlbAsset({
+        objectId: "belt-a",
+        name: "BeltA",
+        loader: new ThreeGltfLoaderAdapter(),
+        asset: { id: "belt-a-glb", kind: "glb", label: "belt-a.glb", source: uvBeltGlb }
+      })).ok, "import belt-a GLB").toBe(true);
+      expect((await authorEditor.importGlbAsset({
+        objectId: "belt-b",
+        name: "BeltB",
+        loader: new ThreeGltfLoaderAdapter(),
+        asset: { id: "belt-b-glb", kind: "glb", label: "belt-b.glb", source: uvBeltGlb }
+      })).ok, "import belt-b GLB").toBe(true);
+      expect((await authorEditor.importGlbAsset({
+        objectId: "plain-belt",
+        name: "PlainBelt",
+        loader: new ThreeGltfLoaderAdapter(),
+        asset: { id: "plain-belt-glb", kind: "glb", label: "plain-belt.glb", source: uvBeltGlb }
+      })).ok, "import plain-belt GLB").toBe(true);
+
+      // Assign identical shared texture asset & clamp wrap + intrinsic repeat/offset to BOTH BeltA and BeltB
+      const sharedTexturePatch = {
+        textures: {
+          map: {
+            assetId: "belt-tex",
+            wrapS: "clamp-to-edge" as const,
+            wrapT: "clamp-to-edge" as const,
+            transform: { repeat: [2, 3] as [number, number], offset: [0.15, 0.25] as [number, number] }
+          }
+        }
+      };
+      expect(authorEditor.dispatch({ type: "set-material", target: { kind: "object", objectId: "belt-a" }, material: sharedTexturePatch }).ok).toBe(true);
+      expect(authorEditor.dispatch({ type: "set-material", target: { kind: "object", objectId: "belt-b" }, material: sharedTexturePatch }).ok).toBe(true);
+
+      // Place BeltA at origin for direct WebGL canvas center clicks, BeltB and PlainBelt off to the sides
+      expect(authorEditor.dispatch({ type: "set-node-transform", nodeId: "belt-a", transform: { position: [0, 0, 0] } }).ok).toBe(true);
+      expect(authorEditor.dispatch({ type: "set-node-transform", nodeId: "belt-b", transform: { position: [3.2, 0, 0] } }).ok).toBe(true);
+      expect(authorEditor.dispatch({ type: "set-node-transform", nodeId: "plain-belt", transform: { position: [-3.2, 0, 0] } }).ok).toBe(true);
+
+      // 1. Author in React Workbench (en)
+      const authorHost = await mountFrameworkHost("react", authorEditor, "en");
+      cleanup = authorHost.cleanup;
+      const authorRuntime = authorEditor.getRuntime()!;
+      await waitForCondition(() => {
+        const meshA = authorRuntime.getNodeTarget("belt-a") ? findFirstMesh(authorRuntime.getNodeTarget("belt-a")!) : null;
+        const meshB = authorRuntime.getNodeTarget("belt-b") ? findFirstMesh(authorRuntime.getNodeTarget("belt-b")!) : null;
+        return Boolean((meshA?.material as MeshStandardMaterial | undefined)?.map && (meshB?.material as MeshStandardMaterial | undefined)?.map);
+      }, "BeltA and BeltB shared textures loaded");
+
+      await clickTreeItem(authorHost.host, "BeltA");
+      await clickByText(authorHost.host, "Motion");
+      await clickByText(authorHost.host, "Add UV motion");
+      await waitForCondition(() => getNodeMotions(authorEditor.getSnapshot().nodes["belt-a"]).length === 1, "BeltA UV motion added");
+
+      const beltCard = () => authorHost.host.querySelector<HTMLElement>("[data-motion-index='0']")!;
+      await selectComboboxOption(beltCard(), "Pattern source", "texture");
+      await waitForCondition(() => {
+        const m = getNodeMotions(authorEditor.getSnapshot().nodes["belt-a"])[0];
+        return m?.kind === "uv-motion" && m.source === "texture" && m.textureSlot === "map" && m.repeatAlong === 1 && m.repeatAcross === 1;
+      }, "BeltA switched to node-texture mode with 1x1 defaults");
+      expect(beltCard().querySelector("[role='combobox'][aria-label='Pattern preset']")).toBeNull();
+      expect(beltCard().querySelector("[role='combobox'][aria-label='Texture slot']")).not.toBeNull();
+
+      const fillSpin = async (label: string, value: string) => {
+        const input = findSpinbutton(beltCard(), label);
+        await userEvent.clear(input);
+        await userEvent.fill(input, value);
+        await userEvent.keyboard("{Enter}");
+      };
+      await fillSpin("Flow speed (cycles/s)", "2");
+      await fillSpin("Repeat along flow", "1.5");
+      await fillSpin("Repeat across flow", "2");
+      await selectComboboxOption(beltCard(), "Playback action", "toggle");
+      await selectComboboxOption(beltCard(), "Trigger", "click");
+      await waitForCondition(() => {
+        const m = getNodeMotions(authorEditor.getSnapshot().nodes["belt-a"])[0];
+        return m?.kind === "uv-motion" && m.speed === 2 && m.repeatAlong === 1.5 && m.repeatAcross === 2 && m.action === "toggle" && m.trigger?.kind === "click";
+      }, "BeltA texture UV parameters committed");
+      await waitForCondition(
+        () => authorRuntime.getNodeMotionPreviewState?.("belt-a", 0) === "ready",
+        "BeltA settled and ready for preview"
+      );
+
+      // Capture settled authored materials & shared texture right before edit preview
+      const authorMeshA = findFirstMesh(authorRuntime.getNodeTarget("belt-a")!)!;
+      const authorMeshB = findFirstMesh(authorRuntime.getNodeTarget("belt-b")!)!;
+      const authorMatA = authorMeshA.material as MeshStandardMaterial;
+      const authorMatB = authorMeshB.material as MeshStandardMaterial;
+      const sharedTexture = authorMatA.map!;
+      expect(authorMatB.map, "MaterialResourceManager shares the texture instance across BeltA and BeltB").toBe(sharedTexture);
+
+      // Edit preview clones BeltA material/texture while BeltB's shared texture stays completely untouched
+      await clickByText(beltCard(), "Preview");
+      await waitForCondition(() => authorMeshA.material !== authorMatA, "BeltA cloned material active in edit preview");
+      const previewMapA = (authorMeshA.material as MeshStandardMaterial).map!;
+      expect(previewMapA).not.toBe(sharedTexture);
+      expect(previewMapA.source).toBe(sharedTexture.source);
+      expect(previewMapA.wrapS).toBe(RepeatWrapping);
+      expect(previewMapA.wrapT).toBe(RepeatWrapping);
+      expect(previewMapA.repeat.x).toBeCloseTo(3, 5);
+      expect(previewMapA.repeat.y).toBeCloseTo(6, 5);
+      const previewStartX = previewMapA.offset.x;
+      await waitForCondition(() => previewMapA.offset.x !== previewStartX, "BeltA texture offset animates in real WebGL");
+      expect(authorMeshB.material).toBe(authorMatB);
+      expect(sharedTexture.wrapS).toBe(ClampToEdgeWrapping);
+      expect(sharedTexture.offset.x).toBeCloseTo(0.15, 5);
+
+      await clickByText(beltCard(), "Stop");
+      await waitForCondition(() => authorMeshA.material === authorMatA, "BeltA edit material restored after preview stop");
+
+      // Configure PlainBelt with node-texture UV motion -> saves cleanly & shows missing-texture warning
+      await clickTreeItem(authorHost.host, "PlainBelt");
+      await clickByText(authorHost.host, "Motion");
+      await clickByText(authorHost.host, "Add UV motion");
+      await waitForCondition(() => getNodeMotions(authorEditor.getSnapshot().nodes["plain-belt"]).length === 1, "PlainBelt UV motion added");
+      await selectComboboxOption(authorHost.host.querySelector<HTMLElement>("[data-motion-index='0']")!, "Pattern source", "texture");
+      await waitForCondition(
+        () => Boolean(authorHost.host.textContent?.includes("no valid texture")),
+        "PlainBelt shows missing-texture warning"
+      );
+
+      // Export .ek3d and verify clean cross-framework restore in both React (en) and Vue (zh-CN)
+      const exported = authorEditor.exportProject();
+      expect(exported.ok, "export node-texture UV .ek3d").toBe(true);
+      const packageBytes = new Uint8Array(exported.packageBytes!);
+      authorHost.cleanup();
+      cleanup = null;
+      document.body.innerHTML = "";
+
+      for (const [framework, locale] of [["react", "en"], ["vue", "zh-CN"]] as const) {
+        const reopened = createEditor();
+        expect(reopened.importProject(new Uint8Array(packageBytes)).ok, `${framework} import node-texture .ek3d`).toBe(true);
+        const mounted = await mountFrameworkHost(framework, reopened, locale);
+        cleanup = mounted.cleanup;
+        const runtime = reopened.getRuntime()!;
+        await waitForCondition(
+          () => runtime.getNodeMotionPreviewState?.("belt-a", 0) === "ready" &&
+            runtime.getNodeMotionPreviewState?.("plain-belt", 0) === "texture-missing",
+          `${framework} node-texture targets resolved and diagnosed`
+        );
+
+        const meshA = findFirstMesh(runtime.getNodeTarget("belt-a")!)!;
+        const meshB = findFirstMesh(runtime.getNodeTarget("belt-b")!)!;
+        const origMatA = meshA.material as MeshStandardMaterial;
+        const origMatB = meshB.material as MeshStandardMaterial;
+        const origTex = origMatA.map!;
+        expect(origMatB.map, `${framework} shared texture instance across BeltA and BeltB`).toBe(origTex);
+
+        const canvas = mounted.host.querySelector("canvas")!;
+        await clickByText(mounted.host, locale === "en" ? "Presentation mode" : "展示模式");
+        await waitForCondition(() => Boolean(runtime.isPresentationMode?.()), `${framework} presentation mode active`);
+        await waitForCondition(() => canvas.getBoundingClientRect().width >= 1000, `${framework} presentation viewport expanded`);
+
+        runtime.applyCameraView({
+          id: "belt-view",
+          name: "Belt View",
+          projection: { kind: "perspective", fov: 50 },
+          position: [0, 0, 5],
+          target: [0, 0, 0],
+          near: 0.1,
+          far: 120
+        });
+        await waitFrames(2);
+
+        const canvasCenter = () => {
+          const rect = canvas.getBoundingClientRect();
+          return { x: Math.round(rect.width / 2), y: Math.round(rect.height / 2) };
+        };
+
+        // Click 1 on BeltA -> starts texture UV scrolling while BeltB stays untouched
+        await userEvent.click(canvas, { position: canvasCenter() });
+        await waitForCondition(() => meshA.material !== origMatA, `${framework} BeltA click starts node-texture UV scrolling`);
+        const presMapA = (meshA.material as MeshStandardMaterial).map!;
+        await waitForCondition(() => Math.abs(presMapA.offset.x - 0.15) > 0.05, `${framework} BeltA texture offset advances`);
+        expect(meshB.material, `${framework} BeltB remains isolated`).toBe(origMatB);
+        expect(origTex.offset.x, `${framework} original shared texture offset untouched`).toBeCloseTo(0.15, 5);
+
+        // Click 2 on BeltA -> pauses in place at current offset without disappearing
+        await userEvent.click(canvas, { position: canvasCenter() });
+        await waitFrames(2);
+        const heldOffset = (meshA.material as MeshStandardMaterial).map!.offset.x;
+        await waitFrames(8);
+        expect((meshA.material as MeshStandardMaterial).map!.offset.x, `${framework} paused texture holds offset`).toBeCloseTo(heldOffset, 5);
+
+        // Click 3 on BeltA -> resumes smoothly from paused offset
+        await userEvent.click(canvas, { position: canvasCenter() });
+        await waitForCondition(
+          () => Math.abs((meshA.material as MeshStandardMaterial).map!.offset.x - heldOffset) > 0.05,
+          `${framework} resumed texture advances from held offset`
+        );
+
+        // Exit presentation mode -> full edit-state restoration
+        await clickByText(mounted.host, locale === "en" ? "Exit presentation" : "退出展示");
+        await waitForCondition(() => !runtime.isPresentationMode?.(), `${framework} exited presentation mode`);
+        expect(meshA.material, `${framework} BeltA edit material restored`).toBe(origMatA);
+        expect(meshB.material, `${framework} BeltB edit material untouched`).toBe(origMatB);
+        expect(origTex.wrapS, `${framework} original wrapS untouched`).toBe(ClampToEdgeWrapping);
+
+        // Verify localized missing-texture warning on PlainBelt
+        await clickTreeItem(mounted.host, "PlainBelt");
+        await clickByText(mounted.host, locale === "en" ? "Motion" : "动效");
+        const expectedDiagnostic = locale === "en" ? "no valid texture" : "没有有效贴图";
+        await waitForCondition(
+          () => Boolean(mounted.host.textContent?.includes(expectedDiagnostic)),
+          `${framework} shows localized missing-texture diagnostic`
+        );
+
+        mounted.cleanup();
+        cleanup = null;
+        document.body.innerHTML = "";
+      }
+
+      const webglErrors = consoleErrors.filter((line) =>
+        /webgl|shader|gl_invalid|program/i.test(line)
+      );
+      expect(webglErrors, `Expected zero WebGL shader/program errors, got: ${webglErrors.join("\n")}`).toEqual([]);
+    } finally {
+      errorSpy.mockRestore();
+    }
+  }, 60000);
 });
 
 async function mountFrameworkHost(
@@ -3207,6 +3451,21 @@ function findFirstMesh(root: { traverse(fn: (obj: unknown) => void): void }): Me
     if (!found && (entry as Mesh).isMesh) found = entry as Mesh;
   });
   return found;
+}
+
+async function createStripedPngBytes(): Promise<Uint8Array<ArrayBuffer>> {
+  const canvas = document.createElement("canvas");
+  canvas.width = 16;
+  canvas.height = 16;
+  const ctx = canvas.getContext("2d")!;
+  ctx.fillStyle = "#0ea5e9";
+  ctx.fillRect(0, 0, 16, 16);
+  ctx.fillStyle = "#e0f2fe";
+  ctx.fillRect(0, 0, 6, 16);
+  const blob = await new Promise<Blob>((resolve, reject) =>
+    canvas.toBlob((result) => (result ? resolve(result) : reject(new Error("PNG encode failed"))), "image/png")
+  );
+  return new Uint8Array(await blob.arrayBuffer());
 }
 
 function buildQuadAssemblyGlb(

@@ -7,6 +7,7 @@ import {
   createDefaultMaterialTransitionMotion,
   createDefaultNodeMotion,
   createDefaultParticleMotion,
+  createDefaultUvMotion,
   DEFAULT_NODE_MOTION_DATA_TRIGGER,
   formatGlbClipRef,
   getCompatibleLookAtForwardAxes,
@@ -70,6 +71,7 @@ import {
   isNodeMotionUvRepeat,
   isNodeMotionUvSource,
   isNodeMotionUvSpeed,
+  isNodeMotionUvTextureSlot,
   isNumericOnlyDataOperator,
   isParticleDirection,
   isTargetConstraintMotion,
@@ -101,6 +103,7 @@ import {
   NODE_MOTION_UV_DIRECTIONS,
   NODE_MOTION_UV_PRESETS,
   NODE_MOTION_UV_SOURCES,
+  NODE_MOTION_UV_TEXTURE_SLOTS,
   resolveGlbAnimationClip,
   resolveNodeMotionDataSourceNodeId,
   resolveNodeMotionExplodeAction,
@@ -110,6 +113,7 @@ import {
   resolveNodeMotionPlayback,
   resolveNodeMotionTrigger,
   resolveNodeMotionUvAction,
+  resolveNodeMotionUvTextureSlot,
   supportsNodeMotion,
   supportsNodeMotionKind,
   supportsNodeMotionPlayback,
@@ -154,6 +158,7 @@ import {
   type NodeMotionUvDirection,
   type NodeMotionUvPreset,
   type NodeMotionUvSource,
+  type NodeMotionUvTextureSlot,
   type NumericDataMappingMotion,
   type ParticleDirection,
   type PathMotion,
@@ -208,6 +213,7 @@ export type NodeMotionFieldId =
   | "motion.flowMotion"
   | "motion.uvSource"
   | "motion.uvPreset"
+  | "motion.uvTextureSlot"
   | "motion.uvAxis"
   | "motion.uvDirection"
   | "motion.uvSpeed"
@@ -1044,6 +1050,7 @@ export function buildNodeMotionFields(
     ];
   }
   if (motion.kind === "uv-motion") {
+    const isPreset = motion.source === "preset";
     return [
       kindField,
       {
@@ -1056,16 +1063,27 @@ export function buildNodeMotionFields(
         ),
         id: "motion.uvSource" as const
       },
-      {
-        ...selectField(
-          "motion.uvPreset",
-          "Pattern preset",
-          motion.preset,
-          NODE_MOTION_UV_PRESETS.map(motionUvPresetOption),
-          locked
-        ),
-        id: "motion.uvPreset" as const
-      },
+      ...(isPreset
+        ? [{
+          ...selectField(
+            "motion.uvPreset",
+            "Pattern preset",
+            motion.preset,
+            NODE_MOTION_UV_PRESETS.map(motionUvPresetOption),
+            locked
+          ),
+          id: "motion.uvPreset" as const
+        }]
+        : [{
+          ...selectField(
+            "motion.uvTextureSlot",
+            "Texture slot",
+            resolveNodeMotionUvTextureSlot(motion),
+            NODE_MOTION_UV_TEXTURE_SLOTS.map(motionUvTextureSlotOption),
+            locked
+          ),
+          id: "motion.uvTextureSlot" as const
+        }]),
       {
         ...selectField(
           "motion.uvAxis",
@@ -1110,16 +1128,20 @@ export function buildNodeMotionFields(
         }),
         id: "motion.uvRepeatAcross" as const
       },
-      { ...colorField("motion.uvColor", "Pattern color", motion.color, locked), id: "motion.uvColor" as const },
-      {
-        ...numberField("motion.uvOpacity", "Opacity", motion.opacity, {
-          disabled: locked,
-          min: 0,
-          max: 1,
-          step: 0.05
-        }),
-        id: "motion.uvOpacity" as const
-      },
+      ...(isPreset
+        ? [
+          { ...colorField("motion.uvColor", "Pattern color", motion.color, locked), id: "motion.uvColor" as const },
+          {
+            ...numberField("motion.uvOpacity", "Opacity", motion.opacity, {
+              disabled: locked,
+              min: 0,
+              max: 1,
+              step: 0.05
+            }),
+            id: "motion.uvOpacity" as const
+          }
+        ]
+        : []),
       {
         ...selectField(
           "motion.uvAction",
@@ -1564,10 +1586,43 @@ export function updateNodeMotionField(
   }
   if (motion.kind === "uv-motion") {
     if (field === "motion.uvSource") {
-      return isNodeMotionUvSource(input) ? { ...motion, source: input } : null;
+      if (!isNodeMotionUvSource(input)) return null;
+      if (input === motion.source) return motion;
+      const prevDefaults = createDefaultUvMotion(motion.source);
+      const nextDefaults = createDefaultUvMotion(input);
+      const nextRepeatAlong = motion.repeatAlong === prevDefaults.repeatAlong
+        ? nextDefaults.repeatAlong
+        : motion.repeatAlong;
+      const nextRepeatAcross = motion.repeatAcross === prevDefaults.repeatAcross
+        ? nextDefaults.repeatAcross
+        : motion.repeatAcross;
+      if (input === "texture") {
+        return {
+          ...motion,
+          source: "texture",
+          textureSlot: resolveNodeMotionUvTextureSlot(motion),
+          repeatAlong: nextRepeatAlong,
+          repeatAcross: nextRepeatAcross
+        };
+      }
+      const next: UvMotion = {
+        ...motion,
+        source: "preset",
+        repeatAlong: nextRepeatAlong,
+        repeatAcross: nextRepeatAcross
+      };
+      delete next.textureSlot;
+      return next;
     }
     if (field === "motion.uvPreset") {
-      return isNodeMotionUvPreset(input) ? { ...motion, preset: input } : null;
+      return motion.source === "preset" && isNodeMotionUvPreset(input)
+        ? { ...motion, preset: input }
+        : null;
+    }
+    if (field === "motion.uvTextureSlot") {
+      return motion.source === "texture" && isNodeMotionUvTextureSlot(input)
+        ? { ...motion, textureSlot: input }
+        : null;
     }
     if (field === "motion.uvAxis") {
       return isNodeMotionUvAxis(input) ? { ...motion, axis: input } : null;
@@ -1579,6 +1634,7 @@ export function updateNodeMotionField(
       return isNodeMotionUvAction(input) ? { ...motion, action: input } : null;
     }
     if (field === "motion.uvColor") {
+      if (motion.source !== "preset") return null;
       const color = input.trim().toLowerCase();
       return isColorString(color) ? { ...motion, color } : null;
     }
@@ -1594,7 +1650,9 @@ export function updateNodeMotionField(
       return isNodeMotionUvRepeat(value) ? { ...motion, repeatAcross: value } : null;
     }
     if (field === "motion.uvOpacity") {
-      return isNodeMotionOpacity(value) ? { ...motion, opacity: value } : null;
+      return motion.source === "preset" && isNodeMotionOpacity(value)
+        ? { ...motion, opacity: value }
+        : null;
     }
     return null;
   }
@@ -2959,9 +3017,19 @@ function motionFlowDirectionOption(direction: NodeMotionFlowDirection) {
 
 function motionUvSourceOption(source: NodeMotionUvSource) {
   const labels: Record<NodeMotionUvSource, string> = {
-    preset: "Built-in pattern preset"
+    preset: "Built-in pattern preset",
+    texture: "Node texture"
   };
   return motionDescriptorOption("uvSource", source, labels[source], "source");
+}
+
+function motionUvTextureSlotOption(slot: NodeMotionUvTextureSlot) {
+  const labels: Record<NodeMotionUvTextureSlot, string> = {
+    map: "Base color map",
+    emissiveMap: "Emissive map",
+    alphaMap: "Alpha map"
+  };
+  return motionDescriptorOption("uvTextureSlot", slot, labels[slot], "slot");
 }
 
 function motionUvPresetOption(preset: NodeMotionUvPreset) {
@@ -3199,6 +3267,7 @@ export const NODE_MOTION_INSPECTOR_MESSAGES = {
     "inspector.motion.material-unsupported": "This object has no compatible mesh material for the selected material transition.",
     "inspector.motion.mesh-unsupported": "This object has no mesh geometry available for this visual effect.",
     "inspector.motion.uv-missing": "This object has no vertex UV coordinates for UV motion. Use Flow indicator instead.",
+    "inspector.motion.texture-missing": "This object has no valid texture in the selected texture slot for UV motion. Assign a texture in the Material panel or switch to Built-in pattern preset.",
     "inspector.motion.path-missing": "The referenced path motion is missing. Add a path motion on this object or choose another path.",
     "inspector.motion.flow-missing": "The referenced flow indicator is missing. Add a flow indicator on this object or choose another one.",
     "inspector.motion.target-missing": "The referenced target object is currently unavailable. Restore it or choose another target.",
@@ -3292,6 +3361,7 @@ export const NODE_MOTION_INSPECTOR_MESSAGES = {
     "inspector.field.motion.flowMotion.label": "Target flow indicator",
     "inspector.field.motion.uvSource.label": "Pattern source",
     "inspector.field.motion.uvPreset.label": "Pattern preset",
+    "inspector.field.motion.uvTextureSlot.label": "Texture slot",
     "inspector.field.motion.uvAxis.label": "Flow axis",
     "inspector.field.motion.uvDirection.label": "Flow direction",
     "inspector.field.motion.uvSpeed.label": "Flow speed (cycles/s)",
@@ -3358,6 +3428,10 @@ export const NODE_MOTION_INSPECTOR_MESSAGES = {
     "inspector.option.motion.flowDirection.reverse.label": "Reverse (-)",
     "inspector.option.motion.flowMotion.auto.label": "First flow indicator on this object",
     "inspector.option.motion.uvSource.preset.label": "Built-in pattern preset",
+    "inspector.option.motion.uvSource.texture.label": "Node texture",
+    "inspector.option.motion.uvTextureSlot.map.label": "Base color map",
+    "inspector.option.motion.uvTextureSlot.emissiveMap.label": "Emissive map",
+    "inspector.option.motion.uvTextureSlot.alphaMap.label": "Alpha map",
     "inspector.option.motion.uvPreset.water.label": "Water ripples",
     "inspector.option.motion.uvPreset.arrows.label": "Flow arrows",
     "inspector.option.motion.uvPreset.stripes.label": "Glowing stripes",
@@ -3445,6 +3519,10 @@ export const NODE_MOTION_INSPECTOR_MESSAGES = {
     "problem.motionExplodePart.notTransformable.detail": "Explode motion on node {nodeId} references part {partNodeId}, which cannot be transformed independently.",
     "problem.motionUv.missingUv.title": "UV motion requires vertex UV coordinates",
     "problem.motionUv.missingUv.detail": "UV motion on node {nodeId} was skipped because its mesh geometry has no vertex UV coordinates. Use Flow indicator instead.",
+    "problem.motionUv.missingTexture.title": "UV motion requires a target texture",
+    "problem.motionUv.missingTexture.map.detail": "UV motion on node {nodeId} was skipped because no mesh has a valid texture in Base color map. Assign a texture or switch to Built-in pattern preset.",
+    "problem.motionUv.missingTexture.emissiveMap.detail": "UV motion on node {nodeId} was skipped because no mesh has a valid texture in Emissive map. Assign a texture or switch to Built-in pattern preset.",
+    "problem.motionUv.missingTexture.alphaMap.detail": "UV motion on node {nodeId} was skipped because no mesh has a valid texture in Alpha map. Assign a texture or switch to Built-in pattern preset.",
     "problem.motionUv.noMesh.title": "UV motion requires mesh geometry",
     "problem.motionUv.noMesh.detail": "UV motion on node {nodeId} was skipped because this object has no renderable mesh geometry."
   },
@@ -3517,6 +3595,7 @@ export const NODE_MOTION_INSPECTOR_MESSAGES = {
     "inspector.motion.material-unsupported": "该对象没有支持当前材质过渡的网格材质。",
     "inspector.motion.mesh-unsupported": "该对象没有可用于此视觉效果的网格几何。",
     "inspector.motion.uv-missing": "该对象的网格缺少顶点 UV 坐标，无法播放 UV 动效，可改用流向指示。",
+    "inspector.motion.texture-missing": "该对象在所选贴图槽上没有有效贴图，无法滚动自身贴图。请在材质面板挂载贴图或改用内置图案预设。",
     "inspector.motion.path-missing": "引用的路径动效缺失，请先为该对象添加沿路径移动或重新选择路径。",
     "inspector.motion.flow-missing": "引用的流向指示缺失，请先为该对象添加流向指示或重新选择目标。",
     "inspector.motion.target-missing": "引用的目标对象暂时不可用，请恢复该对象或重新选择目标。",
@@ -3610,6 +3689,7 @@ export const NODE_MOTION_INSPECTOR_MESSAGES = {
     "inspector.field.motion.flowMotion.label": "目标流向指示",
     "inspector.field.motion.uvSource.label": "图案来源",
     "inspector.field.motion.uvPreset.label": "内置图案",
+    "inspector.field.motion.uvTextureSlot.label": "目标贴图槽",
     "inspector.field.motion.uvAxis.label": "流向轴",
     "inspector.field.motion.uvDirection.label": "流动方向",
     "inspector.field.motion.uvSpeed.label": "流速 (周/秒)",
@@ -3676,6 +3756,10 @@ export const NODE_MOTION_INSPECTOR_MESSAGES = {
     "inspector.option.motion.flowDirection.reverse.label": "反向 (-)",
     "inspector.option.motion.flowMotion.auto.label": "当前对象首个流向指示",
     "inspector.option.motion.uvSource.preset.label": "内置图案预设",
+    "inspector.option.motion.uvSource.texture.label": "节点自身贴图",
+    "inspector.option.motion.uvTextureSlot.map.label": "基础色贴图",
+    "inspector.option.motion.uvTextureSlot.emissiveMap.label": "自发光贴图",
+    "inspector.option.motion.uvTextureSlot.alphaMap.label": "透明贴图",
     "inspector.option.motion.uvPreset.water.label": "水流波纹",
     "inspector.option.motion.uvPreset.arrows.label": "流向箭头",
     "inspector.option.motion.uvPreset.stripes.label": "发光条纹",
@@ -3763,6 +3847,10 @@ export const NODE_MOTION_INSPECTOR_MESSAGES = {
     "problem.motionExplodePart.notTransformable.detail": "节点 {nodeId} 的部件展开动效引用了部件 {partNodeId}，该部件无法独立变换。",
     "problem.motionUv.missingUv.title": "UV 动效缺少顶点 UV 坐标",
     "problem.motionUv.missingUv.detail": "节点 {nodeId} 的网格缺少顶点 UV 坐标，UV 动效已安全跳过，可改用流向指示。",
+    "problem.motionUv.missingTexture.title": "UV 动效缺少目标贴图",
+    "problem.motionUv.missingTexture.map.detail": "节点 {nodeId} 的网格在基础色贴图槽上没有有效贴图，UV 动效已安全跳过，请先挂载贴图或改用内置图案预设。",
+    "problem.motionUv.missingTexture.emissiveMap.detail": "节点 {nodeId} 的网格在自发光贴图槽上没有有效贴图，UV 动效已安全跳过，请先挂载贴图或改用内置图案预设。",
+    "problem.motionUv.missingTexture.alphaMap.detail": "节点 {nodeId} 的网格在透明贴图槽上没有有效贴图，UV 动效已安全跳过，请先挂载贴图或改用内置图案预设。",
     "problem.motionUv.noMesh.title": "UV 动效缺少可渲染网格",
     "problem.motionUv.noMesh.detail": "节点 {nodeId} 下没有可渲染的网格几何，UV 动效已安全跳过。"
   }

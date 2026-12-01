@@ -40,6 +40,33 @@ export class DataColorProjector {
     this.#objects = options.objects;
   }
 
+  getUnchangedCapabilities(assignments: readonly DataColorAssignment[]): DataColorObjectCapability[] | null {
+    if (this.#disposed || this.#projectionPending) {
+      return null;
+    }
+    const next = new Map<string, string | null>();
+    for (const assignment of assignments) {
+      next.set(assignment.objectNodeId, assignment.color);
+    }
+    const assignedIds = this.#assignedObjectIds();
+    if (next.size !== assignedIds.size) {
+      return null;
+    }
+    const capabilities: DataColorObjectCapability[] = [];
+    for (const [objectNodeId, color] of next) {
+      if (!assignedIds.has(objectNodeId)) {
+        return null;
+      }
+      const previousColor = this.#assignments.get(objectNodeId);
+      const previousCapability = this.#capabilities.get(objectNodeId);
+      if (!previousCapability || previousColor !== color) {
+        return null;
+      }
+      capabilities.push(previousCapability);
+    }
+    return capabilities;
+  }
+
   set(assignments: readonly DataColorAssignment[]): DataColorObjectCapability[] {
     if (this.#disposed) {
       return [];

@@ -69,9 +69,13 @@ export const NODE_MOTION_FLOW_DIRECTIONS = ["forward", "reverse"] as const;
 
 export type NodeMotionFlowDirection = (typeof NODE_MOTION_FLOW_DIRECTIONS)[number];
 
-export const NODE_MOTION_UV_SOURCES = ["preset"] as const;
+export const NODE_MOTION_UV_SOURCES = ["preset", "texture"] as const;
 
 export type NodeMotionUvSource = (typeof NODE_MOTION_UV_SOURCES)[number];
+
+export const NODE_MOTION_UV_TEXTURE_SLOTS = ["map", "emissiveMap", "alphaMap"] as const;
+
+export type NodeMotionUvTextureSlot = (typeof NODE_MOTION_UV_TEXTURE_SLOTS)[number];
 
 export const NODE_MOTION_UV_PRESETS = ["water", "arrows", "stripes"] as const;
 
@@ -389,6 +393,7 @@ export interface UvMotion {
   kind: "uv-motion";
   source: NodeMotionUvSource;
   preset: NodeMotionUvPreset;
+  textureSlot?: NodeMotionUvTextureSlot;
   axis: NodeMotionUvAxis;
   direction: NodeMotionUvDirection;
   speed: number;
@@ -620,6 +625,23 @@ export const DEFAULT_UV_MOTION: Readonly<UvMotion> = Object.freeze<UvMotion>({
   trigger: { kind: "scene-load" }
 });
 
+export function createDefaultUvMotion(source: NodeMotionUvSource = "preset"): UvMotion {
+  if (source === "texture") {
+    return {
+      ...DEFAULT_UV_MOTION,
+      source: "texture",
+      textureSlot: "map",
+      repeatAlong: 1,
+      repeatAcross: 1,
+      trigger: { kind: "scene-load" }
+    };
+  }
+  return {
+    ...DEFAULT_UV_MOTION,
+    trigger: { kind: "scene-load" }
+  };
+}
+
 export const DEFAULT_PARTICLE_MOTION: Readonly<ParticleMotion> = Object.freeze<ParticleMotion>({
   kind: "particle",
   preset: "steam",
@@ -758,10 +780,7 @@ export function createDefaultNodeMotion(kind: NodeMotionKind): NodeMotion {
     };
   }
   if (kind === "uv-motion") {
-    return {
-      ...DEFAULT_UV_MOTION,
-      trigger: { kind: "scene-load" }
-    };
+    return createDefaultUvMotion("preset");
   }
   if (kind === "particle") {
     return createDefaultParticleMotion("steam");
@@ -830,6 +849,12 @@ export function resolveNodeMotionUvAction(
   motion: Pick<UvMotion, "action">
 ): NodeMotionUvAction {
   return motion.action ?? "start";
+}
+
+export function resolveNodeMotionUvTextureSlot(
+  motion: Pick<UvMotion, "textureSlot">
+): NodeMotionUvTextureSlot {
+  return motion.textureSlot ?? "map";
 }
 
 export function isParticleMotion(motion: NodeMotion): motion is ParticleMotion {
@@ -1650,6 +1675,10 @@ export function isNodeMotionUvSource(value: unknown): value is NodeMotionUvSourc
   return NODE_MOTION_UV_SOURCES.some((source) => source === value);
 }
 
+export function isNodeMotionUvTextureSlot(value: unknown): value is NodeMotionUvTextureSlot {
+  return NODE_MOTION_UV_TEXTURE_SLOTS.some((slot) => slot === value);
+}
+
 export function isNodeMotionUvPreset(value: unknown): value is NodeMotionUvPreset {
   return NODE_MOTION_UV_PRESETS.some((preset) => preset === value);
 }
@@ -2298,6 +2327,7 @@ export function isNodeMotion(value: unknown): value is NodeMotion {
   }
   if (value.kind === "uv-motion") {
     if ("action" in value && !isNodeMotionUvAction(value.action)) return false;
+    if ("textureSlot" in value && !isNodeMotionUvTextureSlot(value.textureSlot)) return false;
     return isNodeMotionUvSource(value.source) &&
       isNodeMotionUvPreset(value.preset) &&
       isNodeMotionUvAxis(value.axis) &&
@@ -2312,6 +2342,7 @@ export function isNodeMotion(value: unknown): value is NodeMotion {
         "kind",
         "source",
         "preset",
+        "textureSlot",
         "axis",
         "direction",
         "speed",
@@ -2610,6 +2641,7 @@ export function areNodeMotionsEqual(left: NodeMotion | undefined, right: NodeMot
     return right.kind === "uv-motion" &&
       left.source === right.source &&
       left.preset === right.preset &&
+      left.textureSlot === right.textureSlot &&
       left.axis === right.axis &&
       left.direction === right.direction &&
       left.speed === right.speed &&

@@ -14,6 +14,7 @@ import {
   verifyWorkbenchPresentationRoundtrip,
   verifyWorkbenchScaleMotion,
   verifyWorkbenchScanLightAndFlow,
+  verifyWorkbenchNodeTextureUvMotion,
   verifyWorkbenchUvMotion
 } from "../../test/workbench-node-motion";
 import { EditorWorkbench } from "../src/components/EditorWorkbench";
@@ -124,6 +125,14 @@ it("authors camera transitions between saved views, previews and restores browsi
 
 it("authors preset UV motion, previews/toggles flow alongside material transitions, and diagnoses missing UVs in the React Workbench", async () => {
   await verifyWorkbenchUvMotion(
+    "en",
+    (props, host) => render(<EditorWorkbench {...props} />, { container: host }),
+    (trigger, value) => selectInspectorOption(trigger, value)
+  );
+}, 20_000);
+
+it("authors node-texture UV motion with shared-texture isolation, pause/resume, and missing-texture diagnostics in the React Workbench", async () => {
+  await verifyWorkbenchNodeTextureUvMotion(
     "en",
     (props, host) => render(<EditorWorkbench {...props} />, { container: host }),
     (trigger, value) => selectInspectorOption(trigger, value)

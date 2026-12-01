@@ -1,5 +1,5 @@
-import { Color, Material, Mesh, Object3D } from "three";
-import type { MaterialTransitionMotion, NodeMotionMaterialProperty } from "../snapshot/node-motion";
+import { Color, Material, Mesh, Object3D, RepeatWrapping, Texture, Vector2 } from "three";
+import type { MaterialTransitionMotion, NodeMotionMaterialProperty, NodeMotionUvTextureSlot } from "../snapshot/node-motion";
 import type { ThreeObjectMap } from "./three-object-map";
 
 interface ColorCapableMaterial extends Material {
@@ -20,10 +20,22 @@ interface MaterialSlotRecord {
   baseTransparent: boolean;
 }
 
+export interface ClonedMaterialTextureBinding {
+  readonly mesh: Mesh;
+  readonly materialIndex: number;
+  readonly textureSlot: NodeMotionUvTextureSlot;
+  readonly authoredTexture: Texture;
+  readonly texture: Texture;
+  readonly baseRepeat: Vector2;
+  readonly baseOffset: Vector2;
+}
+
 interface MeshMotionMaterialRecord {
   authoredMaterial: Material | Material[];
   ownedMaterials: Material[];
   slots: MaterialSlotRecord[];
+  hasMaterialEdits: boolean;
+  textureBindings: Set<ClonedMaterialTextureBinding>;
 }
 
 export type ActiveMaterialMotionTrack =
@@ -57,9 +69,79 @@ export interface ApplyMaterialTrackOptions {
 export class NodeMotionMaterialController {
   readonly #objects: ThreeObjectMap;
   readonly #records = new Map<Mesh, MeshMotionMaterialRecord>();
+  readonly #disposedTextures = new WeakSet<Texture>();
 
   constructor(objects: ThreeObjectMap) {
     this.#objects = objects;
+  }
+
+  readAuthoredMaterials(mesh: Mesh): readonly Material[] {
+    return toMaterialArray(this.#records.get(mesh)?.authoredMaterial ?? mesh.material);
+  }
+
+  acquireClonedTextureSlot(
+    mesh: Mesh,
+    materialIndex: number,
+    textureSlot: NodeMotionUvTextureSlot
+  ): ClonedMaterialTextureBinding | null {
+    const authoredSource = this.readAuthoredMaterials(mesh)[materialIndex];
+    if (!authoredSource) return null;
+    const authoredTexture = getMaterialTextureSlot(authoredSource, textureSlot);
+    if (!authoredTexture) return null;
+
+    const record = this.#ensureClonedRecordForMesh(mesh);
+    if (!record) return null;
+    const slot = record.slots[materialIndex];
+    if (!slot) return null;
+
+    const previousSourceVersion = authoredTexture.source.version;
+    const clonedTexture = authoredTexture.clone();
+    // Texture.copy() sets needsUpdate = true, incrementing the shared source.version and
+    // forcing redundant GPU pixel re-uploads for sibling textures sharing source.
+    // Restoring source.version while keeping clonedTexture.version > 0 lets Three.js
+    // bind or create the RepeatWrapping WebGLTexture cache entry without re-uploading
+    // an unchanged shared source.
+    clonedTexture.source.version = previousSourceVersion;
+    clonedTexture.wrapS = RepeatWrapping;
+    clonedTexture.wrapT = RepeatWrapping;
+    clonedTexture.matrixAutoUpdate = true;
+    setMaterialTextureSlot(slot.material, textureSlot, clonedTexture);
+    slot.material.needsUpdate = true;
+
+    const binding: ClonedMaterialTextureBinding = {
+      mesh,
+      materialIndex,
+      textureSlot,
+      authoredTexture,
+      texture: clonedTexture,
+      baseRepeat: authoredTexture.repeat.clone(),
+      baseOffset: authoredTexture.offset.clone()
+    };
+    record.textureBindings.add(binding);
+    return binding;
+  }
+
+  releaseClonedTextureSlot(binding: ClonedMaterialTextureBinding): void {
+    const record = this.#records.get(binding.mesh);
+    if (record && record.textureBindings.delete(binding)) {
+      const slot = record.slots[binding.materialIndex];
+      if (slot && getMaterialTextureSlot(slot.material, binding.textureSlot) === binding.texture) {
+        let fallbackTexture: Texture = binding.authoredTexture;
+        for (const remaining of record.textureBindings) {
+          if (remaining.materialIndex === binding.materialIndex && remaining.textureSlot === binding.textureSlot) {
+            fallbackTexture = remaining.texture;
+          }
+        }
+        setMaterialTextureSlot(slot.material, binding.textureSlot, fallbackTexture);
+        slot.material.needsUpdate = true;
+      }
+      this.#disposeTextureOnce(binding.texture);
+      if (!record.hasMaterialEdits && record.textureBindings.size === 0) {
+        this.#restoreAndDisposeRecord(binding.mesh, record);
+      }
+      return;
+    }
+    this.#disposeTextureOnce(binding.texture);
   }
 
   supportsProperty(nodeId: string, root: Object3D, property: NodeMotionMaterialProperty): boolean {
@@ -329,22 +411,39 @@ export class NodeMotionMaterialController {
 
   restoreAll(): void {
     for (const [mesh, record] of [...this.#records]) {
-      mesh.material = record.authoredMaterial;
-      for (const material of record.ownedMaterials) {
-        material.dispose();
+      for (const binding of record.textureBindings) {
+        this.#disposeTextureOnce(binding.texture);
       }
-      this.#records.delete(mesh);
+      record.textureBindings.clear();
+      this.#restoreAndDisposeRecord(mesh, record);
     }
   }
 
-  #ensureClonedRecord(mesh: Mesh, property: NodeMotionMaterialProperty): MeshMotionMaterialRecord | null {
+  #restoreAndDisposeRecord(mesh: Mesh, record: MeshMotionMaterialRecord): void {
+    mesh.material = record.authoredMaterial;
+    for (const material of record.ownedMaterials) {
+      material.dispose();
+    }
+    this.#records.delete(mesh);
+  }
+
+  #disposeTextureOnce(texture: Texture): void {
+    if (this.#disposedTextures.has(texture)) return;
+    this.#disposedTextures.add(texture);
+    texture.dispose();
+  }
+
+  #ensureClonedRecordForMesh(mesh: Mesh): MeshMotionMaterialRecord | null {
     const existing = this.#records.get(mesh);
     if (existing) {
       return existing;
     }
     const authoredMaterial = mesh.material;
+    if (!authoredMaterial) {
+      return null;
+    }
     const sources = toMaterialArray(authoredMaterial);
-    if (!sources.some((material) => materialSupportsProperty(material, property))) {
+    if (sources.length === 0) {
       return null;
     }
     const ownedMaterials: Material[] = [];
@@ -365,9 +464,32 @@ export class NodeMotionMaterialController {
     const record: MeshMotionMaterialRecord = {
       authoredMaterial,
       ownedMaterials,
-      slots
+      slots,
+      hasMaterialEdits: false,
+      textureBindings: new Set()
     };
     this.#records.set(mesh, record);
+    return record;
+  }
+
+  #ensureClonedRecord(mesh: Mesh, property: NodeMotionMaterialProperty): MeshMotionMaterialRecord | null {
+    const existing = this.#records.get(mesh);
+    if (existing) {
+      if (existing.slots.some((slot) => materialSupportsProperty(slot.material, property))) {
+        existing.hasMaterialEdits = true;
+        return existing;
+      }
+      return null;
+    }
+    const authoredMaterial = mesh.material;
+    const sources = toMaterialArray(authoredMaterial);
+    if (!sources.some((material) => materialSupportsProperty(material, property))) {
+      return null;
+    }
+    const record = this.#ensureClonedRecordForMesh(mesh);
+    if (record) {
+      record.hasMaterialEdits = true;
+    }
     return record;
   }
 
@@ -417,4 +539,20 @@ function materialSupportsProperty(material: Material, property: NodeMotionMateri
   if (property === "color") return isColorCapable(material);
   if (property === "highlight") return isEmissiveCapable(material);
   return typeof material.opacity === "number";
+}
+
+export function getMaterialTextureSlot(
+  material: Material,
+  slot: NodeMotionUvTextureSlot
+): Texture | null {
+  const candidate = (material as unknown as Record<string, unknown>)[slot];
+  return candidate && (candidate as Texture).isTexture ? (candidate as Texture) : null;
+}
+
+function setMaterialTextureSlot(
+  material: Material,
+  slot: NodeMotionUvTextureSlot,
+  texture: Texture
+): void {
+  (material as unknown as Record<string, unknown>)[slot] = texture;
 }

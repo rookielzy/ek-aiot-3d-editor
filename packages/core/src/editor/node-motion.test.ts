@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
-import { BoxGeometry, Color, Group, Mesh, MeshBasicMaterial, MeshStandardMaterial, Points, Vector3 } from "three";
+import { BoxGeometry, ClampToEdgeWrapping, Color, Group, Mesh, MeshBasicMaterial, MeshStandardMaterial, Points, RepeatWrapping, Texture, Vector3 } from "three";
 import { GLTFLoader } from "three/examples/jsm/loaders/GLTFLoader.js";
-import { AssetResolverBridge, attachGlbImportManifestMetadata, buildDataConfigProblems, buildNodeMotionFields, buildSaveDataConnectionCommand, buildSaveDataObjectBindingCommand, buildSaveDataQueryCommand, buildWorkbenchModel, computeExplodePartOffset, computePathMotionLength, createDefaultDataQueryUpdatePolicy, createDefaultParticleMotion, createEditor, createGlbImportManifest, createNodeClipboardPayload, createNodeMotionForNode, DEFAULT_CAMERA_TRANSITION_MOTION, DEFAULT_DATA_MAPPING_MOTION, DEFAULT_EXPLODE_MOTION, DEFAULT_FLOW_INDICATOR_MOTION, DEFAULT_FOLLOW_MOTION, DEFAULT_GLB_CLIP_MOTION, DEFAULT_LOOK_AT_MOTION, DEFAULT_PARTICLE_MOTION, DEFAULT_PATH_MOTION, DEFAULT_SCALE_MOTION, DEFAULT_SCAN_LIGHT_MOTION, DEFAULT_UV_MOTION, evaluateExplodeFrame, evaluateFlowIndicatorPhaseDelta, evaluateGlbClipFrame, evaluateNodeMotionDataCondition, evaluateNodeMotionDataMapping, evaluateNodeMotionFlowColorMapping, evaluatePathMotionSample, evaluateScanLightBandCenter, evaluateUvMotionPhaseDelta, getGlbAnimationClipsFromSnapshot, getNodeMotionPropertyChannel, getNodeMotionPropertyChannels, getNodeMotions, getTimelineActionNodeMotionCandidates, isCameraTransitionMotion, isNodeMotionCameraViewResolved, isNodeMotionClipMissing, isNodeMotionClipResolvedInSnapshot, isNodeMotionExplodePartResolved, isNodeMotionFlowMissing, isNodeMotionFollowTargetResolved, isNodeMotionTargetMissing, isNodeMotionTriggerTargetMissing, isUvMotion, NODE_MOTION_DATA_MAPPING_PROPERTIES, NODE_MOTION_DATA_OPERATORS, NODE_MOTION_EASINGS, NODE_MOTION_EXPLODE_ACTIONS, NODE_MOTION_FLOW_DIRECTIONS, NODE_MOTION_FLOW_SHAPES, NODE_MOTION_FOLLOW_AXES, NODE_MOTION_KINDS, NODE_MOTION_LOOK_AT_AXES, NODE_MOTION_PARTICLE_ACTIONS, NODE_MOTION_PARTICLE_MAX_COUNT, NODE_MOTION_PARTICLE_PRESETS, NODE_MOTION_PATH_FORWARD_AXES, NODE_MOTION_PATH_TIMING_MODES, NODE_MOTION_SCALE_ORIGINS, NODE_MOTION_SCAN_DIRECTIONS, NODE_MOTION_TRIGGER_KINDS, NODE_MOTION_UV_ACTIONS, NODE_MOTION_UV_AXES, NODE_MOTION_UV_DIRECTIONS, NODE_MOTION_UV_PRESETS, NODE_MOTION_UV_SOURCES, resolveGlbAnimationClip, resolveNodeMotionCameraView, resolveNodeMotionFlowTarget, resolveNodeMotionParticleAction, resolveNodeMotionPathTarget, resolveNodeMotionTrigger, resolveNodeMotionUvAction, resolvePathMotionDurationSeconds, resolveTimelineNodeMotionAction, supportsNodeExplodeMotion, supportsNodeFlowIndicatorMotion, supportsNodeGlbClipMotion, supportsNodeParticleMotion, supportsNodeScaleMotion, supportsNodeScanLightMotion, supportsNodeUvMotion, updateNodeMotionField, validateSceneSnapshot, wrapUvMotionPhase, type CameraTransitionMotion, type DataMappingMotion, type DataRequestExecutor, type DataResponseDescriptor, type Editor, type ExplodeMotion, type FlowColorDataMappingMotion, type FlowIndicatorMotion, type FollowMotion, type GlbClipMotion, type LookAtMotion, type NodeMotion, type NodeMotionDataConditionTrigger, type ParticleMotion, type PathMotion, type ScaleMotion, type ScanLightMotion, type UvMotion } from "../index";
+import { AssetResolverBridge, attachGlbImportManifestMetadata, buildDataConfigProblems, buildNodeMotionFields, buildSaveDataConnectionCommand, buildSaveDataObjectBindingCommand, buildSaveDataQueryCommand, buildWorkbenchModel, computeExplodePartOffset, computePathMotionLength, createDefaultDataQueryUpdatePolicy, createDefaultParticleMotion, createDefaultUvMotion, createEditor, createGlbImportManifest, createNodeClipboardPayload, createNodeMotionForNode, DEFAULT_CAMERA_TRANSITION_MOTION, DEFAULT_DATA_MAPPING_MOTION, DEFAULT_EXPLODE_MOTION, DEFAULT_FLOW_INDICATOR_MOTION, DEFAULT_FOLLOW_MOTION, DEFAULT_GLB_CLIP_MOTION, DEFAULT_LOOK_AT_MOTION, DEFAULT_PARTICLE_MOTION, DEFAULT_PATH_MOTION, DEFAULT_SCALE_MOTION, DEFAULT_SCAN_LIGHT_MOTION, DEFAULT_UV_MOTION, evaluateExplodeFrame, evaluateFlowIndicatorPhaseDelta, evaluateGlbClipFrame, evaluateNodeMotionDataCondition, evaluateNodeMotionDataMapping, evaluateNodeMotionFlowColorMapping, evaluatePathMotionSample, evaluateScanLightBandCenter, evaluateUvMotionPhaseDelta, getGlbAnimationClipsFromSnapshot, getNodeMotionPropertyChannel, getNodeMotionPropertyChannels, getNodeMotions, getTimelineActionNodeMotionCandidates, isCameraTransitionMotion, isNodeMotionCameraViewResolved, isNodeMotionClipMissing, isNodeMotionClipResolvedInSnapshot, isNodeMotionExplodePartResolved, isNodeMotionFlowMissing, isNodeMotionFollowTargetResolved, isNodeMotionTargetMissing, isNodeMotionTriggerTargetMissing, isUvMotion, NODE_MOTION_DATA_MAPPING_PROPERTIES, NODE_MOTION_DATA_OPERATORS, NODE_MOTION_EASINGS, NODE_MOTION_EXPLODE_ACTIONS, NODE_MOTION_FLOW_DIRECTIONS, NODE_MOTION_FLOW_SHAPES, NODE_MOTION_FOLLOW_AXES, NODE_MOTION_KINDS, NODE_MOTION_LOOK_AT_AXES, NODE_MOTION_PARTICLE_ACTIONS, NODE_MOTION_PARTICLE_MAX_COUNT, NODE_MOTION_PARTICLE_PRESETS, NODE_MOTION_PATH_FORWARD_AXES, NODE_MOTION_PATH_TIMING_MODES, NODE_MOTION_SCALE_ORIGINS, NODE_MOTION_SCAN_DIRECTIONS, NODE_MOTION_TRIGGER_KINDS, NODE_MOTION_UV_ACTIONS, NODE_MOTION_UV_AXES, NODE_MOTION_UV_DIRECTIONS, NODE_MOTION_UV_PRESETS, NODE_MOTION_UV_SOURCES, NODE_MOTION_UV_TEXTURE_SLOTS, resolveGlbAnimationClip, resolveNodeMotionCameraView, resolveNodeMotionFlowTarget, resolveNodeMotionParticleAction, resolveNodeMotionPathTarget, resolveNodeMotionTrigger, resolveNodeMotionUvAction, resolveNodeMotionUvTextureSlot, resolvePathMotionDurationSeconds, resolveTimelineNodeMotionAction, supportsNodeExplodeMotion, supportsNodeFlowIndicatorMotion, supportsNodeGlbClipMotion, supportsNodeParticleMotion, supportsNodeScaleMotion, supportsNodeScanLightMotion, supportsNodeUvMotion, updateNodeMotionField, validateSceneSnapshot, wrapUvMotionPhase, type CameraTransitionMotion, type DataMappingMotion, type DataRequestExecutor, type DataResponseDescriptor, type Editor, type ExplodeMotion, type FlowColorDataMappingMotion, type FlowIndicatorMotion, type FollowMotion, type GlbClipMotion, type LookAtMotion, type NodeMotion, type NodeMotionDataConditionTrigger, type NodeMotionUvTextureSlot, type ParticleMotion, type PathMotion, type ScaleMotion, type ScanLightMotion, type UvMotion } from "../index";
 
 describe("node motion authoring", () => {
   it("commits, validates, copies, removes, and restores motion through Editor", () => {
@@ -7476,7 +7476,8 @@ describe("camera transition motions", () => {
 describe("uv motions", () => {
   it("validates, persists, undoes/redoes, copies/pastes, and .ek3d round-trips preset uv-motion on root objects and GLB children", () => {
     expect(NODE_MOTION_KINDS).toContain("uv-motion");
-    expect(NODE_MOTION_UV_SOURCES).toEqual(["preset"]);
+    expect(NODE_MOTION_UV_SOURCES).toEqual(["preset", "texture"]);
+    expect(NODE_MOTION_UV_TEXTURE_SLOTS).toEqual(["map", "emissiveMap", "alphaMap"]);
     expect(NODE_MOTION_UV_PRESETS).toEqual(["water", "arrows", "stripes"]);
     expect(NODE_MOTION_UV_AXES).toEqual(["u", "v"]);
     expect(NODE_MOTION_UV_DIRECTIONS).toEqual(["forward", "reverse"]);
@@ -8210,6 +8211,828 @@ describe("uv motions", () => {
       expect(editor.dispatch({ type: "set-node-motions", nodeId: "empty-node", motions: [] }).ok).toBe(true);
       await runtime.project();
       expect(runtime.getProblems().filter((p) => p.code === "motion-uv-missing" || p.code === "motion-uv-no-mesh")).toEqual([]);
+    } finally {
+      editor.dispose();
+    }
+  });
+
+  it("supports switching UV motion between preset and node-texture modes, updates inspector fields and default repeats, and persists/round-trips texture UV configs", () => {
+    const defaultTextureUv = createDefaultUvMotion("texture");
+    expect(defaultTextureUv).toMatchObject({
+      kind: "uv-motion",
+      source: "texture",
+      textureSlot: "map",
+      axis: "u",
+      direction: "forward",
+      speed: 1,
+      repeatAlong: 1,
+      repeatAcross: 1,
+      action: "start",
+      trigger: { kind: "scene-load" }
+    });
+    expect(resolveNodeMotionUvTextureSlot({ textureSlot: undefined })).toBe("map");
+    expect(resolveNodeMotionUvTextureSlot({ textureSlot: "emissiveMap" })).toBe("emissiveMap");
+    expect(resolveNodeMotionUvTextureSlot({ textureSlot: "alphaMap" })).toBe("alphaMap");
+
+    // Switching from default preset (4x1) -> texture resets repeat to 1x1 and sets textureSlot to "map"
+    const switchedToTexture = updateNodeMotionField(DEFAULT_UV_MOTION, "motion.uvSource", "texture") as UvMotion;
+    expect(switchedToTexture).not.toBeNull();
+    expect(switchedToTexture.source).toBe("texture");
+    expect(switchedToTexture.textureSlot).toBe("map");
+    expect(switchedToTexture.repeatAlong).toBe(1);
+    expect(switchedToTexture.repeatAcross).toBe(1);
+
+    // Inspector hides preset, overlay color, and opacity in texture mode and exposes texture slot
+    const textureFieldIds = buildNodeMotionFields(switchedToTexture, "ready").map((field) => field.id);
+    expect(textureFieldIds).toContain("motion.uvSource");
+    expect(textureFieldIds).toContain("motion.uvTextureSlot");
+    expect(textureFieldIds).not.toContain("motion.uvPreset");
+    expect(textureFieldIds).not.toContain("motion.uvColor");
+    expect(textureFieldIds).not.toContain("motion.uvOpacity");
+    // Preset-only fields reject updates while in texture mode
+    expect(updateNodeMotionField(switchedToTexture, "motion.uvPreset", "arrows")).toBeNull();
+    expect(updateNodeMotionField(switchedToTexture, "motion.uvColor", "#ff0000")).toBeNull();
+    expect(updateNodeMotionField(switchedToTexture, "motion.uvOpacity", "0.5")).toBeNull();
+    expect(updateNodeMotionField(switchedToTexture, "motion.uvTextureSlot", "normalMap")).toBeNull();
+
+    const emissiveUv = updateNodeMotionField(switchedToTexture, "motion.uvTextureSlot", "emissiveMap") as UvMotion;
+    expect(emissiveUv?.textureSlot).toBe("emissiveMap");
+
+    // Switching back from default texture (1x1) -> preset restores 4x1 repeat and hides textureSlot
+    const switchedBackToPreset = updateNodeMotionField(emissiveUv, "motion.uvSource", "preset") as UvMotion;
+    expect(switchedBackToPreset.source).toBe("preset");
+    expect(switchedBackToPreset.textureSlot).toBeUndefined();
+    expect(switchedBackToPreset.repeatAlong).toBe(4);
+    expect(switchedBackToPreset.repeatAcross).toBe(1);
+    const presetFieldIds = buildNodeMotionFields(switchedBackToPreset, "ready").map((field) => field.id);
+    expect(presetFieldIds).toContain("motion.uvPreset");
+    expect(presetFieldIds).toContain("motion.uvColor");
+    expect(presetFieldIds).toContain("motion.uvOpacity");
+    expect(presetFieldIds).not.toContain("motion.uvTextureSlot");
+    expect(updateNodeMotionField(switchedBackToPreset, "motion.uvTextureSlot", "alphaMap")).toBeNull();
+
+    // Custom repeat values are preserved when switching source mode
+    const customRepeatTexture = updateNodeMotionField(
+      updateNodeMotionField(switchedToTexture, "motion.uvRepeatAlong", "2.5")!,
+      "motion.uvRepeatAcross",
+      "1.5"
+    ) as UvMotion;
+    const customSwitchedBack = updateNodeMotionField(customRepeatTexture, "motion.uvSource", "preset") as UvMotion;
+    expect(customSwitchedBack.repeatAlong).toBe(2.5);
+    expect(customSwitchedBack.repeatAcross).toBe(1.5);
+
+    // Editor validation, undo/redo, copy/paste, and .ek3d round-trip for texture UV motion
+    const pipeGlb = createUvMeshBoxGlb("BeltRoot", [4, 1, 1]);
+    const editor = createEditor();
+    try {
+      expect(editor.dispatch({ type: "import-glb", objectId: "belt", name: "Belt", asset: { id: "belt-glb", source: pipeGlb } }).ok).toBe(true);
+      const textureUv: UvMotion = {
+        ...createDefaultUvMotion("texture"),
+        id: "uv-belt",
+        textureSlot: "alphaMap" as NodeMotionUvTextureSlot,
+        axis: "v",
+        direction: "reverse",
+        speed: 0.75,
+        repeatAlong: 2,
+        repeatAcross: 1.5,
+        action: "toggle",
+        trigger: { kind: "click" }
+      };
+      expect(editor.dispatch({ type: "set-node-motions", nodeId: "belt", motions: [textureUv] }).ok).toBe(true);
+      const committed = editor.getSnapshot();
+      // Reject invalid texture slots and runtime texture leakage
+      for (const bad of [
+        { ...textureUv, textureSlot: "normalMap" },
+        { ...textureUv, textureSlot: "" },
+        { ...textureUv, runtimeTexture: {} }
+      ]) {
+        expect(editor.dispatch({ type: "set-node-motions", nodeId: "belt", motions: [bad as NodeMotion] }).ok).toBe(false);
+      }
+      expect(editor.getSnapshot()).toBe(committed);
+      expect(validateSceneSnapshot(committed).ok).toBe(true);
+
+      expect(editor.undo().ok).toBe(true);
+      expect(getNodeMotions(editor.getSnapshot().nodes.belt)).toEqual([]);
+      expect(editor.redo().ok).toBe(true);
+      expect(getNodeMotions(editor.getSnapshot().nodes.belt)).toEqual([textureUv]);
+
+      const exported = editor.exportProject();
+      expect(exported.ok).toBe(true);
+      const reopened = createEditor();
+      try {
+        expect(reopened.importProject(exported.packageBytes!).ok).toBe(true);
+        expect(getNodeMotions(reopened.getSnapshot().nodes.belt)).toEqual([textureUv]);
+      } finally {
+        reopened.dispose();
+      }
+    } finally {
+      editor.dispose();
+    }
+  });
+
+  it("scrolls node textures on map/emissiveMap/alphaMap with repeat multipliers, RepeatWrapping, modulo phase wrap, shared material/texture isolation, and clean restore", async () => {
+    const sharedMapImage = { width: 16, height: 16 } as unknown as HTMLImageElement;
+    const sharedEmissiveImage = { width: 16, height: 16 } as unknown as HTMLImageElement;
+    const sharedAlphaImage = { width: 16, height: 16 } as unknown as HTMLImageElement;
+
+    const sharedMap = new Texture(sharedMapImage);
+    sharedMap.wrapS = ClampToEdgeWrapping;
+    sharedMap.wrapT = ClampToEdgeWrapping;
+    sharedMap.repeat.set(2, 3);
+    sharedMap.offset.set(0.2, 0.4);
+
+    const sharedEmissive = new Texture(sharedEmissiveImage);
+    sharedEmissive.wrapS = ClampToEdgeWrapping;
+    sharedEmissive.wrapT = ClampToEdgeWrapping;
+    sharedEmissive.repeat.set(3, 4);
+    sharedEmissive.offset.set(0.15, 0.25);
+
+    const sharedAlpha = new Texture(sharedAlphaImage);
+    sharedAlpha.wrapS = ClampToEdgeWrapping;
+    sharedAlpha.wrapT = ClampToEdgeWrapping;
+    sharedAlpha.repeat.set(1, 2);
+    sharedAlpha.offset.set(0.1, 0.3);
+
+    const sharedMaterial = new MeshStandardMaterial({
+      color: "#336699",
+      emissive: "#112233",
+      emissiveIntensity: 0.7,
+      opacity: 0.9,
+      transparent: true,
+      map: sharedMap,
+      emissiveMap: sharedEmissive,
+      alphaMap: sharedAlpha
+    });
+    const plainMaterial = new MeshStandardMaterial({ color: "#999999" });
+    const multiMaterials = [sharedMaterial, plainMaterial];
+
+    const meshA = new Mesh(new BoxGeometry(4, 1, 1), sharedMaterial);
+    const rootA = new Group();
+    rootA.add(meshA);
+
+    const meshB = new Mesh(new BoxGeometry(4, 1, 1), sharedMaterial);
+    const rootB = new Group();
+    rootB.add(meshB);
+
+    const meshMulti = new Mesh(new BoxGeometry(2, 1, 1), multiMaterials);
+    const rootMulti = new Group();
+    rootMulti.add(meshMulti);
+
+    const editor = createEditor();
+    try {
+      expect(editor.dispatch({ type: "import-glb", objectId: "pipe-a", name: "PipeA", asset: { id: "asset-a" } }).ok).toBe(true);
+      expect(editor.dispatch({ type: "import-glb", objectId: "pipe-b", name: "PipeB", asset: { id: "asset-b" } }).ok).toBe(true);
+      expect(editor.dispatch({ type: "import-glb", objectId: "pipe-multi", name: "PipeMulti", asset: { id: "asset-multi" } }).ok).toBe(true);
+
+      const mapMotionU: UvMotion = {
+        ...createDefaultUvMotion("texture"),
+        id: "uv-map-u",
+        textureSlot: "map",
+        axis: "u",
+        direction: "forward",
+        speed: 2,
+        repeatAlong: 1.5,
+        repeatAcross: 2
+      };
+      const emissiveMotionV: UvMotion = {
+        ...createDefaultUvMotion("texture"),
+        id: "uv-emissive-v",
+        textureSlot: "emissiveMap",
+        axis: "v",
+        direction: "reverse",
+        speed: 1,
+        repeatAlong: 2,
+        repeatAcross: 0.5
+      };
+      const alphaMotion: UvMotion = {
+        ...createDefaultUvMotion("texture"),
+        id: "uv-alpha",
+        textureSlot: "alphaMap",
+        axis: "u",
+        direction: "forward",
+        speed: 1,
+        repeatAlong: 1,
+        repeatAcross: 1
+      };
+
+      expect(editor.dispatch({ type: "set-node-motions", nodeId: "pipe-a", motions: [mapMotionU, emissiveMotionV] }).ok).toBe(true);
+      expect(editor.dispatch({ type: "set-node-motions", nodeId: "pipe-b", motions: [emissiveMotionV] }).ok).toBe(true);
+      expect(editor.dispatch({ type: "set-node-motions", nodeId: "pipe-multi", motions: [alphaMotion] }).ok).toBe(true);
+
+      const frames = new Map<number, FrameRequestCallback>();
+      let handle = 0;
+      const runFrame = (time: number) => {
+        const queued = [...frames.entries()];
+        frames.clear();
+        for (const [, cb] of queued) cb(time);
+      };
+      const roots: Record<string, Group> = {
+        "/asset-a.glb": rootA,
+        "/asset-b.glb": rootB,
+        "/asset-multi.glb": rootMulti
+      };
+      const runtime = editor.mountRuntime({
+        container: document.createElement("div"),
+        resolver: new AssetResolverBridge((asset) => ({ uri: `/${asset.id}.glb` })),
+        loader: { load: async (resolved) => roots[resolved.uri]! },
+        rendererFactory: (container) => ({
+          domElement: container.ownerDocument.createElement("canvas"),
+          setSize() {}, render() {}, dispose() {}
+        }),
+        scheduleFrame: (cb) => {
+          const next = ++handle;
+          frames.set(next, cb);
+          return next;
+        },
+        cancelFrame: (id) => { frames.delete(id); }
+      });
+      await runtime.project();
+
+      const initialMapSourceVersion = sharedMap.source.version;
+      const initialEmissiveSourceVersion = sharedEmissive.source.version;
+      const initialAlphaSourceVersion = sharedAlpha.source.version;
+
+      // 1. Preview pipe-a motion 0 (map, U, forward, repeat 1.5x2) while pipe-b stays untouched
+      expect(editor.dispatch({ type: "select-node", nodeId: "pipe-a" }).ok).toBe(true);
+      await runtime.project();
+      expect(runtime.getNodeMotionPreviewState?.("pipe-a", 0)).toBe("ready");
+      expect(runtime.startNodeMotionPreview?.("pipe-a", 0)).toBe(true);
+
+      expect(meshA.material).not.toBe(sharedMaterial);
+      const clonedMatA = meshA.material as MeshStandardMaterial;
+      const clonedMapA = clonedMatA.map!;
+      expect(clonedMapA).not.toBe(sharedMap);
+      expect(clonedMapA.source).toBe(sharedMap.source);
+      expect(clonedMapA.image).toBe(sharedMapImage);
+      expect(sharedMap.source.version).toBe(initialMapSourceVersion);
+      expect(clonedMapA.wrapS).toBe(RepeatWrapping);
+      expect(clonedMapA.wrapT).toBe(RepeatWrapping);
+      expect(clonedMapA.repeat.x).toBeCloseTo(3, 5); // 2 * 1.5
+      expect(clonedMapA.repeat.y).toBeCloseTo(6, 5); // 3 * 2
+      // Untouched slots and material properties remain intact
+      expect(clonedMatA.emissiveMap).toBe(sharedEmissive);
+      expect(clonedMatA.alphaMap).toBe(sharedAlpha);
+      expect(clonedMatA.color.getHexString()).toBe("336699");
+      expect(clonedMatA.emissive.getHexString()).toBe("112233");
+      expect(clonedMatA.emissiveIntensity).toBeCloseTo(0.7, 5);
+      expect(clonedMatA.opacity).toBeCloseTo(0.9, 5);
+
+      // Visual forward (+U) decreases UV sampling offset (sampledUv = repeat * uv + offset), matching preset mode
+      runFrame(0);
+      expect(clonedMapA.offset.x).toBeCloseTo(0.2, 5);
+      expect(clonedMapA.offset.y).toBeCloseTo(0.4, 5);
+      runFrame(200); // phase +0.4 -> wrap(0.2 - 0.4) = 0.8
+      expect(clonedMapA.offset.x).toBeCloseTo(0.8, 5);
+      expect(clonedMapA.offset.y).toBeCloseTo(0.4, 5);
+      runFrame(450); // phase +0.5 (total 0.9) -> wrap(0.2 - 0.9) = 0.3
+      expect(clonedMapA.offset.x).toBeCloseTo(0.3, 5);
+      expect(clonedMapA.offset.y).toBeCloseTo(0.4, 5);
+      runFrame(100450); // +200.0 cycles -> stays wrapped in [0, 1) at 0.3
+      expect(clonedMapA.offset.x).toBeCloseTo(0.3, 5);
+
+      // pipe-b sharing the exact same material/texture is completely unaffected
+      expect(meshB.material).toBe(sharedMaterial);
+      expect(sharedMaterial.map).toBe(sharedMap);
+      expect(sharedMap.wrapS).toBe(ClampToEdgeWrapping);
+      expect(sharedMap.wrapT).toBe(ClampToEdgeWrapping);
+      expect(sharedMap.repeat.x).toBe(2);
+      expect(sharedMap.repeat.y).toBe(3);
+      expect(sharedMap.offset.x).toBe(0.2);
+      expect(sharedMap.offset.y).toBe(0.4);
+
+      // Stop preview restores exact original material reference
+      runtime.stopNodeMotionPreview?.();
+      expect(meshA.material).toBe(sharedMaterial);
+      expect(sharedMaterial.map).toBe(sharedMap);
+
+      // 2. Preview pipe-a motion 1 (emissiveMap, V, reverse, repeatAlong=2 -> Y, repeatAcross=0.5 -> X)
+      expect(runtime.startNodeMotionPreview?.("pipe-a", 1)).toBe(true);
+      const clonedMatEmissive = meshA.material as MeshStandardMaterial;
+      const clonedEmissiveA = clonedMatEmissive.emissiveMap!;
+      expect(clonedEmissiveA).not.toBe(sharedEmissive);
+      expect(clonedEmissiveA.source).toBe(sharedEmissive.source);
+      expect(sharedEmissive.source.version).toBe(initialEmissiveSourceVersion);
+      expect(clonedEmissiveA.wrapS).toBe(RepeatWrapping);
+      expect(clonedEmissiveA.wrapT).toBe(RepeatWrapping);
+      expect(clonedEmissiveA.repeat.x).toBeCloseTo(1.5, 5); // 3 * 0.5
+      expect(clonedEmissiveA.repeat.y).toBeCloseTo(8, 5); // 4 * 2
+      expect(clonedMatEmissive.map).toBe(sharedMap);
+      runFrame(0);
+      expect(clonedEmissiveA.offset.x).toBeCloseTo(0.15, 5);
+      expect(clonedEmissiveA.offset.y).toBeCloseTo(0.25, 5);
+      runFrame(400); // reverse phase -0.4 -> wrap(0.25 - (-0.4)) = 0.65
+      expect(clonedEmissiveA.offset.x).toBeCloseTo(0.15, 5);
+      expect(clonedEmissiveA.offset.y).toBeCloseTo(0.65, 5);
+      runtime.stopNodeMotionPreview?.();
+      expect(meshA.material).toBe(sharedMaterial);
+
+      // 3. Multi-material mesh scrolls alphaMap on slot 0 while safely skipping textureless slot 1
+      expect(editor.dispatch({ type: "select-node", nodeId: "pipe-multi" }).ok).toBe(true);
+      await runtime.project();
+      expect(runtime.startNodeMotionPreview?.("pipe-multi", 0)).toBe(true);
+      expect(Array.isArray(meshMulti.material)).toBe(true);
+      const multiCloned = meshMulti.material as MeshStandardMaterial[];
+      expect(multiCloned[0]!.alphaMap).not.toBe(sharedAlpha);
+      expect(multiCloned[0]!.alphaMap!.source).toBe(sharedAlpha.source);
+      expect(sharedAlpha.source.version).toBe(initialAlphaSourceVersion);
+      expect(multiCloned[0]!.alphaMap!.repeat.x).toBeCloseTo(1, 5);
+      expect(multiCloned[0]!.alphaMap!.repeat.y).toBeCloseTo(2, 5);
+      expect(multiCloned[1]!.alphaMap).toBeNull();
+      runFrame(0);
+      runFrame(300); // phase +0.3 -> wrap(0.1 - 0.3) = 0.8
+      expect(multiCloned[0]!.alphaMap!.offset.x).toBeCloseTo(0.8, 5);
+      expect(multiCloned[0]!.alphaMap!.offset.y).toBeCloseTo(0.3, 5);
+      runtime.stopNodeMotionPreview?.();
+      expect(meshMulti.material).toBe(multiMaterials);
+
+      // 4. Presentation mode: pipe-a (map U) and pipe-b (emissiveMap V) run independently in parallel from shared material
+      // Keep only motion 0 on pipe-a so pipe-a runs map U while pipe-b runs emissiveMap V
+      expect(editor.dispatch({ type: "set-node-motions", nodeId: "pipe-a", motions: [mapMotionU] }).ok).toBe(true);
+      await runtime.project();
+      runtime.setPresentationMode?.(true);
+      const presMatA = meshA.material as MeshStandardMaterial;
+      const presMatB = meshB.material as MeshStandardMaterial;
+      expect(presMatA).not.toBe(sharedMaterial);
+      expect(presMatB).not.toBe(sharedMaterial);
+      expect(presMatA).not.toBe(presMatB);
+      expect(presMatA.map).not.toBe(sharedMap);
+      expect(presMatB.map).toBe(sharedMap);
+      expect(presMatB.emissiveMap).not.toBe(sharedEmissive);
+      expect(presMatA.emissiveMap).toBe(sharedEmissive);
+      expect(sharedMap.source.version).toBe(initialMapSourceVersion);
+      expect(sharedEmissive.source.version).toBe(initialEmissiveSourceVersion);
+
+      runFrame(0);
+      runFrame(250);
+      expect(presMatA.map!.offset.x).toBeCloseTo(0.7, 5); // wrap(0.2 - 0.5) = 0.7
+      expect(presMatB.emissiveMap!.offset.y).toBeCloseTo(0.5, 5); // wrap(0.25 - (-0.25)) = 0.5
+      expect(sharedMap.offset.x).toBe(0.2);
+      expect(sharedEmissive.offset.y).toBe(0.25);
+
+      // Dispose cleans up and restores all original material references
+      runtime.dispose();
+      expect(meshA.material).toBe(sharedMaterial);
+      expect(meshB.material).toBe(sharedMaterial);
+      expect(meshMulti.material).toBe(multiMaterials);
+      expect(sharedMap.wrapS).toBe(ClampToEdgeWrapping);
+      expect(sharedEmissive.wrapS).toBe(ClampToEdgeWrapping);
+      expect(sharedAlpha.wrapS).toBe(ClampToEdgeWrapping);
+    } finally {
+      editor.dispose();
+    }
+  });
+
+  it("pauses node-texture UV scrolling in place on stop/toggle-off, resumes smoothly from current offset, and coexists with material transitions and live data colors", async () => {
+    const mapImage = { width: 8, height: 8 } as unknown as HTMLImageElement;
+    const baseMap = new Texture(mapImage);
+    baseMap.wrapS = ClampToEdgeWrapping;
+    baseMap.wrapT = ClampToEdgeWrapping;
+    baseMap.repeat.set(2, 1);
+    baseMap.offset.set(0.1, 0.2);
+
+    const origMatBelt = new MeshStandardMaterial({ color: "#cbd5e1", opacity: 1, map: baseMap });
+    const meshBelt = new Mesh(new BoxGeometry(4, 1, 1), origMatBelt);
+    const rootBelt = new Group();
+    rootBelt.add(meshBelt);
+
+    const origMatDataPipe = new MeshStandardMaterial({ color: "#cbd5e1", opacity: 1, map: baseMap });
+    const meshDataPipe = new Mesh(new BoxGeometry(4, 1, 1), origMatDataPipe);
+    const rootDataPipe = new Group();
+    rootDataPipe.add(meshDataPipe);
+
+    const origMatOrderTest = new MeshStandardMaterial({ color: "#cbd5e1", opacity: 1, map: baseMap });
+    const meshOrderTest = new Mesh(new BoxGeometry(4, 1, 1), origMatOrderTest);
+    const rootOrderTest = new Group();
+    rootOrderTest.add(meshOrderTest);
+
+    const origMatNested = new MeshStandardMaterial({ color: "#cbd5e1", opacity: 1, map: baseMap });
+    const meshNested = new Mesh(new BoxGeometry(2, 1, 1), origMatNested);
+    meshNested.name = "Segment";
+    const rootNested = new Group();
+    rootNested.add(meshNested);
+    const initialBaseSourceVersion = baseMap.source.version;
+
+    let telemetry: { running: boolean; temp: number } = { running: false, temp: 25 };
+    const executor: DataRequestExecutor = async () => ({
+      ok: true,
+      status: 200,
+      contentType: "application/json",
+      body: JSON.stringify({ deviceId: "data-belt", running: telemetry.running, temp: telemetry.temp })
+    } as DataResponseDescriptor);
+    const editor = createEditor({ executor });
+    try {
+      expect(editor.dispatch({ type: "import-glb", objectId: "belt", name: "Belt", asset: { id: "belt-asset" } }).ok).toBe(true);
+      expect(editor.dispatch({ type: "import-glb", objectId: "data-belt", name: "DataBelt", asset: { id: "data-belt-asset" } }).ok).toBe(true);
+      expect(editor.dispatch({ type: "import-glb", objectId: "order-belt", name: "OrderBelt", asset: { id: "order-belt-asset" } }).ok).toBe(true);
+      expect(editor.dispatch({
+        type: "import-glb",
+        objectId: "nested-pipe",
+        name: "NestedPipe",
+        expandImportedTargets: true,
+        asset: {
+          id: "nested-pipe-asset",
+          metadata: attachGlbImportManifestMetadata(undefined, createGlbImportManifest({
+            gltf: {
+              parser: {
+                json: {
+                  asset: { version: "2.0" },
+                  scenes: [{ nodes: [0] }],
+                  nodes: [{ name: "Segment" }]
+                }
+              }
+            }
+          }))
+        }
+      }).ok).toBe(true);
+      const nestedSegmentId = Object.values(editor.getSnapshot().nodes).find((node) => node.name === "Segment")!.id;
+
+      // Data source binding with alarm color rule (temp >= 80 -> #ef4444)
+      const connCmd = buildSaveDataConnectionCommand(editor.getSnapshot(), {
+        id: "conn-1",
+        name: "Plant API",
+        baseUrl: "https://api.example.test",
+        auth: { kind: "none" },
+        headers: {},
+        timeoutMs: 5000
+      });
+      expect(connCmd.ok && editor.dispatch(connCmd.command).ok).toBe(true);
+      const queryCmd = buildSaveDataQueryCommand(editor.getSnapshot(), {
+        id: "query-1",
+        name: "Belt Telemetry",
+        connectionId: "conn-1",
+        method: "GET",
+        readOnly: true,
+        path: "/belt",
+        headers: {},
+        parameters: [],
+        successCondition: null,
+        updatePolicy: createDefaultDataQueryUpdatePolicy(),
+        mapping: {
+          mode: "single",
+          root: [],
+          identity: { kind: "path", path: [{ kind: "key", key: "deviceId" }], valueType: "string" },
+          displayName: null,
+          properties: [
+            { key: "running", label: "Running", type: "boolean", nullable: false, unit: null, source: [{ kind: "key", key: "running" }], transform: { kind: "raw" }, range: null, allowed: null },
+            { key: "temp", label: "Temp", type: "number", nullable: false, unit: "°C", source: [{ kind: "key", key: "temp" }], transform: { kind: "number" }, range: null, allowed: null }
+          ],
+          observedAt: null,
+          sourceQuality: null
+        }
+      });
+      expect(queryCmd.ok && editor.dispatch(queryCmd.command).ok).toBe(true);
+      const bindCmd = buildSaveDataObjectBindingCommand(editor.getSnapshot(), {
+        objectNodeId: "data-belt",
+        queryId: "query-1",
+        deviceId: "data-belt",
+        enabled: true,
+        parameterOverrides: {},
+        details: [{ key: "running" }, { key: "temp" }],
+        color: {
+          propertyKey: "temp",
+          rules: [{ operator: "gte", value: 80, color: "#ef4444" }]
+        }
+      });
+      expect(bindCmd.ok && editor.dispatch(bindCmd.command).ok).toBe(true);
+
+      // 1. belt: toggle texture UV motion + explicit stop motion + parallel material color/highlight/opacity transitions (UV starts first, material transitions second)
+      expect(editor.dispatch({
+        type: "set-node-motions",
+        nodeId: "belt",
+        motions: [
+          { ...createDefaultUvMotion("texture"), id: "uv-toggle", textureSlot: "map", axis: "u", direction: "forward", speed: 1, action: "toggle", trigger: { kind: "click" } },
+          { ...createDefaultUvMotion("texture"), id: "uv-stop", textureSlot: "map", action: "stop", trigger: { kind: "click" } },
+          { id: "mat-color", kind: "material-transition", property: "color", color: "#22c55e", durationSeconds: 0.5, easing: "linear", trigger: { kind: "click" } },
+          { id: "mat-highlight", kind: "material-transition", property: "highlight", color: "#f59e0b", emissiveIntensity: 1.2, durationSeconds: 0.5, easing: "linear", trigger: { kind: "click" } },
+          { id: "mat-opacity", kind: "material-transition", property: "opacity", opacity: 0.5, durationSeconds: 0.5, easing: "linear", trigger: { kind: "click" } }
+        ]
+      }).ok).toBe(true);
+
+      // 2. data-belt: data-condition start/stop texture UV motion + parallel data color rule
+      expect(editor.dispatch({
+        type: "set-node-motions",
+        nodeId: "data-belt",
+        motions: [
+          { ...createDefaultUvMotion("texture"), id: "uv-start", textureSlot: "map", axis: "u", direction: "forward", speed: 1, action: "start", trigger: { kind: "data-condition", propertyKey: "running", operator: "eq", value: true } },
+          { ...createDefaultUvMotion("texture"), id: "uv-stop", textureSlot: "map", axis: "u", direction: "forward", speed: 1, action: "stop", trigger: { kind: "data-condition", propertyKey: "running", operator: "eq", value: false } }
+        ]
+      }).ok).toBe(true);
+
+      // 3. order-belt: material color transition starts FIRST (on scene-load), texture UV starts SECOND (on click)
+      expect(editor.dispatch({
+        type: "set-node-motions",
+        nodeId: "order-belt",
+        motions: [
+          { id: "mat-first", kind: "material-transition", property: "color", color: "#3b82f6", durationSeconds: 0.5, easing: "linear", trigger: { kind: "scene-load" } },
+          { ...createDefaultUvMotion("texture"), id: "uv-second", textureSlot: "map", axis: "u", direction: "forward", speed: 1, action: "start", trigger: { kind: "click" } }
+        ]
+      }).ok).toBe(true);
+
+      // 4. nested-pipe + Segment: root and imported subnode overlap on the same mesh; disposing Segment's texture track restores root's surviving binding
+      expect(editor.dispatch({
+        type: "set-node-motions",
+        nodeId: "nested-pipe",
+        motions: [
+          { ...createDefaultUvMotion("texture"), id: "uv-root", textureSlot: "map", axis: "u", direction: "forward", speed: 1, action: "start", trigger: { kind: "scene-load" } }
+        ]
+      }).ok).toBe(true);
+      expect(editor.dispatch({
+        type: "set-node-motions",
+        nodeId: nestedSegmentId,
+        motions: [
+          { ...createDefaultUvMotion("texture"), id: "uv-seg-tex", textureSlot: "map", axis: "u", direction: "forward", speed: 2, action: "start", trigger: { kind: "click" } },
+          { ...createDefaultUvMotion("preset"), id: "uv-seg-preset", action: "start", trigger: { kind: "click" } }
+        ]
+      }).ok).toBe(true);
+
+      const frames = new Map<number, FrameRequestCallback>();
+      let handle = 0;
+      const runFrame = (time: number) => {
+        const queued = [...frames.entries()];
+        frames.clear();
+        for (const [, cb] of queued) cb(time);
+      };
+      const roots: Record<string, Group> = {
+        "/belt-asset.glb": rootBelt,
+        "/data-belt-asset.glb": rootDataPipe,
+        "/order-belt-asset.glb": rootOrderTest,
+        "/nested-pipe-asset.glb": rootNested
+      };
+      const runtime = editor.mountRuntime({
+        container: document.createElement("div"),
+        resolver: new AssetResolverBridge((asset) => ({ uri: `/${asset.id}.glb` })),
+        loader: { load: async (resolved) => roots[resolved.uri]! },
+        rendererFactory: (container) => ({
+          domElement: container.ownerDocument.createElement("canvas"),
+          setSize() {}, render() {}, dispose() {}
+        }),
+        scheduleFrame: (cb) => {
+          const next = ++handle;
+          frames.set(next, cb);
+          return next;
+        },
+        cancelFrame: (id) => { frames.delete(id); }
+      });
+      await runtime.project();
+
+      runtime.setPresentationMode?.(true);
+      await new Promise((resolve) => setTimeout(resolve, 20));
+
+      // A. belt: toggle ON -> scrolls visually forward (offset decreases from 0.1 to 0.75), then material transitions start in parallel!
+      expect(runtime.triggerPresentationNode?.("belt", 0)).toBe(true);
+      const beltMat = meshBelt.material as MeshStandardMaterial;
+      expect(beltMat).not.toBe(origMatBelt);
+      expect(beltMat.color.getHexString()).toBe("cbd5e1");
+      runFrame(0);
+      runFrame(350); // phase +0.35 -> wrap(0.1 - 0.35) = 0.75
+      expect(beltMat.map!.offset.x).toBeCloseTo(0.75, 5);
+
+      // Start color, highlight, and opacity transitions on the SAME node while UV scrolling is active
+      expect(runtime.triggerPresentationNode?.("belt", 2)).toBe(true);
+      expect(runtime.triggerPresentationNode?.("belt", 3)).toBe(true);
+      expect(runtime.triggerPresentationNode?.("belt", 4)).toBe(true);
+      // Same cloned material hosts BOTH the scrolled texture and material transitions
+      expect(meshBelt.material).toBe(beltMat);
+      runFrame(500); // phase 0.50 -> offset 0.60, material t=0
+      runFrame(1000); // phase 1.00 -> wrap(0.10 - 0.00) = 0.10
+      expect(beltMat.map!.offset.x).toBeCloseTo(0.1, 5);
+      expect(beltMat.color.getHexString()).toBe("22c55e");
+      expect(beltMat.emissive.getHexString()).toBe("f59e0b");
+      expect(beltMat.emissiveIntensity).toBeCloseTo(1.2, 5);
+      expect(beltMat.opacity).toBeCloseTo(0.5, 5);
+
+      // Advance slightly to 0.85, then toggle OFF -> texture pauses IN PLACE at 0.85 without disappearing!
+      runFrame(1250); // phase 0.25 -> wrap(0.10 - 0.25) = 0.85
+      expect(beltMat.map!.offset.x).toBeCloseTo(0.85, 5);
+      expect(runtime.triggerPresentationNode?.("belt", 0)).toBe(true); // toggle OFF
+      expect((meshBelt.material as MeshStandardMaterial).map).not.toBeNull();
+      expect((meshBelt.material as MeshStandardMaterial).map!.offset.x).toBeCloseTo(0.85, 5);
+
+      // Large time gap while paused (5 seconds pass!) -> offset stays frozen at 0.85
+      runFrame(6250);
+      expect((meshBelt.material as MeshStandardMaterial).map!.offset.x).toBeCloseTo(0.85, 5);
+
+      // Toggle ON again -> resumes smoothly from 0.85 with ZERO jump!
+      expect(runtime.triggerPresentationNode?.("belt", 0)).toBe(true);
+      runFrame(6250); // first resumed frame: dt=0 -> stays 0.85
+      expect((meshBelt.material as MeshStandardMaterial).map!.offset.x).toBeCloseTo(0.85, 5);
+      runFrame(6450); // phase +0.20 (total 0.45) -> wrap(0.10 - 0.45) = 0.65
+      expect((meshBelt.material as MeshStandardMaterial).map!.offset.x).toBeCloseTo(0.65, 5);
+
+      // Explicit STOP action (motion 1) also pauses in place at 0.65 while preserving material transitions!
+      expect(runtime.triggerPresentationNode?.("belt", 1)).toBe(true);
+      runFrame(8000);
+      expect((meshBelt.material as MeshStandardMaterial).map!.offset.x).toBeCloseTo(0.65, 5);
+      expect((meshBelt.material as MeshStandardMaterial).color.getHexString()).toBe("22c55e");
+
+      // B. order-belt: material transition started FIRST (blue), now trigger texture UV SECOND
+      expect((meshOrderTest.material as MeshStandardMaterial).color.getHexString()).toBe("3b82f6");
+      expect(runtime.triggerPresentationNode?.("order-belt", 1)).toBe(true);
+      const orderMat = meshOrderTest.material as MeshStandardMaterial;
+      expect(orderMat.color.getHexString()).toBe("3b82f6");
+      expect(orderMat.map).not.toBe(baseMap);
+      runFrame(8100);
+      runFrame(8300); // phase +0.20 -> wrap(0.10 - 0.20) = 0.90
+      expect(orderMat.map!.offset.x).toBeCloseTo(0.9, 5);
+      expect(orderMat.color.getHexString()).toBe("3b82f6");
+
+      // C. data-belt: telemetry running=true & temp=25 -> UV starts; then temp=90 turns pipe RED while UV keeps current phase!
+      telemetry = { running: true, temp: 25 };
+      await editor.getDataService!().refreshPreview();
+      runFrame(8400);
+      runFrame(8650); // phase +0.25 -> wrap(0.10 - 0.25) = 0.85
+      expect((meshDataPipe.material as MeshStandardMaterial).map!.offset.x).toBeCloseTo(0.85, 5);
+      expect((meshDataPipe.material as MeshStandardMaterial).color.getHexString()).toBe("cbd5e1");
+
+      telemetry = { running: true, temp: 90 };
+      await editor.getDataService!().refreshPreview();
+      // Pipe turns red AND cloned texture immediately retains offset 0.85!
+      const redClonedMap = (meshDataPipe.material as MeshStandardMaterial).map!;
+      expect((meshDataPipe.material as MeshStandardMaterial).color.getHexString()).toBe("ef4444");
+      expect(redClonedMap).not.toBe(baseMap);
+      expect(redClonedMap.offset.x).toBeCloseTo(0.85, 5);
+
+      // Redundant telemetry poll with identical color does NOT re-clone textures or bump shared source.version
+      await editor.getDataService!().refreshPreview();
+      expect((meshDataPipe.material as MeshStandardMaterial).map).toBe(redClonedMap);
+      expect(baseMap.source.version).toBe(initialBaseSourceVersion);
+
+      runFrame(8850); // phase +0.20 (total 0.45) -> wrap(0.10 - 0.45) = 0.65
+      expect((meshDataPipe.material as MeshStandardMaterial).map!.offset.x).toBeCloseTo(0.65, 5);
+      expect((meshDataPipe.material as MeshStandardMaterial).color.getHexString()).toBe("ef4444");
+
+      // Telemetry running=false pauses texture at 0.65 while red alarm stays; then temp=25 clears red alarm while texture STAYS paused at 0.65!
+      telemetry = { running: false, temp: 90 };
+      await editor.getDataService!().refreshPreview();
+      runFrame(9500);
+      expect((meshDataPipe.material as MeshStandardMaterial).map!.offset.x).toBeCloseTo(0.65, 5);
+      expect((meshDataPipe.material as MeshStandardMaterial).color.getHexString()).toBe("ef4444");
+
+      telemetry = { running: false, temp: 25 };
+      await editor.getDataService!().refreshPreview();
+      expect((meshDataPipe.material as MeshStandardMaterial).color.getHexString()).toBe("cbd5e1");
+      expect((meshDataPipe.material as MeshStandardMaterial).map!.offset.x).toBeCloseTo(0.65, 5);
+
+      // Telemetry running=true resumes from 0.65!
+      telemetry = { running: true, temp: 25 };
+      await editor.getDataService!().refreshPreview();
+      runFrame(9600); // first resumed frame: dt=0 -> stays 0.65
+      expect((meshDataPipe.material as MeshStandardMaterial).map!.offset.x).toBeCloseTo(0.65, 5);
+      runFrame(9800); // phase +0.20 (total 0.65) -> wrap(0.10 - 0.65) = 0.45
+      expect((meshDataPipe.material as MeshStandardMaterial).map!.offset.x).toBeCloseTo(0.45, 5);
+
+      // D. nested-pipe + Segment overlapping bindings: root's surviving texture binding stays attached after Segment replaces its texture track
+      const rootClonedMap = (meshNested.material as MeshStandardMaterial).map!;
+      expect(rootClonedMap).not.toBe(baseMap);
+      expect(runtime.triggerPresentationNode?.(nestedSegmentId, 0)).toBe(true);
+      const segClonedMap = (meshNested.material as MeshStandardMaterial).map!;
+      expect(segClonedMap).not.toBe(rootClonedMap);
+      // Handoff Segment to preset motion disposes Segment's texture binding -> material restores rootClonedMap (not authored baseMap)
+      expect(runtime.triggerPresentationNode?.(nestedSegmentId, 1)).toBe(true);
+      expect((meshNested.material as MeshStandardMaterial).map).toBe(rootClonedMap);
+      const offsetBeforeSurvivingStep = rootClonedMap.offset.x;
+      runFrame(10000);
+      expect((meshNested.material as MeshStandardMaterial).map).toBe(rootClonedMap);
+      expect(rootClonedMap.offset.x).not.toBeCloseTo(offsetBeforeSurvivingStep, 4);
+
+      // Exit presentation mode -> every mesh restores its exact original authored material and untouched baseMap!
+      runtime.setPresentationMode?.(false);
+      expect(meshBelt.material).toBe(origMatBelt);
+      expect(meshDataPipe.material).toBe(origMatDataPipe);
+      expect(meshOrderTest.material).toBe(origMatOrderTest);
+      expect(meshNested.material).toBe(origMatNested);
+      expect(baseMap.source.version).toBe(initialBaseSourceVersion);
+      expect(baseMap.offset.x).toBe(0.1);
+      expect(baseMap.offset.y).toBe(0.2);
+      expect(baseMap.repeat.x).toBe(2);
+      expect(baseMap.repeat.y).toBe(1);
+      expect(baseMap.wrapS).toBe(ClampToEdgeWrapping);
+      expect(baseMap.wrapT).toBe(ClampToEdgeWrapping);
+    } finally {
+      editor.dispose();
+    }
+  });
+
+  it("retains node-texture UV config, reports bilingual texture-missing diagnostics and problems, skips textureless meshes safely, and recovers when a texture is mounted", async () => {
+    const plainMaterial = new MeshStandardMaterial({ color: "#cbd5e1" });
+    const plainMesh = new Mesh(new BoxGeometry(2, 1, 1), plainMaterial);
+    const plainRoot = new Group();
+    plainRoot.add(plainMesh);
+
+    const mixedTex = new Texture({ width: 8, height: 8 } as unknown as HTMLImageElement);
+    mixedTex.wrapS = ClampToEdgeWrapping;
+    mixedTex.wrapT = ClampToEdgeWrapping;
+    const mixedTexMat = new MeshStandardMaterial({ color: "#ffffff", map: mixedTex });
+    const mixedPlainMat = new MeshStandardMaterial({ color: "#64748b" });
+    const mixedTexMesh = new Mesh(new BoxGeometry(2, 1, 1), mixedTexMat);
+    const mixedPlainMesh = new Mesh(new BoxGeometry(1, 1, 1), mixedPlainMat);
+    const mixedRoot = new Group();
+    mixedRoot.add(mixedTexMesh, mixedPlainMesh);
+
+    const assignedTex = new Texture({ width: 8, height: 8 } as unknown as HTMLImageElement);
+    assignedTex.wrapS = ClampToEdgeWrapping;
+    assignedTex.wrapT = ClampToEdgeWrapping;
+
+    const dummyGlb = createUvMeshBoxGlb("Dummy", [2, 1, 1]);
+    const mapUv: UvMotion = { ...createDefaultUvMotion("texture"), id: "uv-map", textureSlot: "map" };
+    const emissiveUv: UvMotion = { ...createDefaultUvMotion("texture"), id: "uv-emissive", textureSlot: "emissiveMap" };
+
+    // Missing-texture config saves, undoes/redoes, and .ek3d round-trips cleanly
+    const roundtripEditor = createEditor();
+    try {
+      expect(roundtripEditor.dispatch({ type: "import-glb", objectId: "plain-pipe", name: "PlainPipe", asset: { id: "plain-asset", source: dummyGlb } }).ok).toBe(true);
+      expect(roundtripEditor.dispatch({ type: "set-node-motions", nodeId: "plain-pipe", motions: [mapUv] }).ok).toBe(true);
+      expect(roundtripEditor.undo().ok).toBe(true);
+      expect(roundtripEditor.redo().ok).toBe(true);
+      const exported = roundtripEditor.exportProject();
+      expect(exported.ok).toBe(true);
+      const reopened = createEditor();
+      try {
+        expect(reopened.importProject(exported.packageBytes!).ok).toBe(true);
+        expect(getNodeMotions(reopened.getSnapshot().nodes["plain-pipe"])).toEqual([mapUv]);
+      } finally {
+        reopened.dispose();
+      }
+    } finally {
+      roundtripEditor.dispose();
+    }
+
+    const editor = createEditor();
+    try {
+      expect(editor.dispatch({ type: "import-glb", objectId: "plain-pipe", name: "PlainPipe", asset: { id: "plain-asset" } }).ok).toBe(true);
+      expect(editor.dispatch({ type: "import-glb", objectId: "mixed-tex-pipe", name: "MixedTexPipe", asset: { id: "mixed-tex-asset" } }).ok).toBe(true);
+      expect(editor.dispatch({ type: "register-asset", asset: { id: "water-tex", kind: "texture", label: "water.png" } }).ok).toBe(true);
+      expect(editor.dispatch({ type: "set-node-motions", nodeId: "plain-pipe", motions: [mapUv] }).ok).toBe(true);
+      expect(editor.dispatch({ type: "set-node-motions", nodeId: "mixed-tex-pipe", motions: [mapUv, emissiveUv] }).ok).toBe(true);
+
+      const roots: Record<string, Group> = {
+        "/plain-asset.glb": plainRoot,
+        "/mixed-tex-asset.glb": mixedRoot
+      };
+      const runtime = editor.mountRuntime({
+        container: document.createElement("div"),
+        resolver: new AssetResolverBridge((asset) => ({ uri: `/${asset.id}.${asset.kind === "texture" ? "png" : "glb"}` })),
+        loader: { load: async (resolved) => roots[resolved.uri]! },
+        textureLoader: { load: async () => assignedTex.clone() },
+        rendererFactory: (container) => ({
+          domElement: container.ownerDocument.createElement("canvas"),
+          setSize() {}, render() {}, dispose() {}
+        })
+      });
+      await runtime.project();
+
+      // plain-pipe lacks map texture -> texture-missing preview state + runtime problem
+      expect(runtime.getNodeMotionPreviewState?.("plain-pipe", 0)).toBe("texture-missing");
+      // mixed-tex-pipe has map on one mesh (ready!) but lacks emissiveMap on all meshes (texture-missing!)
+      expect(runtime.getNodeMotionPreviewState?.("mixed-tex-pipe", 0)).toBe("ready");
+      expect(runtime.getNodeMotionPreviewState?.("mixed-tex-pipe", 1)).toBe("texture-missing");
+
+      const problems = runtime.getProblems();
+      expect(problems.find((p) => p.code === "motion-uv-texture-missing" && p.objectId === "plain-pipe")).toMatchObject({
+        severity: "warning",
+        code: "motion-uv-texture-missing",
+        objectId: "plain-pipe",
+        display: {
+          titleDescriptor: { key: "problem.motionUv.missingTexture.title" },
+          detailDescriptor: { key: "problem.motionUv.missingTexture.map.detail" }
+        },
+        metadata: { textureSlot: "map" }
+      });
+      expect(problems.find((p) => p.code === "motion-uv-texture-missing" && p.objectId === "mixed-tex-pipe")).toMatchObject({
+        severity: "warning",
+        code: "motion-uv-texture-missing",
+        objectId: "mixed-tex-pipe",
+        display: {
+          titleDescriptor: { key: "problem.motionUv.missingTexture.title" },
+          detailDescriptor: { key: "problem.motionUv.missingTexture.emissiveMap.detail" }
+        },
+        metadata: { textureSlot: "emissiveMap" }
+      });
+
+      // Preview & presentation skip missing-texture motions safely without throwing
+      expect(editor.dispatch({ type: "select-node", nodeId: "plain-pipe" }).ok).toBe(true);
+      await runtime.project();
+      expect(runtime.startNodeMotionPreview?.("plain-pipe", 0)).toBe(false);
+      expect(() => runtime.setPresentationMode?.(true)).not.toThrow();
+      expect(runtime.triggerPresentationNode?.("plain-pipe", 0)).toBe(false);
+      expect(plainMesh.material).toBe(plainMaterial);
+      // On mixed-tex-pipe, textured mesh scrolls while textureless sibling mesh stays untouched!
+      expect(mixedTexMesh.material).not.toBe(mixedTexMat);
+      expect(mixedPlainMesh.material).toBe(mixedPlainMat);
+      runtime.setPresentationMode?.(false);
+      expect(mixedTexMesh.material).toBe(mixedTexMat);
+
+      // Assigning a map texture to plain-pipe via Material override resolves the diagnostic automatically!
+      expect(editor.dispatch({
+        type: "set-material",
+        target: { kind: "object", objectId: "plain-pipe" },
+        material: { textures: { map: { assetId: "water-tex" } } }
+      }).ok).toBe(true);
+      await runtime.project();
+      expect(runtime.getNodeMotionPreviewState?.("plain-pipe", 0)).toBe("ready");
+      expect(runtime.getProblems().filter((p) => p.code === "motion-uv-texture-missing" && p.objectId === "plain-pipe")).toEqual([]);
+      expect(runtime.startNodeMotionPreview?.("plain-pipe", 0)).toBe(true);
+      runtime.stopNodeMotionPreview?.();
     } finally {
       editor.dispose();
     }

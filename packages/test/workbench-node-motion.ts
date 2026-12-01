@@ -1,5 +1,5 @@
 import { act, fireEvent, waitFor, within } from "@testing-library/react";
-import { AnimationClip, BoxGeometry, Group, Mesh, MeshBasicMaterial, MeshStandardMaterial, Points, QuaternionKeyframeTrack, Vector3, VectorKeyframeTrack } from "three";
+import { AnimationClip, BoxGeometry, ClampToEdgeWrapping, Group, Mesh, MeshBasicMaterial, MeshStandardMaterial, Points, QuaternionKeyframeTrack, RepeatWrapping, Texture, Vector3, VectorKeyframeTrack } from "three";
 import { expect } from "vitest";
 import {
   AssetResolverBridge, attachGlbImportManifestMetadata, buildDataConfigProblems, buildSaveDataConnectionCommand, buildSaveDataObjectBindingCommand, buildSaveDataQueryCommand, createDefaultDataQueryUpdatePolicy, createEditor, createGlbImportManifest, getNodeMotions,
@@ -3575,6 +3575,266 @@ export async function verifyWorkbenchUvMotion(
     fireEvent.click(ui.getByRole("button", { name: labels.exitPresentation, exact: true }));
     await waitFor(() => expect(runtime.isPresentationMode?.()).toBe(false));
     expect(countUvOverlays()).toBe(0);
+  } finally {
+    view.unmount();
+    editor.dispose();
+    host.remove();
+  }
+}
+
+export async function verifyWorkbenchNodeTextureUvMotion(
+  locale: SupportedLocale,
+  mountWorkbench: (props: {
+    editor: Editor;
+    resolver: AssetResolverBridge;
+    loader: GltfLoaderAdapter;
+    rendererFactory(container: HTMLElement): RendererLike;
+    defaultLocale: SupportedLocale;
+  }, host: HTMLElement) => { unmount(): void },
+  selectOption: (trigger: HTMLElement, value: string) => void | Promise<void>
+) {
+  window.localStorage?.removeItem?.("ek-aiot.workbench.locale");
+  const sharedImage = { width: 16, height: 16 } as unknown as HTMLImageElement;
+  const sharedMap = new Texture(sharedImage);
+  sharedMap.wrapS = ClampToEdgeWrapping;
+  sharedMap.wrapT = ClampToEdgeWrapping;
+  sharedMap.repeat.set(2, 3);
+  sharedMap.offset.set(0.2, 0.4);
+  const sharedMaterial = new MeshStandardMaterial({ color: "#94a3b8", map: sharedMap });
+  const plainMaterial = new MeshStandardMaterial({ color: "#cbd5e1" });
+
+  const meshA = new Mesh(new BoxGeometry(2, 0.8, 0.8), sharedMaterial);
+  meshA.name = "PipeAMesh";
+  const meshB = new Mesh(new BoxGeometry(2, 0.8, 0.8), sharedMaterial);
+  meshB.name = "PipeBMesh";
+  const meshPlain = new Mesh(new BoxGeometry(2, 0.8, 0.8), plainMaterial);
+  meshPlain.name = "PlainMesh";
+
+  const editor = createEditor();
+  editor.dispatch({ type: "import-glb", objectId: "pipe-a", name: "PipeA", asset: { id: "pipe-a-asset" } });
+  editor.dispatch({ type: "import-glb", objectId: "pipe-b", name: "PipeB", asset: { id: "pipe-b-asset" } });
+  editor.dispatch({ type: "import-glb", objectId: "plain-pipe", name: "PlainPipe", asset: { id: "plain-pipe-asset" } });
+
+  const host = document.createElement("div");
+  document.body.append(host);
+  const view = mountWorkbench({
+    editor,
+    resolver: new AssetResolverBridge((asset) => ({ uri: `/${asset.id}.glb` })),
+    loader: {
+      load: async (asset) => {
+        const model = new Group();
+        if (asset.uri === "/pipe-a-asset.glb") {
+          model.add(meshA);
+        } else if (asset.uri === "/pipe-b-asset.glb") {
+          model.add(meshB);
+        } else {
+          model.add(meshPlain);
+        }
+        return model;
+      }
+    },
+    rendererFactory: (container) => {
+      container.getBoundingClientRect = () => new DOMRect(0, 0, 240, 240);
+      const canvas = container.ownerDocument.createElement("canvas");
+      canvas.setPointerCapture = () => {};
+      canvas.releasePointerCapture = () => {};
+      return {
+        domElement: canvas,
+        setSize() {}, render() {}, dispose() {}
+      };
+    },
+    defaultLocale: locale
+  }, host);
+
+  const labels = locale === "en"
+    ? {
+      inspector: "Scene inspector",
+      tab: "Motion",
+      problemsDrawer: "Problem details",
+      addUvMotion: "Add UV motion",
+      addMaterialTransition: "Add material transition",
+      uvSource: "Pattern source",
+      uvPreset: "Pattern preset",
+      uvTextureSlot: "Texture slot",
+      uvRepeatAlong: "Repeat along flow",
+      uvRepeatAcross: "Repeat across flow",
+      uvColor: "Pattern color",
+      uvOpacity: "Opacity",
+      uvAction: "Playback action",
+      trigger: "Trigger",
+      triggerTarget: "Trigger object",
+      textureMissingInline: "This object has no valid texture in the selected texture slot for UV motion. Assign a texture in the Material panel or switch to Built-in pattern preset.",
+      textureMissingProblemTitle: "UV motion requires a target texture",
+      textureMissingProblemSlotDetail: "Base color map",
+      preview: "Preview",
+      stop: "Stop",
+      enterPresentation: "Presentation mode",
+      exitPresentation: "Exit presentation"
+    }
+    : {
+      inspector: "场景检查器",
+      tab: "动效",
+      problemsDrawer: "问题详情",
+      addUvMotion: "添加 UV 动效",
+      addMaterialTransition: "添加材质过渡",
+      uvSource: "图案来源",
+      uvPreset: "内置图案",
+      uvTextureSlot: "目标贴图槽",
+      uvRepeatAlong: "流向平铺",
+      uvRepeatAcross: "横向平铺",
+      uvColor: "图案颜色",
+      uvOpacity: "不透明度",
+      uvAction: "控制动作",
+      trigger: "触发方式",
+      triggerTarget: "触发对象",
+      textureMissingInline: "该对象在所选贴图槽上没有有效贴图，无法滚动自身贴图。请在材质面板挂载贴图或改用内置图案预设。",
+      textureMissingProblemTitle: "UV 动效缺少目标贴图",
+      textureMissingProblemSlotDetail: "基础色贴图槽",
+      preview: "预览",
+      stop: "停止",
+      enterPresentation: "展示模式",
+      exitPresentation: "退出展示"
+    };
+
+  try {
+    const ui = within(host);
+    const inspector = within(ui.getByRole("complementary", { name: labels.inspector, exact: true }));
+    const tree = within(ui.getByRole("tree"));
+    await waitFor(() => expect(editor.getRuntime()?.getNodeMotionPreviewState?.("pipe-a")).toBe("ready"));
+    const runtime = editor.getRuntime()!;
+
+    // 1. Author PipeA UV motion and switch from preset -> node texture
+    fireEvent.click(tree.getByRole("treeitem", { name: "PipeA" }));
+    fireEvent.click(await inspector.findByRole("tab", { name: labels.tab, exact: true }));
+    const motionPanel = await inspector.findByRole("tabpanel", { name: labels.tab, exact: true });
+    const motion = within(motionPanel);
+
+    fireEvent.click(motion.getByRole("button", { name: labels.addUvMotion, exact: true }));
+    await waitFor(() => expect(getNodeMotions(editor.getSnapshot().nodes["pipe-a"])).toHaveLength(1));
+    const card = within(motionPanel.querySelector<HTMLElement>("[data-motion-index='0']")!);
+
+    // Preset mode shows preset/opacity and hides textureSlot
+    expect(card.getByRole("combobox", { name: labels.uvPreset, exact: true })).toBeTruthy();
+    expect(card.getByRole("spinbutton", { name: labels.uvOpacity, exact: true })).toBeTruthy();
+    expect(card.queryByRole("combobox", { name: labels.uvTextureSlot, exact: true })).toBeNull();
+
+    // Switch to "texture": resets repeat defaults to 1x1, shows texture slot (map default), hides preset/color/opacity
+    await selectOption(card.getByRole("combobox", { name: labels.uvSource, exact: true }), "texture");
+    await waitFor(() => expect(getNodeMotions(editor.getSnapshot().nodes["pipe-a"])[0]).toMatchObject({
+      kind: "uv-motion",
+      source: "texture",
+      textureSlot: "map",
+      repeatAlong: 1,
+      repeatAcross: 1
+    }));
+    expect(card.getByRole("combobox", { name: labels.uvTextureSlot, exact: true })).toBeTruthy();
+    expect(card.queryByRole("combobox", { name: labels.uvPreset, exact: true })).toBeNull();
+    expect(card.queryByRole("spinbutton", { name: labels.uvOpacity, exact: true })).toBeNull();
+    expect(card.queryByLabelText(labels.uvColor)).toBeNull();
+
+    // Verify texture slot switching (emissiveMap -> alphaMap -> map) and repeat multipliers
+    await selectOption(card.getByRole("combobox", { name: labels.uvTextureSlot, exact: true }), "emissiveMap");
+    await waitFor(() => expect(getNodeMotions(editor.getSnapshot().nodes["pipe-a"])[0]).toMatchObject({ textureSlot: "emissiveMap" }));
+    await selectOption(card.getByRole("combobox", { name: labels.uvTextureSlot, exact: true }), "alphaMap");
+    await waitFor(() => expect(getNodeMotions(editor.getSnapshot().nodes["pipe-a"])[0]).toMatchObject({ textureSlot: "alphaMap" }));
+    await selectOption(card.getByRole("combobox", { name: labels.uvTextureSlot, exact: true }), "map");
+    await waitFor(() => expect(getNodeMotions(editor.getSnapshot().nodes["pipe-a"])[0]).toMatchObject({ textureSlot: "map" }));
+
+    const repeatAlongInput = card.getByRole<HTMLInputElement>("spinbutton", { name: labels.uvRepeatAlong, exact: true });
+    fireEvent.input(repeatAlongInput, { target: { value: "1.5" } });
+    fireEvent.keyDown(repeatAlongInput, { key: "Enter" });
+    await waitFor(() => expect(getNodeMotions(editor.getSnapshot().nodes["pipe-a"])[0]).toMatchObject({ repeatAlong: 1.5 }));
+
+    const repeatAcrossInput = card.getByRole<HTMLInputElement>("spinbutton", { name: labels.uvRepeatAcross, exact: true });
+    fireEvent.input(repeatAcrossInput, { target: { value: "2" } });
+    fireEvent.keyDown(repeatAcrossInput, { key: "Enter" });
+    await waitFor(() => expect(getNodeMotions(editor.getSnapshot().nodes["pipe-a"])[0]).toMatchObject({ repeatAcross: 2 }));
+
+    await selectOption(card.getByRole("combobox", { name: labels.uvAction, exact: true }), "toggle");
+    await selectOption(card.getByRole("combobox", { name: labels.trigger, exact: true }), "click");
+    await selectOption(card.getByRole("combobox", { name: labels.triggerTarget, exact: true }), "pipe-b");
+    await waitFor(() => expect(getNodeMotions(editor.getSnapshot().nodes["pipe-a"])[0]).toMatchObject({
+      action: "toggle",
+      trigger: { kind: "click", targetNodeId: "pipe-b" }
+    }));
+
+    // Edit preview clones PipeA's material + texture with repeat multipliers & RepeatWrapping, leaving PipeB untouched
+    fireEvent.click(card.getByRole("button", { name: labels.preview, exact: true }));
+    await waitFor(() => expect(meshA.material).not.toBe(sharedMaterial));
+    const previewMatA = meshA.material as MeshStandardMaterial;
+    expect(previewMatA.map).not.toBe(sharedMap);
+    expect(previewMatA.map!.source).toBe(sharedMap.source);
+    expect(previewMatA.map!.wrapS).toBe(RepeatWrapping);
+    expect(previewMatA.map!.wrapT).toBe(RepeatWrapping);
+    expect(previewMatA.map!.repeat.x).toBeCloseTo(3, 5);
+    expect(previewMatA.map!.repeat.y).toBeCloseTo(6, 5);
+    expect(meshB.material).toBe(sharedMaterial);
+    expect(sharedMap.wrapS).toBe(ClampToEdgeWrapping);
+    expect(sharedMap.repeat.x).toBe(2);
+    expect(sharedMap.repeat.y).toBe(3);
+
+    // Stop preview restores exact sharedMaterial reference
+    fireEvent.click(card.getByRole("button", { name: labels.stop, exact: true }));
+    await waitFor(() => expect(meshA.material).toBe(sharedMaterial));
+
+    // Add parallel scene-load color material transition on PipeA
+    fireEvent.click(motion.getByRole("button", { name: labels.addMaterialTransition, exact: true }));
+    await waitFor(() => expect(getNodeMotions(editor.getSnapshot().nodes["pipe-a"])).toHaveLength(2));
+    const matCard = within(motionPanel.querySelector<HTMLElement>("[data-motion-index='1']")!);
+    await selectOption(matCard.getByRole("combobox", { name: labels.trigger, exact: true }), "scene-load");
+
+    // 2. PlainPipe (no map texture): switching to node texture saves cleanly, shows bilingual inline warning & Problems drawer entry
+    fireEvent.click(tree.getByRole("treeitem", { name: "PlainPipe" }));
+    const plainPanel = await inspector.findByRole("tabpanel", { name: labels.tab, exact: true });
+    fireEvent.click(within(plainPanel).getByRole("button", { name: labels.addUvMotion, exact: true }));
+    await waitFor(() => expect(getNodeMotions(editor.getSnapshot().nodes["plain-pipe"])).toHaveLength(1));
+    const plainCard = within(plainPanel.querySelector<HTMLElement>("[data-motion-index='0']")!);
+    await selectOption(plainCard.getByRole("combobox", { name: labels.uvSource, exact: true }), "texture");
+    await waitFor(() => expect(plainPanel.textContent).toContain(labels.textureMissingInline));
+    expect((plainCard.getByRole("button", { name: labels.preview, exact: true }) as HTMLButtonElement).disabled).toBe(true);
+
+    // Undo / redo preserves texture-missing config cleanly
+    act(() => { expect(editor.undo().ok).toBe(true); });
+    expect(getNodeMotions(editor.getSnapshot().nodes["plain-pipe"])[0]).toMatchObject({ source: "preset" });
+    act(() => { expect(editor.redo().ok).toBe(true); });
+    expect(getNodeMotions(editor.getSnapshot().nodes["plain-pipe"])[0]).toMatchObject({ source: "texture", textureSlot: "map" });
+
+    fireEvent.click(ui.getByRole("button", { name: labels.problemsDrawer, exact: true }));
+    const problemsDrawer = await ui.findByRole("region", { name: labels.problemsDrawer, exact: true });
+    await waitFor(() => expect(problemsDrawer.textContent).toContain(labels.textureMissingProblemTitle));
+    expect(problemsDrawer.textContent).toContain(labels.textureMissingProblemSlotDetail);
+
+    // 3. Presentation mode: PipeA toggles ON -> scrolls alongside color transition, toggle OFF holds offset in place, toggle ON resumes, exit restores
+    fireEvent.click(ui.getByRole("button", { name: labels.enterPresentation, exact: true }));
+    await waitFor(() => expect(runtime.isPresentationMode?.()).toBe(true));
+    expect(meshPlain.material).toBe(plainMaterial);
+    expect(runtime.triggerPresentationNode?.("plain-pipe", 0)).toBe(false);
+
+    expect(runtime.triggerPresentationNode?.("pipe-a", 0)).toBe(true);
+    await waitFor(() => expect((meshA.material as MeshStandardMaterial).map).not.toBe(sharedMap));
+    const presMapA = (meshA.material as MeshStandardMaterial).map!;
+    await waitFor(() => expect(presMapA.offset.x).not.toBeCloseTo(0.2, 4));
+    expect(meshB.material).toBe(sharedMaterial);
+    expect(sharedMap.offset.x).toBe(0.2);
+
+    // Toggle OFF: holds current offset without disappearing
+    expect(runtime.triggerPresentationNode?.("pipe-a", 0)).toBe(true);
+    const heldOffset = (meshA.material as MeshStandardMaterial).map!.offset.x;
+    await new Promise((resolve) => setTimeout(resolve, 60));
+    expect((meshA.material as MeshStandardMaterial).map!.offset.x).toBeCloseTo(heldOffset, 5);
+
+    // Toggle ON: resumes scrolling from heldOffset
+    expect(runtime.triggerPresentationNode?.("pipe-a", 0)).toBe(true);
+    await waitFor(() => expect((meshA.material as MeshStandardMaterial).map!.offset.x).not.toBeCloseTo(heldOffset, 4));
+
+    // Exit presentation mode -> full restoration with zero residue
+    fireEvent.click(ui.getByRole("button", { name: labels.exitPresentation, exact: true }));
+    await waitFor(() => expect(runtime.isPresentationMode?.()).toBe(false));
+    expect(meshA.material).toBe(sharedMaterial);
+    expect(meshB.material).toBe(sharedMaterial);
+    expect(meshPlain.material).toBe(plainMaterial);
+    expect(sharedMap.offset.x).toBe(0.2);
+    expect(sharedMap.wrapS).toBe(ClampToEdgeWrapping);
   } finally {
     view.unmount();
     editor.dispose();
