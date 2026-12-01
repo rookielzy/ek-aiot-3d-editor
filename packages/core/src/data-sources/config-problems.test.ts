@@ -755,6 +755,107 @@ describe("data config problems", () => {
       }
     };
     expect(buildDataConfigProblems(valid)).toEqual([]);
+
+    // Valid UV motion targets (preset & texture) resolve cleanly by explicit ID and auto-target,
+    // while removing a referenced UV motion reports config-motion-flow-missing.
+    const uvLinked: SceneSnapshot = {
+      ...base,
+      nodes: {
+        ...base.nodes,
+        "object-a": {
+          ...base.nodes["object-a"] as Extract<SceneSnapshot["nodes"][string], { kind: "object" }>,
+          motions: [
+            {
+              id: "uv-preset",
+              kind: "uv-motion",
+              source: "preset",
+              preset: "arrows",
+              axis: "u",
+              direction: "forward",
+              speed: 1,
+              repeatAlong: 4,
+              repeatAcross: 1,
+              color: "#38bdf8",
+              opacity: 0.85
+            },
+            {
+              id: "uv-tex",
+              kind: "uv-motion",
+              source: "texture",
+              preset: "water",
+              textureSlot: "map",
+              axis: "u",
+              direction: "forward",
+              speed: 1,
+              repeatAlong: 1,
+              repeatAcross: 1,
+              color: "#38bdf8",
+              opacity: 0.85
+            },
+            {
+              kind: "data-mapping",
+              propertyKey: "flowRate",
+              property: "flow-speed",
+              flowMotionId: "uv-preset",
+              inputMin: -100,
+              inputMax: 100,
+              outputMin: -3,
+              outputMax: 3
+            },
+            {
+              kind: "data-mapping",
+              propertyKey: "flowRate",
+              property: "flow-speed",
+              flowMotionId: "uv-tex",
+              inputMin: 0,
+              inputMax: 100,
+              outputMin: 0,
+              outputMax: 4
+            },
+            {
+              kind: "data-mapping",
+              propertyKey: "flowRate",
+              property: "flow-color",
+              flowMotionId: "uv-preset",
+              colorRules: [{ operator: "gte", value: 80, color: "#ef4444" }]
+            },
+            {
+              kind: "data-mapping",
+              propertyKey: "flowRate",
+              property: "flow-color",
+              flowMotionId: "uv-tex",
+              colorRules: [{ operator: "gte", value: 80, color: "#ef4444" }]
+            }
+          ]
+        }
+      }
+    };
+    expect(buildDataConfigProblems(uvLinked)).toEqual([]);
+
+    const removedUvTarget: SceneSnapshot = {
+      ...uvLinked,
+      nodes: {
+        ...uvLinked.nodes,
+        "object-a": {
+          ...uvLinked.nodes["object-a"] as Extract<SceneSnapshot["nodes"][string], { kind: "object" }>,
+          motions: (uvLinked.nodes["object-a"] as Extract<SceneSnapshot["nodes"][string], { kind: "object" }>).motions!.filter(
+            (entry) => entry.id !== "uv-preset"
+          )
+        }
+      }
+    };
+    expect(buildDataConfigProblems(removedUvTarget)).toMatchObject([
+      {
+        code: "config-motion-flow-missing",
+        target: { kind: "object", objectId: "object-a" },
+        metadata: { nodeId: "object-a", flowMotionId: "uv-preset", motionIndex: 1 }
+      },
+      {
+        code: "config-motion-flow-missing",
+        target: { kind: "object", objectId: "object-a" },
+        metadata: { nodeId: "object-a", flowMotionId: "uv-preset", motionIndex: 3 }
+      }
+    ]);
   });
 
   it("reports config-motion-camera-missing when a camera transition references a missing or unset camera view and clears on restore", () => {

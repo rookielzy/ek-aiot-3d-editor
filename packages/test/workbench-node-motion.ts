@@ -2641,7 +2641,7 @@ export async function verifyWorkbenchScanLightAndFlow(
       invalidBandLength: "Enter a band length percentage greater than 0 and up to 100.",
       invalidScanSpeed: "Enter a finite scan speed greater than zero.",
       invalidFlowSpeed: "Enter a finite flow speed of zero or greater.",
-      flowMissing: "The referenced flow indicator is missing. Add a flow indicator on this object or choose another one.",
+      flowMissing: "The referenced flow motion is missing. Add a flow indicator or UV motion on this object or choose another one.",
       remove: "Remove",
       preview: "Preview",
       stop: "Stop",
@@ -2670,7 +2670,7 @@ export async function verifyWorkbenchScanLightAndFlow(
       invalidBandLength: "请输入大于 0 且不超过 100 的光带长度百分比。",
       invalidScanSpeed: "请输入有限且大于零的扫光速度。",
       invalidFlowSpeed: "请输入有限且大于等于零的流动速度。",
-      flowMissing: "引用的流向指示缺失，请先为该对象添加流向指示或重新选择目标。",
+      flowMissing: "引用的流向动效缺失，请先为该对象添加流向指示或 UV 动效，或重新选择目标。",
       remove: "移除",
       preview: "预览",
       stop: "停止",
@@ -4307,6 +4307,358 @@ export async function verifyWorkbenchMaterialSlotUvMotion(
     plainMat.dispose();
     flangeMap.dispose();
     hotMap.dispose();
+    host.remove();
+  }
+}
+
+export async function verifyWorkbenchUvRealtimeDataMapping(
+  locale: SupportedLocale,
+  mountWorkbench: (props: {
+    editor: Editor;
+    resolver: AssetResolverBridge;
+    loader: GltfLoaderAdapter;
+    rendererFactory(container: HTMLElement): RendererLike;
+    defaultLocale: SupportedLocale;
+  }, host: HTMLElement) => { unmount(): void },
+  selectOption: (trigger: HTMLElement, value: string) => void | Promise<void>
+) {
+  window.localStorage?.removeItem?.("ek-aiot.workbench.locale");
+  let telemetry = { flowRate: 25, temperature: 30 };
+  const executor: DataRequestExecutor = async () => ({
+    ok: true,
+    status: 200,
+    contentType: "application/json",
+    body: JSON.stringify({ deviceId: "pipe-rt-01", ...telemetry })
+  } as DataResponseDescriptor);
+
+  const editor = createEditor({ executor });
+  editor.dispatch({
+    type: "import-glb",
+    objectId: "pipe",
+    name: "Pipe",
+    asset: { id: "pipe-rt-asset" }
+  });
+
+  const connCmd = buildSaveDataConnectionCommand(editor.getSnapshot(), {
+    id: "conn-uv-rt",
+    name: "Pipe RT API",
+    baseUrl: "https://pipe-rt.example.com",
+    auth: { kind: "none" },
+    headers: {},
+    timeoutMs: 5000
+  });
+  expect(connCmd.ok && editor.dispatch(connCmd.command).ok).toBe(true);
+  const queryCmd = buildSaveDataQueryCommand(editor.getSnapshot(), {
+    id: "query-uv-rt",
+    connectionId: "conn-uv-rt",
+    name: "Pipe RT Telemetry",
+    method: "GET",
+    readOnly: true,
+    path: "/pipe-rt",
+    headers: {},
+    parameters: [],
+    successCondition: null,
+    mapping: {
+      mode: "single",
+      root: [],
+      identity: { kind: "path", path: [{ kind: "key", key: "deviceId" }], valueType: "string" },
+      displayName: null,
+      properties: [
+        { key: "flowRate", label: "Flow rate", type: "number", nullable: false, unit: "m3/h", source: [{ kind: "key", key: "flowRate" }], transform: { kind: "raw" }, range: null, allowed: null },
+        { key: "temperature", label: "Temperature", type: "number", nullable: false, unit: "C", source: [{ kind: "key", key: "temperature" }], transform: { kind: "raw" }, range: null, allowed: null }
+      ],
+      observedAt: null,
+      sourceQuality: null
+    },
+    updatePolicy: createDefaultDataQueryUpdatePolicy()
+  });
+  expect(queryCmd.ok && editor.dispatch(queryCmd.command).ok).toBe(true);
+  const bindCmd = buildSaveDataObjectBindingCommand(editor.getSnapshot(), {
+    objectNodeId: "pipe",
+    queryId: "query-uv-rt",
+    deviceId: "pipe-rt-01",
+    enabled: true,
+    details: [{ key: "flowRate" }, { key: "temperature" }]
+  });
+  expect(bindCmd.ok && editor.dispatch(bindCmd.command).ok).toBe(true);
+
+  const pipeMap = new Texture();
+  pipeMap.wrapS = ClampToEdgeWrapping;
+  pipeMap.wrapT = ClampToEdgeWrapping;
+  pipeMap.offset.set(0.2, 0.1);
+  pipeMap.repeat.set(1, 1);
+  const pipeMat = new MeshStandardMaterial({ color: 0x3b82f6, map: pipeMap });
+  let pipeMesh!: Mesh;
+
+  const host = document.createElement("div");
+  document.body.append(host);
+  const view = mountWorkbench({
+    editor,
+    resolver: new AssetResolverBridge((asset) => ({ uri: `/${asset.id}.glb` })),
+    loader: {
+      load: async () => {
+        const model = new Group();
+        pipeMesh = new Mesh(new BoxGeometry(3, 0.8, 0.8), pipeMat);
+        pipeMesh.name = "PipeBody";
+        model.add(pipeMesh);
+        return model;
+      }
+    },
+    rendererFactory: (container) => {
+      container.getBoundingClientRect = () => new DOMRect(0, 0, 240, 240);
+      const canvas = container.ownerDocument.createElement("canvas");
+      canvas.setPointerCapture = () => {};
+      canvas.releasePointerCapture = () => {};
+      return {
+        domElement: canvas,
+        setSize() {}, render() {}, dispose() {}
+      };
+    },
+    defaultLocale: locale
+  }, host);
+
+  const labels = locale === "en"
+    ? {
+      inspector: "Scene inspector",
+      tab: "Motion",
+      addFlowIndicator: "Add flow indicator",
+      addUvMotion: "Add UV motion",
+      addDataMapping: "Add real-time mapping",
+      uvSource: "Pattern source",
+      uvPreset: "Pattern preset",
+      dataMappingProperty: "Target property",
+      dataProperty: "Device field",
+      flowMotion: "Target flow motion",
+      inputMin: "Input min",
+      inputMax: "Input max",
+      outputMin: "Output min",
+      outputMax: "Output max",
+      rule1Value: "Rule 1 value",
+      preview: "Preview",
+      remove: "Remove",
+      enterPresentation: "Presentation mode",
+      exitPresentation: "Exit presentation",
+      flowMissing: "The referenced flow motion is missing. Add a flow indicator or UV motion on this object or choose another one.",
+      flowColorTextureOnly: "Flow color mapping only applies to flow indicators and built-in pattern preset UV motions. Color overrides are ignored in Node texture mode to keep material color control clean.",
+      uv1Option: "UV motion (uv-1)",
+      flow1Option: "Flow indicator (flow-1)"
+    }
+    : {
+      inspector: "场景检查器",
+      tab: "动效",
+      addFlowIndicator: "添加流向指示",
+      addUvMotion: "添加 UV 动效",
+      addDataMapping: "添加实时映射",
+      uvSource: "图案来源",
+      uvPreset: "内置图案",
+      dataMappingProperty: "目标属性",
+      dataProperty: "设备字段",
+      flowMotion: "目标流向动效",
+      inputMin: "输入最小值",
+      inputMax: "输入最大值",
+      outputMin: "输出最小值",
+      outputMax: "输出最大值",
+      rule1Value: "规则 1 阈值",
+      preview: "预览",
+      remove: "移除",
+      enterPresentation: "展示模式",
+      exitPresentation: "退出展示",
+      flowMissing: "引用的流向动效缺失，请先为该对象添加流向指示或 UV 动效，或重新选择目标。",
+      flowColorTextureOnly: "流向颜色映射仅适用于流向指示与「内置图案预设」模式的 UV 动效。目标处于「节点自身贴图」模式时将忽略颜色覆盖，以保持原材质颜色控制权纯净。",
+      uv1Option: "UV 动效 (uv-1)",
+      flow1Option: "流向指示 (flow-1)"
+    };
+
+  try {
+    const ui = within(host);
+    const runtime = editor.getRuntime()!;
+    const tree = within(ui.getByRole("tree"));
+    await waitFor(() => expect(runtime.getNodeMotionPreviewState?.("pipe")).toBe("ready"));
+    fireEvent.click(tree.getByRole("treeitem", { name: "Pipe" }));
+    const getInspector = () => within(ui.getByRole("complementary", { name: labels.inspector, exact: true }));
+    fireEvent.click(await getInspector().findByRole("tab", { name: labels.tab, exact: true }));
+    await getInspector().findByRole("tabpanel", { name: labels.tab, exact: true });
+    const getMotionPanel = () => getInspector().getByRole("tabpanel", { name: labels.tab, exact: true });
+    const getCards = () => [...getMotionPanel().querySelectorAll<HTMLElement>("[data-motion-index]")];
+
+    const findUvOverlays = () => {
+      const overlays: Mesh[] = [];
+      runtime.scene.traverse((obj) => {
+        if ((obj as Mesh).isMesh && obj.userData.runtimeMotionEffect === "uv-motion") {
+          overlays.push(obj as Mesh);
+        }
+      });
+      return overlays;
+    };
+
+    // 1. Add a flow-indicator (flow-1), preset UV motion (uv-1), and texture UV motion (uv-2) on the same pipe
+    const motionButtons = within(getMotionPanel());
+    fireEvent.click(motionButtons.getByRole("button", { name: labels.addFlowIndicator, exact: true }));
+    fireEvent.click(motionButtons.getByRole("button", { name: labels.addUvMotion, exact: true }));
+    fireEvent.click(motionButtons.getByRole("button", { name: labels.addUvMotion, exact: true }));
+    await waitFor(() => expect(getNodeMotions(editor.getSnapshot().nodes.pipe)).toHaveLength(3));
+    await waitFor(() => expect(getCards()).toHaveLength(3));
+
+    await selectOption(within(getCards()[1]!).getByRole("combobox", { name: labels.uvPreset, exact: true }), "arrows");
+    await selectOption(within(getCards()[2]!).getByRole("combobox", { name: labels.uvSource, exact: true }), "texture");
+    await waitFor(() => expect(getNodeMotions(editor.getSnapshot().nodes.pipe)[1]).toMatchObject({ id: "uv-1", kind: "uv-motion", source: "preset", preset: "arrows" }));
+    await waitFor(() => expect(getNodeMotions(editor.getSnapshot().nodes.pipe)[2]).toMatchObject({ id: "uv-2", kind: "uv-motion", source: "texture" }));
+
+    // 2. Add flow-speed mapping: target selector lists flow-1, uv-1, AND uv-2; select uv-1 and configure [-100..100] -> [-4..4]
+    fireEvent.click(motionButtons.getByRole("button", { name: labels.addDataMapping, exact: true }));
+    await waitFor(() => expect(getCards()).toHaveLength(4));
+    const speedCard = () => within(getCards()[3]!);
+    await selectOption(speedCard().getByRole("combobox", { name: labels.dataMappingProperty, exact: true }), "flow-speed");
+    await selectOption(speedCard().getByRole("combobox", { name: labels.flowMotion, exact: true }), "uv-1");
+    expect(speedCard().getByRole("combobox", { name: labels.flowMotion, exact: true }).textContent).toContain(labels.uv1Option);
+
+    const setSpin = (input: HTMLInputElement, value: string) => {
+      fireEvent.input(input, { target: { value } });
+      fireEvent.keyDown(input, { key: "Enter" });
+    };
+    setSpin(speedCard().getByRole<HTMLInputElement>("spinbutton", { name: labels.inputMin, exact: true }), "-100");
+    setSpin(speedCard().getByRole<HTMLInputElement>("spinbutton", { name: labels.outputMin, exact: true }), "-4");
+    await waitFor(() => expect(getNodeMotions(editor.getSnapshot().nodes.pipe)[3]).toMatchObject({
+      kind: "data-mapping",
+      property: "flow-speed",
+      flowMotionId: "uv-1",
+      inputMin: -100,
+      inputMax: 100,
+      outputMin: -4,
+      outputMax: 4
+    }));
+
+    // 3. Add flow-color mapping targeting uv-1 with temperature >= 80 -> #ef4444
+    fireEvent.click(motionButtons.getByRole("button", { name: labels.addDataMapping, exact: true }));
+    await waitFor(() => expect(getCards()).toHaveLength(5));
+    const colorCard = () => within(getCards()[4]!);
+    await selectOption(colorCard().getByRole("combobox", { name: labels.dataMappingProperty, exact: true }), "flow-color");
+    await selectOption(colorCard().getByRole("combobox", { name: labels.dataProperty, exact: true }), "temperature");
+    await selectOption(colorCard().getByRole("combobox", { name: labels.flowMotion, exact: true }), "uv-1");
+    setSpin(colorCard().getByRole<HTMLInputElement>("spinbutton", { name: labels.rule1Value, exact: true }), "80");
+    await waitFor(() => expect(getNodeMotions(editor.getSnapshot().nodes.pipe)[4]).toMatchObject({
+      kind: "data-mapping",
+      property: "flow-color",
+      propertyKey: "temperature",
+      flowMotionId: "uv-1",
+      colorRules: [{ operator: "gte", value: 80, color: "#ef4444" }]
+    }));
+    expect(buildDataConfigProblems(editor.getSnapshot())).toEqual([]);
+
+    // Remove unused uv-2 so uv-1 has exclusive whole-node UV scope during presentation verification
+    fireEvent.click(within(getCards()[2]!).getByRole("button", { name: labels.remove, exact: true }));
+    await waitFor(() => expect(getNodeMotions(editor.getSnapshot().nodes.pipe)).toHaveLength(4));
+
+    // 4. .ek3d export/import round-trip preserves flowMotionId bindings losslessly with zero runtime leakage
+    const serialized = editor.serialize();
+    expect(JSON.stringify(serialized)).not.toContain("runtimeMotionEffect");
+    const packager = createEditor();
+    packager.restore(serialized);
+    packager.registerAsset({ id: "pipe-rt-asset", kind: "glb", source: new Uint8Array([103, 108, 84, 70]) });
+    const exported = packager.exportProject();
+    expect(exported.ok).toBe(true);
+    const reopened = createEditor();
+    expect(reopened.importProject(exported.packageBytes!).ok).toBe(true);
+    expect(getNodeMotions(reopened.getSnapshot().nodes.pipe)[2]).toMatchObject({ property: "flow-speed", flowMotionId: "uv-1" });
+    expect(getNodeMotions(reopened.getSnapshot().nodes.pipe)[3]).toMatchObject({ property: "flow-color", flowMotionId: "uv-1" });
+    packager.dispose();
+    reopened.dispose();
+
+    // 5. Presentation mode: verify positive speed, zero freeze (visible!), negative reversal + arrow flip, and alarm color rule
+    fireEvent.click(ui.getByRole("button", { name: labels.enterPresentation, exact: true }));
+    await waitFor(() => expect(runtime.isPresentationMode?.()).toBe(true));
+    await waitFor(() => expect(findUvOverlays()).toHaveLength(1));
+
+    const overlay = findUvOverlays()[0]!;
+    const uvMat = overlay.material as { uniforms: Record<string, { value: unknown }> };
+    const readHex = () => (uvMat.uniforms.uColor!.value as { getHexString(): string }).getHexString();
+    const readPhase = () => uvMat.uniforms.uPhase!.value as number;
+
+    // Positive speed (+1.0) & base color (#38bdf8)
+    await waitFor(() => expect(readHex()).toBe("38bdf8"));
+    expect(uvMat.uniforms.uFlowDir!.value).toBe(1);
+    const phasePos0 = readPhase();
+    await waitFor(() => expect(readPhase()).not.toBeCloseTo(phasePos0, 4));
+
+    // Zero speed (0) -> freezes phase in place while keeping overlay visible
+    telemetry = { flowRate: 0, temperature: 30 };
+    await act(async () => {
+      await editor.getDataService!().refreshPreview();
+    });
+    const phaseZero = readPhase();
+    await new Promise((resolve) => setTimeout(resolve, 60));
+    expect(overlay.visible).toBe(true);
+    expect(readPhase()).toBeCloseTo(phaseZero, 4);
+
+    // Negative speed (-2.0) + alarm temperature (90 -> #ef4444) -> flips uFlowDir to -1 & updates color
+    telemetry = { flowRate: -50, temperature: 90 };
+    await act(async () => {
+      await editor.getDataService!().refreshPreview();
+    });
+    await waitFor(() => expect(uvMat.uniforms.uFlowDir!.value).toBe(-1));
+    await waitFor(() => expect(readHex()).toBe("ef4444"));
+    const phaseNeg0 = readPhase();
+    await waitFor(() => {
+      const backwardDelta = (phaseNeg0 - readPhase() + 1) % 1;
+      expect(backwardDelta).toBeGreaterThan(0.01);
+      expect(backwardDelta).toBeLessThan(0.5);
+    });
+
+    // Clear alarm -> restores base color (#38bdf8)
+    telemetry = { flowRate: -50, temperature: 25 };
+    await act(async () => {
+      await editor.getDataService!().refreshPreview();
+    });
+    await waitFor(() => expect(readHex()).toBe("38bdf8"));
+
+    // Exit presentation mode -> restores clean edit state
+    fireEvent.click(ui.getByRole("button", { name: labels.exitPresentation, exact: true }));
+    await waitFor(() => expect(runtime.isPresentationMode?.()).toBe(false));
+    expect(findUvOverlays()).toHaveLength(0);
+
+    // 6. Switch uv-1 to "texture" mode -> flow-color card displays localized applicability notice & disables Preview,
+    //    and runtime ignores flow-color to keep authored material color clean while flow-speed drives texture offset!
+    fireEvent.click(await getInspector().findByRole("tab", { name: labels.tab, exact: true }));
+    await getInspector().findByRole("tabpanel", { name: labels.tab, exact: true });
+    await waitFor(() => expect(getCards()).toHaveLength(4));
+    await selectOption(within(getCards()[1]!).getByRole("combobox", { name: labels.uvSource, exact: true }), "texture");
+    await waitFor(() => expect(getCards()[3]!.textContent).toContain(labels.flowColorTextureOnly));
+    expect(within(getCards()[3]!).getByRole<HTMLButtonElement>("button", { name: labels.preview, exact: true }).disabled).toBe(true);
+    expect(within(getCards()[2]!).getByRole<HTMLButtonElement>("button", { name: labels.preview, exact: true }).disabled).toBe(false);
+
+    telemetry = { flowRate: -50, temperature: 95 };
+    fireEvent.click(ui.getByRole("button", { name: labels.enterPresentation, exact: true }));
+    await waitFor(() => expect(runtime.isPresentationMode?.()).toBe(true));
+    await waitFor(() => expect((pipeMesh.material as MeshStandardMaterial).map).not.toBe(pipeMap));
+    const activeTexMat = pipeMesh.material as MeshStandardMaterial;
+    expect(activeTexMat.color.getHexString()).toBe("3b82f6"); // authored color untouched despite temperature=95 alarm!
+    const offNeg0 = activeTexMat.map!.offset.x;
+    await waitFor(() => {
+      // Negative speed scrolls reverse (+U offset)
+      const forwardOffsetDelta = (activeTexMat.map!.offset.x - offNeg0 + 1) % 1;
+      expect(forwardOffsetDelta).toBeGreaterThan(0.01);
+      expect(forwardOffsetDelta).toBeLessThan(0.5);
+    });
+    expect(activeTexMat.color.getHexString()).toBe("3b82f6");
+
+    fireEvent.click(ui.getByRole("button", { name: labels.exitPresentation, exact: true }));
+    await waitFor(() => expect(runtime.isPresentationMode?.()).toBe(false));
+    expect(pipeMesh.material).toBe(pipeMat);
+    expect(pipeMap.offset.x).toBe(0.2);
+
+    // 7. Removing uv-1 surfaces localized flow-missing warning on flow mappings targeting uv-1
+    fireEvent.click(await getInspector().findByRole("tab", { name: labels.tab, exact: true }));
+    await getInspector().findByRole("tabpanel", { name: labels.tab, exact: true });
+    await waitFor(() => expect(getCards()).toHaveLength(4));
+    fireEvent.click(within(getCards()[1]!).getByRole("button", { name: labels.remove, exact: true }));
+    await waitFor(() => expect(getCards()).toHaveLength(3));
+    await waitFor(() => expect(getCards()[1]!.textContent).toContain(labels.flowMissing));
+    await waitFor(() => expect(getCards()[2]!.textContent).toContain(labels.flowMissing));
+  } finally {
+    view.unmount();
+    editor.dispose();
+    pipeMat.dispose();
+    pipeMap.dispose();
     host.remove();
   }
 }

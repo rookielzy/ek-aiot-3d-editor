@@ -65,6 +65,7 @@ import {
   isNodeMotionScanSpeed,
   isNodeMotionSpeed,
   isNodeMotionTriggerKind,
+  isNodeMotionFlowTarget,
   isNodeMotionUvAction,
   isNodeMotionUvAxis,
   isNodeMotionUvDirection,
@@ -117,6 +118,7 @@ import {
   resolveNodeMotionUvAction,
   resolveNodeMotionUvTextureSlot,
   supportsNodeMotion,
+  supportsNodeMotionFlowColorTarget,
   supportsNodeMotionKind,
   supportsNodeMotionPlayback,
   supportsNodeMotionTriggerTarget,
@@ -141,7 +143,9 @@ import {
   type NodeMotionEndBehavior,
   type NodeMotionExplodeAction,
   type NodeMotionFlowDirection,
+  type NodeMotionFlowMappingProperty,
   type NodeMotionFlowShape,
+  type NodeMotionFlowTargetMotion,
   type NodeMotionFollowAxes,
   type NodeMotionKind,
   type NodeMotionLookAtAxis,
@@ -566,9 +570,9 @@ export function buildNodeMotionFields(
         {
           ...selectField(
             "motion.flowMotion",
-            "Target flow indicator",
+            "Target flow motion",
             motion.flowMotionId ?? "",
-            buildFlowMotionOptions(options?.snapshot, options?.nodeId, motion.flowMotionId),
+            buildFlowMotionOptions(options?.snapshot, options?.nodeId, motion.flowMotionId, "flow-color"),
             locked
           ),
           id: "motion.flowMotion" as const
@@ -590,9 +594,9 @@ export function buildNodeMotionFields(
         ? [{
           ...selectField(
             "motion.flowMotion",
-            "Target flow indicator",
+            "Target flow motion",
             motion.flowMotionId ?? "",
-            buildFlowMotionOptions(options?.snapshot, options?.nodeId, motion.flowMotionId),
+            buildFlowMotionOptions(options?.snapshot, options?.nodeId, motion.flowMotionId, "flow-speed"),
             locked
           ),
           id: "motion.flowMotion" as const
@@ -2018,7 +2022,19 @@ export function isNodeMotionFlowMissing(
   if (!motion || motion.kind !== "data-mapping" || !isFlowDataMappingProperty(motion.property)) {
     return false;
   }
-  return !resolveNodeMotionFlowTarget(snapshot.nodes[nodeId], motion.flowMotionId);
+  return !resolveNodeMotionFlowTarget(snapshot.nodes[nodeId], motion.flowMotionId, motion.property);
+}
+
+export function isNodeMotionFlowColorTargetTextureOnly(
+  snapshot: SceneSnapshot,
+  nodeId: string,
+  motion: NodeMotion | undefined
+): boolean {
+  if (!motion || motion.kind !== "data-mapping" || motion.property !== "flow-color") {
+    return false;
+  }
+  const target = resolveNodeMotionFlowTarget(snapshot.nodes[nodeId], motion.flowMotionId, "flow-color");
+  return Boolean(target && !supportsNodeMotionFlowColorTarget(target.motion));
 }
 
 export function isNodeMotionTargetMissing(
@@ -2137,6 +2153,7 @@ export function getNodeMotionPreviewStatusKey(
     clipMissing: boolean;
     partsMissing?: boolean;
     flowMissing?: boolean;
+    flowColorTextureOnly?: boolean;
     cameraMissing?: boolean;
     uvMaterialSlotMissing?: boolean;
   }
@@ -2144,6 +2161,7 @@ export function getNodeMotionPreviewStatusKey(
   if (playing || itemState === "ready" || itemState === "playing") return null;
   if (itemState === "path-missing" && inlineWarnings.pathMissing) return null;
   if (itemState === "flow-missing" && inlineWarnings.flowMissing) return null;
+  if (itemState === "flow-color-texture-unsupported" && inlineWarnings.flowColorTextureOnly) return null;
   if (itemState === "target-missing" && inlineWarnings.targetMissing) return null;
   if (itemState === "clip-missing" && inlineWarnings.clipMissing) return null;
   if (itemState === "part-missing" && inlineWarnings.partsMissing) return null;
@@ -2992,7 +3010,8 @@ function roundPercent(value: number): number {
 function buildFlowMotionOptions(
   snapshot: SceneSnapshot | undefined,
   nodeId: string | undefined,
-  currentFlowMotionId: string | undefined
+  currentFlowMotionId: string | undefined,
+  property: NodeMotionFlowMappingProperty
 ) {
   const options: {
     value: string;
@@ -3001,21 +3020,38 @@ function buildFlowMotionOptions(
   }[] = [
     {
       value: "",
-      label: "First flow indicator on this object",
+      label: "First flow motion on this object",
       labelDescriptor: createDisplayMessageDescriptor({
         namespace: "inspector",
         path: "option.motion.flowMotion.auto",
         field: "label",
-        fallback: "First flow indicator on this object"
+        fallback: "First flow motion on this object"
       })
     }
   ];
   const node = snapshot && nodeId ? snapshot.nodes[nodeId] : undefined;
-  const flowMotions = getNodeMotions(node).filter((entry): entry is FlowIndicatorMotion => entry.kind === "flow-indicator");
-  for (const flowMotion of flowMotions) {
-    if (flowMotion.id) {
-      options.push({ value: flowMotion.id, label: flowMotion.id });
+  const flowTargets = getNodeMotions(node).filter(isNodeMotionFlowTarget);
+  for (const flowMotion of flowTargets) {
+    if (!flowMotion.id) continue;
+    if (
+      property === "flow-color" &&
+      !supportsNodeMotionFlowColorTarget(flowMotion) &&
+      flowMotion.id !== currentFlowMotionId
+    ) {
+      continue;
     }
+    const isUv = flowMotion.kind === "uv-motion";
+    options.push({
+      value: flowMotion.id,
+      label: isUv ? `UV motion (${flowMotion.id})` : `Flow indicator (${flowMotion.id})`,
+      labelDescriptor: createDisplayMessageDescriptor({
+        namespace: "inspector",
+        path: isUv ? "option.motion.flowMotion.uvMotion" : "option.motion.flowMotion.flowIndicator",
+        field: "label",
+        fallback: isUv ? "UV motion ({id})" : "Flow indicator ({id})",
+        values: { id: flowMotion.id }
+      })
+    });
   }
   if (currentFlowMotionId && !options.some((option) => option.value === currentFlowMotionId)) {
     options.push({ value: currentFlowMotionId, label: currentFlowMotionId });
@@ -3378,7 +3414,8 @@ export const NODE_MOTION_INSPECTOR_MESSAGES = {
     "inspector.motion.texture-missing": "This object has no valid texture in the selected texture slot for UV motion. Assign a texture in the Material panel or switch to Built-in pattern preset.",
     "inspector.motion.material-slot-unresolved": "The selected material slot could not be resolved in the current asset. Choose another scope or restore the asset.",
     "inspector.motion.path-missing": "The referenced path motion is missing. Add a path motion on this object or choose another path.",
-    "inspector.motion.flow-missing": "The referenced flow indicator is missing. Add a flow indicator on this object or choose another one.",
+    "inspector.motion.flow-missing": "The referenced flow motion is missing. Add a flow indicator or UV motion on this object or choose another one.",
+    "inspector.motion.flow-color-texture-unsupported": "Flow color mapping only applies to flow indicators and built-in pattern preset UV motions. Color overrides are ignored in Node texture mode to keep material color control clean.",
     "inspector.motion.target-missing": "The referenced target object is currently unavailable. Restore it or choose another target.",
     "inspector.motion.clip-missing": "The referenced GLB animation clip is unavailable in the current model. Restore the asset or choose another clip.",
     "inspector.motion.part-missing": "One or more explode parts are currently unavailable or cannot be transformed independently. Restore or replace them.",
@@ -3467,7 +3504,7 @@ export const NODE_MOTION_INSPECTOR_MESSAGES = {
     "inspector.field.motion.flowShape.label": "Flow shape",
     "inspector.field.motion.flowDirection.label": "Flow direction",
     "inspector.field.motion.flowSpeed.label": "Flow speed (cycles/s)",
-    "inspector.field.motion.flowMotion.label": "Target flow indicator",
+    "inspector.field.motion.flowMotion.label": "Target flow motion",
     "inspector.field.motion.uvSource.label": "Pattern source",
     "inspector.field.motion.uvMaterialSlot.label": "Target scope",
     "inspector.field.motion.uvPreset.label": "Pattern preset",
@@ -3536,7 +3573,9 @@ export const NODE_MOTION_INSPECTOR_MESSAGES = {
     "inspector.option.motion.flowShape.circular-cylinder.label": "Circular cylinder",
     "inspector.option.motion.flowDirection.forward.label": "Forward (+)",
     "inspector.option.motion.flowDirection.reverse.label": "Reverse (-)",
-    "inspector.option.motion.flowMotion.auto.label": "First flow indicator on this object",
+    "inspector.option.motion.flowMotion.auto.label": "First flow motion on this object",
+    "inspector.option.motion.flowMotion.flowIndicator.label": "Flow indicator ({id})",
+    "inspector.option.motion.flowMotion.uvMotion.label": "UV motion ({id})",
     "inspector.option.motion.uvSource.preset.label": "Built-in pattern preset",
     "inspector.option.motion.uvSource.texture.label": "Node texture",
     "inspector.option.motion.uvMaterialSlot.all.label": "All meshes",
@@ -3621,7 +3660,7 @@ export const NODE_MOTION_INSPECTOR_MESSAGES = {
     "problem.dataConfigProblem.configMotionTargetMissing.detail": "Motion on node {nodeId} references target {targetNodeId}, which is currently unavailable.",
     "problem.dataConfigProblem.configMotionClipMissing.detail": "Motion on node {nodeId} references GLB animation clip {clipRef}, which is not available in the current asset.",
     "problem.dataConfigProblem.configMotionPartMissing.detail": "Explode motion on node {nodeId} references part {partNodeId}, which is currently unavailable.",
-    "problem.dataConfigProblem.configMotionFlowMissing.detail": "Flow mapping on node {nodeId} requires a configured flow indicator ({flowMotionId}).",
+    "problem.dataConfigProblem.configMotionFlowMissing.detail": "Flow mapping on node {nodeId} requires a configured flow indicator or UV motion ({flowMotionId}).",
     "problem.dataConfigProblem.configMotionCameraMissing.detail": "Camera transition on node {nodeId} references camera view {cameraViewId}, which is not part of the saved camera views.",
     "problem.motionGlbClip.missing.title": "GLB animation clip is unavailable",
     "problem.motionGlbClip.missing.detail": "Motion on node {nodeId} references GLB animation clip {clipRef}, which is not available in the loaded asset.",
@@ -3712,7 +3751,8 @@ export const NODE_MOTION_INSPECTOR_MESSAGES = {
     "inspector.motion.texture-missing": "该对象在所选贴图槽上没有有效贴图，无法滚动自身贴图。请在材质面板挂载贴图或改用内置图案预设。",
     "inspector.motion.material-slot-unresolved": "所选材质槽在当前资产中无法解析，播放时已安全跳过。请切换作用范围或修复资产。",
     "inspector.motion.path-missing": "引用的路径动效缺失，请先为该对象添加沿路径移动或重新选择路径。",
-    "inspector.motion.flow-missing": "引用的流向指示缺失，请先为该对象添加流向指示或重新选择目标。",
+    "inspector.motion.flow-missing": "引用的流向动效缺失，请先为该对象添加流向指示或 UV 动效，或重新选择目标。",
+    "inspector.motion.flow-color-texture-unsupported": "流向颜色映射仅适用于流向指示与「内置图案预设」模式的 UV 动效。目标处于「节点自身贴图」模式时将忽略颜色覆盖，以保持原材质颜色控制权纯净。",
     "inspector.motion.target-missing": "引用的目标对象暂时不可用，请恢复该对象或重新选择目标。",
     "inspector.motion.clip-missing": "引用的 GLB 动画片段在当前模型中不可用，请恢复资源或重新选择片段。",
     "inspector.motion.part-missing": "有一个或多个展开部件暂时无法解析或无法独立变换，请恢复或重新选择部件。",
@@ -3801,7 +3841,7 @@ export const NODE_MOTION_INSPECTOR_MESSAGES = {
     "inspector.field.motion.flowShape.label": "指示形态",
     "inspector.field.motion.flowDirection.label": "流动方向",
     "inspector.field.motion.flowSpeed.label": "流动速度 (周/秒)",
-    "inspector.field.motion.flowMotion.label": "目标流向指示",
+    "inspector.field.motion.flowMotion.label": "目标流向动效",
     "inspector.field.motion.uvSource.label": "图案来源",
     "inspector.field.motion.uvMaterialSlot.label": "作用范围",
     "inspector.field.motion.uvPreset.label": "内置图案",
@@ -3870,7 +3910,9 @@ export const NODE_MOTION_INSPECTOR_MESSAGES = {
     "inspector.option.motion.flowShape.circular-cylinder.label": "圆柱环向",
     "inspector.option.motion.flowDirection.forward.label": "正向 (+)",
     "inspector.option.motion.flowDirection.reverse.label": "反向 (-)",
-    "inspector.option.motion.flowMotion.auto.label": "当前对象首个流向指示",
+    "inspector.option.motion.flowMotion.auto.label": "当前对象首个流向动效",
+    "inspector.option.motion.flowMotion.flowIndicator.label": "流向指示 ({id})",
+    "inspector.option.motion.flowMotion.uvMotion.label": "UV 动效 ({id})",
     "inspector.option.motion.uvSource.preset.label": "内置图案预设",
     "inspector.option.motion.uvSource.texture.label": "节点自身贴图",
     "inspector.option.motion.uvMaterialSlot.all.label": "全部网格",
@@ -3955,7 +3997,7 @@ export const NODE_MOTION_INSPECTOR_MESSAGES = {
     "problem.dataConfigProblem.configMotionTargetMissing.detail": "节点 {nodeId} 的动效引用了暂时不可用的目标对象 {targetNodeId}。",
     "problem.dataConfigProblem.configMotionClipMissing.detail": "节点 {nodeId} 的动效引用了 GLB 动画片段 {clipRef}，但当前资源中不存在该片段。",
     "problem.dataConfigProblem.configMotionPartMissing.detail": "节点 {nodeId} 的部件展开动效引用了暂时不可用的部件 {partNodeId}。",
-    "problem.dataConfigProblem.configMotionFlowMissing.detail": "节点 {nodeId} 的流向映射缺少可用的流向指示 ({flowMotionId})。",
+    "problem.dataConfigProblem.configMotionFlowMissing.detail": "节点 {nodeId} 的流向映射缺少可用的流向指示或 UV 动效 ({flowMotionId})。",
     "problem.dataConfigProblem.configMotionCameraMissing.detail": "节点 {nodeId} 的相机切换引用了未保存或已删除的相机视角 {cameraViewId}。",
     "problem.motionGlbClip.missing.title": "GLB 动画片段不可用",
     "problem.motionGlbClip.missing.detail": "节点 {nodeId} 的动效引用了 GLB 动画片段 {clipRef}，但当前加载的资源中不存在该片段。",

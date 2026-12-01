@@ -3383,6 +3383,313 @@ describe("node motion click-open-door browser acceptance", () => {
       errorSpy.mockRestore();
     }
   }, 60000);
+
+  it("drives preset and node-texture UV motions via live flow-speed/flow-color mappings (positive, zero freeze visible, negative reversal, texture color protection) after .ek3d reopen across React and Vue", async () => {
+    const consoleErrors: string[] = [];
+    const errorSpy = vi.spyOn(console, "error").mockImplementation((...args) => {
+      consoleErrors.push(args.map((a) => String(a)).join(" "));
+    });
+    try {
+      const texturePng = await createStripedPngBytes();
+      const uvPipeGlb = createUvBoxMeshBrowserGlb("PipeMesh", [2.6, 0.9, 0.9]);
+      let telemetry = { flowRate: 25, temperature: 30 };
+      const createExecutor = (): DataRequestExecutor => async () => ({
+        ok: true,
+        status: 200,
+        contentType: "application/json",
+        body: JSON.stringify({ deviceId: "uv-pipe-01", ...telemetry })
+      } as DataResponseDescriptor);
+
+      const author = createEditor({ executor: createExecutor() });
+      expect(author.dispatch({
+        type: "register-asset",
+        asset: { id: "uv-pipe-tex", kind: "texture", label: "pipe.png", source: texturePng }
+      }).ok).toBe(true);
+      expect((await author.importGlbAsset({
+        objectId: "preset-pipe",
+        name: "PresetPipe",
+        loader: new ThreeGltfLoaderAdapter(),
+        asset: { id: "preset-pipe-glb", kind: "glb", label: "preset-pipe.glb", source: uvPipeGlb }
+      })).ok).toBe(true);
+      expect((await author.importGlbAsset({
+        objectId: "tex-pipe",
+        name: "TexPipe",
+        loader: new ThreeGltfLoaderAdapter(),
+        asset: { id: "tex-pipe-glb", kind: "glb", label: "tex-pipe.glb", source: uvPipeGlb }
+      })).ok).toBe(true);
+      expect(author.dispatch({
+        type: "set-material",
+        target: { kind: "object", objectId: "tex-pipe" },
+        material: {
+          color: "#3b82f6",
+          textures: {
+            map: {
+              assetId: "uv-pipe-tex",
+              wrapS: "clamp-to-edge",
+              wrapT: "clamp-to-edge",
+              transform: { repeat: [1, 1], offset: [0.2, 0.1] }
+            }
+          }
+        }
+      }).ok).toBe(true);
+      expect(author.dispatch({ type: "set-node-transform", nodeId: "preset-pipe", transform: { position: [-1.8, 0, 0] } }).ok).toBe(true);
+      expect(author.dispatch({ type: "set-node-transform", nodeId: "tex-pipe", transform: { position: [1.8, 0, 0] } }).ok).toBe(true);
+
+      const connCmd = buildSaveDataConnectionCommand(author.getSnapshot(), {
+        id: "conn-uv-browser",
+        name: "UV Telemetry",
+        baseUrl: "https://uv-browser.example.com",
+        auth: { kind: "none" },
+        headers: {},
+        timeoutMs: 5000
+      });
+      expect(connCmd.ok && author.dispatch(connCmd.command).ok).toBe(true);
+      const queryCmd = buildSaveDataQueryCommand(author.getSnapshot(), {
+        id: "query-uv-browser",
+        connectionId: "conn-uv-browser",
+        name: "UV Pipe Data",
+        method: "GET",
+        readOnly: true,
+        path: "/uv-pipe",
+        headers: {},
+        parameters: [],
+        successCondition: null,
+        mapping: {
+          mode: "single",
+          root: [],
+          identity: { kind: "path", path: [{ kind: "key", key: "deviceId" }], valueType: "string" },
+          displayName: null,
+          properties: [
+            { key: "flowRate", label: "Flow rate", type: "number", nullable: false, unit: "m3/h", source: [{ kind: "key", key: "flowRate" }], transform: { kind: "raw" }, range: null, allowed: null },
+            { key: "temperature", label: "Temperature", type: "number", nullable: false, unit: "C", source: [{ kind: "key", key: "temperature" }], transform: { kind: "raw" }, range: null, allowed: null }
+          ],
+          observedAt: null,
+          sourceQuality: null
+        },
+        updatePolicy: createDefaultDataQueryUpdatePolicy()
+      });
+      expect(queryCmd.ok && author.dispatch(queryCmd.command).ok).toBe(true);
+
+      for (const objectNodeId of ["preset-pipe", "tex-pipe"] as const) {
+        const bindCmd = buildSaveDataObjectBindingCommand(author.getSnapshot(), {
+          objectNodeId,
+          queryId: "query-uv-browser",
+          deviceId: "uv-pipe-01",
+          enabled: true,
+          details: [{ key: "flowRate" }, { key: "temperature" }]
+        });
+        expect(bindCmd.ok && author.dispatch(bindCmd.command).ok).toBe(true);
+      }
+
+      expect(author.dispatch({
+        type: "set-node-motions",
+        nodeId: "preset-pipe",
+        motions: [
+          {
+            id: "uv-preset",
+            kind: "uv-motion",
+            source: "preset",
+            preset: "arrows",
+            axis: "u",
+            direction: "forward",
+            speed: 0.5,
+            repeatAlong: 4,
+            repeatAcross: 1,
+            color: "#0ea5e9",
+            opacity: 0.85,
+            trigger: { kind: "scene-load" }
+          },
+          {
+            id: "map-preset-speed",
+            kind: "data-mapping",
+            propertyKey: "flowRate",
+            property: "flow-speed",
+            flowMotionId: "uv-preset",
+            inputMin: -100,
+            inputMax: 100,
+            outputMin: -4,
+            outputMax: 4,
+            clamp: true
+          },
+          {
+            id: "map-preset-color",
+            kind: "data-mapping",
+            propertyKey: "temperature",
+            property: "flow-color",
+            flowMotionId: "uv-preset",
+            colorRules: [{ operator: "gte", value: 80, color: "#ef4444" }]
+          }
+        ]
+      }).ok).toBe(true);
+
+      expect(author.dispatch({
+        type: "set-node-motions",
+        nodeId: "tex-pipe",
+        motions: [
+          {
+            id: "uv-tex",
+            kind: "uv-motion",
+            source: "texture",
+            preset: "water",
+            textureSlot: "map",
+            axis: "u",
+            direction: "forward",
+            speed: 0.5,
+            repeatAlong: 1,
+            repeatAcross: 1,
+            color: "#0ea5e9",
+            opacity: 0.85,
+            trigger: { kind: "scene-load" }
+          },
+          {
+            id: "map-tex-speed",
+            kind: "data-mapping",
+            propertyKey: "flowRate",
+            property: "flow-speed",
+            flowMotionId: "uv-tex",
+            inputMin: -100,
+            inputMax: 100,
+            outputMin: -4,
+            outputMax: 4,
+            clamp: true
+          },
+          {
+            id: "map-tex-color",
+            kind: "data-mapping",
+            propertyKey: "temperature",
+            property: "flow-color",
+            flowMotionId: "uv-tex",
+            colorRules: [{ operator: "gte", value: 80, color: "#ef4444" }]
+          }
+        ]
+      }).ok).toBe(true);
+
+      const exported = author.exportProject();
+      expect(exported.ok).toBe(true);
+      const packageBytes = exported.packageBytes!;
+      author.dispose();
+
+      for (const [framework, locale] of [["react", "en"], ["vue", "zh-CN"]] as const) {
+        telemetry = { flowRate: 25, temperature: 30 };
+        installStyles(
+          `ek-browser-${framework}-styles`,
+          framework === "react"
+            ? [ReactWorkbenchStyles, ReactInspectorStyles]
+            : [VueWorkbenchStyles, VueInspectorStyles]
+        );
+        const reopened = createEditor({ executor: createExecutor() });
+        expect(reopened.importProject(packageBytes).ok, `${framework} import .ek3d`).toBe(true);
+        const mounted = await mountFrameworkHost(framework, reopened, locale);
+        cleanup = mounted.cleanup;
+        const runtime = reopened.getRuntime()!;
+        const canvas = mounted.host.querySelector("canvas")!;
+        expect(canvas.getContext("webgl2") ?? canvas.getContext("webgl"), `${framework} WebGL context`).toBeTruthy();
+
+        await waitForCondition(
+          () => runtime.getNodeMotionPreviewState?.("preset-pipe", 0) === "ready" &&
+            runtime.getNodeMotionPreviewState?.("tex-pipe", 0) === "ready",
+          `${framework} UV pipes ready`
+        );
+
+        // Verify Inspector displays localized applicability warning on tex-pipe flow-color card
+        await clickTreeItem(mounted.host, "TexPipe");
+        await clickByText(mounted.host, locale === "en" ? "Motion" : "动效");
+        const expectedTexColorHint = locale === "en"
+          ? "Color overrides are ignored in Node texture mode"
+          : "目标处于「节点自身贴图」模式时将忽略颜色覆盖";
+        await waitForCondition(
+          () => Boolean(mounted.host.textContent?.includes(expectedTexColorHint)),
+          `${framework} tex-pipe flow-color applicability hint visible`
+        );
+
+        const findUvOverlays = () => {
+          const overlays: Mesh[] = [];
+          runtime.scene.traverse((obj) => {
+            if ((obj as Mesh).isMesh && obj.userData.runtimeMotionEffect === "uv-motion") {
+              overlays.push(obj as Mesh);
+            }
+          });
+          return overlays;
+        };
+
+        const texMesh = findFirstMesh(runtime.getNodeTarget("tex-pipe")!)!;
+        const authoredTexMat = texMesh.material as MeshStandardMaterial;
+        const authoredColorHex = authoredTexMat.color.getHexString();
+
+        // Enter presentation mode
+        await clickByText(mounted.host, locale === "en" ? "Presentation mode" : "展示模式");
+        await waitForCondition(() => Boolean(runtime.isPresentationMode?.()), `${framework} presentation entered`);
+        await waitForCondition(() => findUvOverlays().length === 1, `${framework} preset UV overlay mounted`);
+        await waitForCondition(() => (texMesh.material as MeshStandardMaterial) !== authoredTexMat, `${framework} tex UV cloned`);
+
+        const presetOverlay = findUvOverlays()[0]!;
+        const presetMat = presetOverlay.material as { uniforms: Record<string, { value: unknown }> };
+        const readHex = () => (presetMat.uniforms.uColor!.value as { getHexString(): string }).getHexString();
+        const readPhase = () => presetMat.uniforms.uPhase!.value as number;
+        const readTexOffset = () => (texMesh.material as MeshStandardMaterial).map!.offset.x;
+
+        // 1. Positive speed (+1.0) & base color (#0ea5e9)
+        await waitForCondition(() => readHex() === "0ea5e9" && presetMat.uniforms.uFlowDir!.value === 1, `${framework} initial preset flow`);
+        const pPos0 = readPhase();
+        await waitForCondition(() => {
+          const forwardDelta = (readPhase() - pPos0 + 1) % 1;
+          return forwardDelta > 0.02 && forwardDelta < 0.5;
+        }, `${framework} preset positive phase advances`);
+
+        // 2. Zero speed (0) -> both freeze in place while preset overlay remains VISIBLE
+        telemetry = { flowRate: 0, temperature: 30 };
+        await reopened.getDataService!().refreshPreview();
+        await waitFrames(2);
+        const pZero = readPhase();
+        const tZero = readTexOffset();
+        await waitFrames(6);
+        expect(presetOverlay.visible, `${framework} preset overlay stays visible at speed 0`).toBe(true);
+        expect(readPhase(), `${framework} preset phase frozen at speed 0`).toBeCloseTo(pZero, 4);
+        expect(readTexOffset(), `${framework} tex offset frozen at speed 0`).toBeCloseTo(tZero, 4);
+
+        // 3. Negative speed (-2.0) + alarm (90 -> #ef4444) -> both reverse smoothly, preset arrow flips & turns red, tex color untouched
+        telemetry = { flowRate: -50, temperature: 90 };
+        await reopened.getDataService!().refreshPreview();
+        await waitForCondition(
+          () => presetMat.uniforms.uFlowDir!.value === -1 && readHex() === "ef4444",
+          `${framework} negative speed flip and alarm color`
+        );
+        const pNeg0 = readPhase();
+        const tNeg0 = readTexOffset();
+        await waitForCondition(() => {
+          const presetReverseDelta = (pNeg0 - readPhase() + 1) % 1;
+          const texReverseOffsetDelta = (readTexOffset() - tNeg0 + 1) % 1;
+          return presetReverseDelta > 0.02 && presetReverseDelta < 0.5 &&
+            texReverseOffsetDelta > 0.02 && texReverseOffsetDelta < 0.5;
+        }, `${framework} both preset and texture UV reverse smoothly`);
+        expect((texMesh.material as MeshStandardMaterial).color.getHexString(), `${framework} tex color protected from flow-color`).toBe(authoredColorHex);
+
+        // 4. Stop data preview -> restores base speed (0.5 forward, uFlowDir = +1) & base color (#0ea5e9)
+        reopened.getDataService!().stopPreview();
+        await waitForCondition(
+          () => readHex() === "0ea5e9" && presetMat.uniforms.uFlowDir!.value === 1,
+          `${framework} stopPreview restores base color and direction`
+        );
+
+        // 5. Exit presentation -> clean restore
+        await clickByText(mounted.host, locale === "en" ? "Exit presentation" : "退出展示");
+        await waitForCondition(() => !runtime.isPresentationMode?.(), `${framework} presentation exited`);
+        expect(findUvOverlays()).toHaveLength(0);
+        expect(texMesh.material).toBe(authoredTexMat);
+
+        mounted.cleanup();
+        cleanup = null;
+        document.body.innerHTML = "";
+      }
+
+      const webglErrors = consoleErrors.filter((line) =>
+        /webgl|shader|gl_invalid|program/i.test(line)
+      );
+      expect(webglErrors, `Expected zero WebGL shader/program errors, got: ${webglErrors.join("\n")}`).toEqual([]);
+    } finally {
+      errorSpy.mockRestore();
+    }
+  }, 60000);
 });
 
 async function mountFrameworkHost(

@@ -16,7 +16,8 @@ import {
   verifyWorkbenchScanLightAndFlow,
   verifyWorkbenchMaterialSlotUvMotion,
   verifyWorkbenchNodeTextureUvMotion,
-  verifyWorkbenchUvMotion
+  verifyWorkbenchUvMotion,
+  verifyWorkbenchUvRealtimeDataMapping
 } from "../../test/workbench-node-motion";
 import { EditorWorkbench } from "../src/components/EditorWorkbench";
 import { selectInspectorOption } from "./support/inspector-controls";
@@ -142,6 +143,14 @@ it("authors node-texture UV motion with shared-texture isolation, pause/resume, 
 
 it("authors material-slot scoped UV motions with parallel multi-slot playback, overlap handoff, and remap diagnostics in the React Workbench", async () => {
   await verifyWorkbenchMaterialSlotUvMotion(
+    "en",
+    (props, host) => render(<EditorWorkbench {...props} />, { container: host }),
+    (trigger, value) => selectInspectorOption(trigger, value)
+  );
+}, 20_000);
+
+it("links UV motions to flow-speed and flow-color real-time mappings with zero freeze, negative reversal, and texture-mode color protection in the React Workbench", async () => {
+  await verifyWorkbenchUvRealtimeDataMapping(
     "en",
     (props, host) => render(<EditorWorkbench {...props} />, { container: host }),
     (trigger, value) => selectInspectorOption(trigger, value)

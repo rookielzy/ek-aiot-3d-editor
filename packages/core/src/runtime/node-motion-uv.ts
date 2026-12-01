@@ -23,6 +23,7 @@ import {
   type UvMotion
 } from "../snapshot/node-motion";
 import type { SceneSnapshot } from "../snapshot/types";
+import type { FlowIndicatorLiveOverrides } from "./node-motion-flow";
 import { resolveMaterialSlotTarget } from "./material-slot-resolver";
 import {
   getMaterialTextureSlot,
@@ -118,6 +119,16 @@ export interface UvMotionTargetInspection {
   readonly targets: readonly UvMotionMeshTarget[];
 }
 
+export type UvMotionLiveOverrides = FlowIndicatorLiveOverrides;
+
+function normalizeOverrideSpeed(speed: number | null | undefined): number | null {
+  return typeof speed === "number" && Number.isFinite(speed) ? speed : null;
+}
+
+function normalizeOverrideColor(color: string | null | undefined): string | null {
+  return typeof color === "string" && color.length > 0 ? color : null;
+}
+
 export interface ActivePresetUvMotionTrack {
   readonly source: "preset";
   readonly nodeId: string;
@@ -129,6 +140,11 @@ export interface ActivePresetUvMotionTrack {
   readonly hiddenMaterial?: Material;
   readonly overlays: readonly { source: Mesh; overlay: Mesh }[];
   phase: number;
+  overrideSpeed: number | null;
+  overrideColor: string | null;
+  effectiveSpeed: number;
+  effectiveColor: string;
+  flowDir: number;
 }
 
 export interface ActiveTextureUvMotionTrack {
@@ -142,6 +158,8 @@ export interface ActiveTextureUvMotionTrack {
   bindings: ClonedMaterialTextureBinding[];
   phase: number;
   paused: boolean;
+  overrideSpeed: number | null;
+  effectiveSpeed: number;
 }
 
 export type ActiveUvMotionTrack = ActivePresetUvMotionTrack | ActiveTextureUvMotionTrack;
@@ -156,8 +174,15 @@ function uvAxisIndex(axis: NodeMotionUvAxis): number {
   return axis === "u" ? 0 : 1;
 }
 
-function resolveUvFlowDirection(direction: NodeMotionUvDirection): number {
-  return direction === "reverse" ? -1 : 1;
+function resolveUvFlowDirection(
+  speed: number,
+  direction: NodeMotionUvDirection,
+  currentFlowDir?: number
+): number {
+  const baseSign = direction === "reverse" ? -1 : 1;
+  if (speed < 0) return -baseSign;
+  if (speed > 0) return baseSign;
+  return currentFlowDir ?? baseSign;
 }
 
 function meshHasVertexUvs(mesh: Mesh): boolean {
@@ -284,11 +309,18 @@ export class NodeMotionUvController {
     motionIndex: number,
     root: Object3D,
     motion: UvMotion,
-    options?: { initialPhase?: number; snapshot?: SceneSnapshot | null }
+    options?: {
+      initialPhase?: number;
+      snapshot?: SceneSnapshot | null;
+      overrides?: UvMotionLiveOverrides;
+    }
   ): ActiveUvMotionTrack | null {
     const snapshot = options?.snapshot ?? null;
     const inspection = this.inspectTarget(nodeId, root, motion, snapshot);
     if (inspection.status !== "ready" || inspection.targets.length === 0) return null;
+
+    const overrideSpeed = normalizeOverrideSpeed(options?.overrides?.speed);
+    const effectiveSpeed = overrideSpeed ?? motion.speed;
 
     if (motion.source === "texture") {
       const textureSlot = resolveNodeMotionUvTextureSlot(motion);
@@ -304,23 +336,30 @@ export class NodeMotionUvController {
         snapshot,
         bindings,
         phase: wrapUvMotionPhase(options?.initialPhase ?? 0),
-        paused: false
+        paused: false,
+        overrideSpeed,
+        effectiveSpeed
       };
       configureTextureTrackBindings(track);
       this.#tracks.add(track);
       return track;
     }
 
+    const overrideColor = normalizeOverrideColor(options?.overrides?.color);
+    const effectiveColor = overrideColor ?? motion.color;
+    const flowDir = resolveUvFlowDirection(effectiveSpeed, motion.direction);
+    const initialPhase = wrapUvMotionPhase(options?.initialPhase ?? 0);
+
     const material = new ShaderMaterial({
       vertexShader: UV_MOTION_VERTEX_SHADER,
       fragmentShader: UV_MOTION_FRAGMENT_SHADER,
       uniforms: {
-        uColor: { value: new Color(motion.color) },
+        uColor: { value: new Color(effectiveColor) },
         uOpacity: { value: motion.opacity },
-        uPhase: { value: 0 },
+        uPhase: { value: initialPhase },
         uRepeatAlong: { value: motion.repeatAlong },
         uRepeatAcross: { value: motion.repeatAcross },
-        uFlowDir: { value: resolveUvFlowDirection(motion.direction) },
+        uFlowDir: { value: flowDir },
         uAxisMode: { value: uvAxisIndex(motion.axis) },
         uPreset: { value: uvPresetIndex(motion.preset) }
       },
@@ -395,21 +434,47 @@ export class NodeMotionUvController {
       material,
       ...(hiddenMaterial ? { hiddenMaterial } : {}),
       overlays,
-      phase: 0
+      phase: initialPhase,
+      overrideSpeed,
+      overrideColor,
+      effectiveSpeed,
+      effectiveColor,
+      flowDir
     };
     this.#tracks.add(track);
     return track;
   }
 
+  updateOverrides(track: ActiveUvMotionTrack, overrides: UvMotionLiveOverrides): void {
+    if (overrides.speed !== undefined) {
+      track.overrideSpeed = normalizeOverrideSpeed(overrides.speed);
+      track.effectiveSpeed = track.overrideSpeed ?? track.motion.speed;
+    }
+    if (track.source === "preset") {
+      if (overrides.color !== undefined) {
+        track.overrideColor = normalizeOverrideColor(overrides.color);
+        track.effectiveColor = track.overrideColor ?? track.motion.color;
+        (track.material.uniforms.uColor!.value as Color).set(track.effectiveColor);
+      }
+      track.flowDir = resolveUvFlowDirection(
+        track.effectiveSpeed,
+        track.motion.direction,
+        track.overrideSpeed === null ? undefined : track.flowDir
+      );
+      track.material.uniforms.uFlowDir!.value = track.flowDir;
+    }
+  }
+
   applyTrack(track: ActiveUvMotionTrack, dtSeconds: number): boolean {
     if (track.source === "texture" && track.paused) return false;
-    const delta = evaluateUvMotionPhaseDelta(dtSeconds, track.motion.speed, track.motion.direction);
+    const delta = evaluateUvMotionPhaseDelta(dtSeconds, track.effectiveSpeed, track.motion.direction);
     track.phase = wrapUvMotionPhase(track.phase + delta);
     if (track.source === "texture") {
       applyTextureTrackOffset(track);
       return true;
     }
     track.material.uniforms.uPhase!.value = track.phase;
+    track.material.uniforms.uFlowDir!.value = track.flowDir;
     track.root.updateWorldMatrix(true, true);
     for (const entry of track.overlays) {
       entry.overlay.visible = isHierarchyVisible(entry.source);

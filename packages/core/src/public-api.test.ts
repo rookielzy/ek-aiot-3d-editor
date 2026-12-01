@@ -95,6 +95,7 @@ import {
   getNodeMotionPropertyChannel,
   getNodeMotions,
   inspectNodeMotionDataConfig,
+  isNodeMotionFlowColorTargetTextureOnly,
   isNodeMotionUvMaterialSlotMissing,
   isNodeMotionUvMaterialSlotResolvedInSnapshot,
   isUvMotion,
@@ -118,6 +119,7 @@ import {
   resolveNodeMotionUvTextureSlot,
   resolveNodeUvMaterialSlot,
   supportsNodeScaleMotion,
+  supportsNodeMotionFlowColorTarget,
   supportsNodeUvMotion,
   wrapUvMotionPhase,
   type ActiveNodeMotionPreviewRef,
@@ -131,6 +133,7 @@ import {
   type NodeMotionPlayback,
   type NodeMotionScaleOrigin,
   type NodeMotionTrigger,
+  type NodeMotionFlowTargetMotion,
   type NodeMotionUvAction,
   type NodeMotionUvAxis,
   type NodeMotionUvDirection,
@@ -919,6 +922,10 @@ describe("core public API", () => {
     expect(NODE_MOTION_UV_DIRECTIONS).toContain(uvDirection);
     expect(NODE_MOTION_UV_ACTIONS).toContain(uvAction);
     expect(isUvMotion(uvMotion)).toBe(true);
+    const flowTarget: NodeMotionFlowTargetMotion = uvMotion;
+    expect(supportsNodeMotionFlowColorTarget(flowTarget)).toBe(true);
+    expect(supportsNodeMotionFlowColorTarget(textureUvMotion)).toBe(false);
+    expect(isNodeMotionFlowColorTargetTextureOnly(createEmptySnapshot("scene-a"), "missing", undefined)).toBe(false);
     expect(supportsNodeUvMotion(objectNode)).toBe(true);
     expect(getNodeMotionPropertyChannel(uvMotion)).toBe("uv-motion");
     expect(wrapUvMotionPhase(evaluateUvMotionPhaseDelta(0.5, 2, "forward"))).toBe(0);

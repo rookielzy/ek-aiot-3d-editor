@@ -11,6 +11,7 @@ import {
   resolveNodeMotionFlowTarget,
   resolveNodeMotionPathTarget,
   supportsNodeMotion,
+  supportsNodeMotionFlowColorTarget,
   type NodeMotionAxis,
   type NodeMotionDataConditionTrigger,
   type NodeMotionDataMappingProperty,
@@ -171,8 +172,11 @@ export class CoreNodeMotionDataController {
             ? readMotionField(snapshot, dataState, node.id, motion.sourceNodeId, motion.propertyKey)
             : null;
           if (motion.property === "flow-color") {
-            const target = resolveNodeMotionFlowTarget(node, motion.flowMotionId);
-            const colorValue = reading?.ok ? evaluateNodeMotionFlowColorMapping(motion, reading.value) : null;
+            const target = resolveNodeMotionFlowTarget(node, motion.flowMotionId, "flow-color");
+            const colorAllowed = Boolean(target && supportsNodeMotionFlowColorTarget(target.motion));
+            const colorValue = reading?.ok && colorAllowed
+              ? evaluateNodeMotionFlowColorMapping(motion, reading.value)
+              : null;
             assignments.push({
               nodeId: node.id,
               motionIndex,
@@ -180,7 +184,7 @@ export class CoreNodeMotionDataController {
               ...(target?.motion.id !== undefined ? { flowMotionId: target.motion.id } : {}),
               flowMotionIndex: target?.motionIndex ?? null,
               value: null,
-              colorValue: target ? colorValue : null
+              colorValue
             });
             continue;
           }
@@ -188,7 +192,7 @@ export class CoreNodeMotionDataController {
             ? evaluateNodeMotionDataMapping(motion, reading.value)
             : null;
           if (motion.property === "flow-speed") {
-            const target = resolveNodeMotionFlowTarget(node, motion.flowMotionId);
+            const target = resolveNodeMotionFlowTarget(node, motion.flowMotionId, "flow-speed");
             assignments.push({
               nodeId: node.id,
               motionIndex,

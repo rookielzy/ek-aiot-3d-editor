@@ -219,6 +219,9 @@
         <p v-if="item.flowMissing" class="ek-inspector-warning" role="status">
           {{ i18n.t("inspector.motion.flow-missing") }}
         </p>
+        <p v-if="item.flowColorTextureOnly" class="ek-inspector-warning" role="status">
+          {{ i18n.t("inspector.motion.flow-color-texture-unsupported") }}
+        </p>
         <p v-if="item.targetMissing" class="ek-inspector-warning" role="status">
           {{ i18n.t("inspector.motion.target-missing") }}
         </p>
@@ -257,7 +260,7 @@
 <script setup lang="ts">
 import { computed, ref, useId, watch } from "vue";
 import {
-  addExplodeMotionPart, addFlowColorMappingRule, addPathMotionWaypoint, buildExplodePartOptions, buildNodeMotionFields, createNodeMotionForNode, getAvailableGlbAnimationClips, getAvailableNodeMotionKindActions, getExplodePartCandidates, getExplodePartStatusForInspector, getFlowColorRuleOperators, getFlowColorRuleValueKind, getNodeMotionDataProblemKey, getNodeMotionFieldProblemKey, getNodeMotionPreviewStatusKey, getNodeMotions, getNodeMotionTitleKey, isExplodePartStatusBroken, isNodeMotionCameraViewMissing, isNodeMotionClipMissing, isNodeMotionExplodePartsMissing, isNodeMotionFlowMissing, isNodeMotionPathMissing, isNodeMotionTargetMissing, isNodeMotionTriggerTargetMissing, isNodeMotionUvMaterialSlotMissing, removeExplodeMotionPart, removeFlowColorMappingRule, removePathMotionWaypoint, resolveNodeMotionPreviewStates, updateExplodeMotionPartDirection, updateExplodeMotionPartDistance, updateExplodeMotionPartNode, updateFlowColorMappingRuleField, updateNodeMotionField, updatePathMotionWaypoint,
+  addExplodeMotionPart, addFlowColorMappingRule, addPathMotionWaypoint, buildExplodePartOptions, buildNodeMotionFields, createNodeMotionForNode, getAvailableGlbAnimationClips, getAvailableNodeMotionKindActions, getExplodePartCandidates, getExplodePartStatusForInspector, getFlowColorRuleOperators, getFlowColorRuleValueKind, getNodeMotionDataProblemKey, getNodeMotionFieldProblemKey, getNodeMotionPreviewStatusKey, getNodeMotions, getNodeMotionTitleKey, isExplodePartStatusBroken, isNodeMotionCameraViewMissing, isNodeMotionClipMissing, isNodeMotionExplodePartsMissing, isNodeMotionFlowColorTargetTextureOnly, isNodeMotionFlowMissing, isNodeMotionPathMissing, isNodeMotionTargetMissing, isNodeMotionTriggerTargetMissing, isNodeMotionUvMaterialSlotMissing, removeExplodeMotionPart, removeFlowColorMappingRule, removePathMotionWaypoint, resolveNodeMotionPreviewStates, updateExplodeMotionPartDirection, updateExplodeMotionPartDistance, updateExplodeMotionPartNode, updateFlowColorMappingRuleField, updateNodeMotionField, updatePathMotionWaypoint,
   type Editor, type EditorRuntime, type FlowColorDataMappingMotion, type NodeMotion, type NodeMotionFieldId, type NodeMotionKind, type NodeMotionPreviewState, type SceneSnapshot
 } from "@ek-aiot/3d-editor-core";
 import InspectorColorInput from "./InspectorColorInput.vue";
@@ -307,6 +310,7 @@ const items = computed(() => {
     const { itemState, itemPlaying } = previewItems[index]!;
     const pathMissing = isNodeMotionPathMissing(props.snapshot, props.nodeId, motion);
     const flowMissing = isNodeMotionFlowMissing(props.snapshot, props.nodeId, motion);
+    const flowColorTextureOnly = isNodeMotionFlowColorTargetTextureOnly(props.snapshot, props.nodeId, motion);
     const targetMissing = isNodeMotionTargetMissing(props.snapshot, props.nodeId, motion);
     const clipMissing = isNodeMotionClipMissing(props.snapshot, props.nodeId, motion, props.runtime);
     const partsMissing = isNodeMotionExplodePartsMissing(props.snapshot, motion, props.runtime);
@@ -354,6 +358,7 @@ const items = computed(() => {
       triggerTargetMissing: isNodeMotionTriggerTargetMissing(props.snapshot, motion),
       pathMissing,
       flowMissing,
+      flowColorTextureOnly,
       targetMissing,
       clipMissing,
       partsMissing,
@@ -362,7 +367,7 @@ const items = computed(() => {
       explodeParts,
       flowColorRules,
       canAddExplodePart,
-      previewStatusKey: getNodeMotionPreviewStatusKey(currentPlaying, itemState, { pathMissing, flowMissing, targetMissing, clipMissing, partsMissing, cameraMissing, uvMaterialSlotMissing }),
+      previewStatusKey: getNodeMotionPreviewStatusKey(currentPlaying, itemState, { pathMissing, flowMissing, flowColorTextureOnly, targetMissing, clipMissing, partsMissing, cameraMissing, uvMaterialSlotMissing }),
       dataProblemKey: getNodeMotionDataProblemKey(props.snapshot, props.nodeId, motion),
       fields: buildNodeMotionFields(motion, currentPlaying ? "playing" : itemState, {
         snapshot: props.snapshot,

@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { BoxGeometry, ClampToEdgeWrapping, Color, Group, Mesh, MeshBasicMaterial, MeshStandardMaterial, Points, RepeatWrapping, Texture, Vector3 } from "three";
 import { GLTFLoader } from "three/examples/jsm/loaders/GLTFLoader.js";
-import { AssetResolverBridge, attachGlbImportManifestMetadata, buildDataConfigProblems, buildNodeMotionFields, buildSaveDataConnectionCommand, buildSaveDataObjectBindingCommand, buildSaveDataQueryCommand, buildWorkbenchModel, computeExplodePartOffset, computePathMotionLength, createDefaultDataQueryUpdatePolicy, createDefaultParticleMotion, createDefaultUvMotion, createEditor, createGlbImportManifest, createNodeClipboardPayload, createNodeMotionForNode, DEFAULT_CAMERA_TRANSITION_MOTION, DEFAULT_DATA_MAPPING_MOTION, DEFAULT_EXPLODE_MOTION, DEFAULT_FLOW_INDICATOR_MOTION, DEFAULT_FOLLOW_MOTION, DEFAULT_GLB_CLIP_MOTION, DEFAULT_LOOK_AT_MOTION, DEFAULT_PARTICLE_MOTION, DEFAULT_PATH_MOTION, DEFAULT_SCALE_MOTION, DEFAULT_SCAN_LIGHT_MOTION, DEFAULT_UV_MOTION, doNodeMotionPropertyChannelsOverlap, evaluateExplodeFrame, evaluateFlowIndicatorPhaseDelta, evaluateGlbClipFrame, evaluateNodeMotionDataCondition, evaluateNodeMotionDataMapping, evaluateNodeMotionFlowColorMapping, evaluatePathMotionSample, evaluateScanLightBandCenter, evaluateUvMotionPhaseDelta, getGlbAnimationClipsFromSnapshot, getNodeAvailableMaterialSlots, getNodeMotionPropertyChannel, getNodeMotionPropertyChannels, getNodeMotions, getTimelineActionNodeMotionCandidates, isCameraTransitionMotion, isNodeMotionCameraViewResolved, isNodeMotionClipMissing, isNodeMotionClipResolvedInSnapshot, isNodeMotionExplodePartResolved, isNodeMotionFlowMissing, isNodeMotionFollowTargetResolved, isNodeMotionTargetMissing, isNodeMotionTriggerTargetMissing, isNodeMotionUvMaterialSlotMissing, isNodeMotionUvMaterialSlotResolvedInSnapshot, isUvMotion, NODE_MOTION_DATA_MAPPING_PROPERTIES, NODE_MOTION_DATA_OPERATORS, NODE_MOTION_EASINGS, NODE_MOTION_EXPLODE_ACTIONS, NODE_MOTION_FLOW_DIRECTIONS, NODE_MOTION_FLOW_SHAPES, NODE_MOTION_FOLLOW_AXES, NODE_MOTION_KINDS, NODE_MOTION_LOOK_AT_AXES, NODE_MOTION_PARTICLE_ACTIONS, NODE_MOTION_PARTICLE_MAX_COUNT, NODE_MOTION_PARTICLE_PRESETS, NODE_MOTION_PATH_FORWARD_AXES, NODE_MOTION_PATH_TIMING_MODES, NODE_MOTION_SCALE_ORIGINS, NODE_MOTION_SCAN_DIRECTIONS, NODE_MOTION_TRIGGER_KINDS, NODE_MOTION_UV_ACTIONS, NODE_MOTION_UV_AXES, NODE_MOTION_UV_DIRECTIONS, NODE_MOTION_UV_PRESETS, NODE_MOTION_UV_SOURCES, NODE_MOTION_UV_TEXTURE_SLOTS, planGlbImportRemap, resolveGlbAnimationClip, resolveNodeMotionCameraView, resolveNodeMotionFlowTarget, resolveNodeMotionParticleAction, resolveNodeMotionPathTarget, resolveNodeMotionTrigger, resolveNodeMotionUvAction, resolveNodeMotionUvTextureSlot, resolvePathMotionDurationSeconds, resolveTimelineNodeMotionAction, supportsNodeExplodeMotion, supportsNodeFlowIndicatorMotion, supportsNodeGlbClipMotion, supportsNodeParticleMotion, supportsNodeScaleMotion, supportsNodeScanLightMotion, supportsNodeUvMotion, updateNodeMotionField, validateSceneSnapshot, wrapUvMotionPhase, type CameraTransitionMotion, type DataMappingMotion, type DataRequestExecutor, type DataResponseDescriptor, type Editor, type ExplodeMotion, type FlowColorDataMappingMotion, type FlowIndicatorMotion, type FollowMotion, type GlbClipMotion, type LookAtMotion, type NodeMotion, type NodeMotionDataConditionTrigger, type NodeMotionUvTextureSlot, type ParticleMotion, type PathMotion, type ScaleMotion, type ScanLightMotion, type SceneImportedGlbNode, type UvMotion } from "../index";
+import { AssetResolverBridge, attachGlbImportManifestMetadata, buildDataConfigProblems, buildNodeMotionFields, buildSaveDataConnectionCommand, buildSaveDataObjectBindingCommand, buildSaveDataQueryCommand, buildWorkbenchModel, computeExplodePartOffset, computePathMotionLength, createDefaultDataQueryUpdatePolicy, createDefaultParticleMotion, createDefaultUvMotion, createEditor, createGlbImportManifest, createNodeClipboardPayload, createNodeMotionForNode, DEFAULT_CAMERA_TRANSITION_MOTION, DEFAULT_DATA_MAPPING_MOTION, DEFAULT_EXPLODE_MOTION, DEFAULT_FLOW_INDICATOR_MOTION, DEFAULT_FOLLOW_MOTION, DEFAULT_GLB_CLIP_MOTION, DEFAULT_LOOK_AT_MOTION, DEFAULT_PARTICLE_MOTION, DEFAULT_PATH_MOTION, DEFAULT_SCALE_MOTION, DEFAULT_SCAN_LIGHT_MOTION, DEFAULT_UV_MOTION, doNodeMotionPropertyChannelsOverlap, evaluateExplodeFrame, evaluateFlowIndicatorPhaseDelta, evaluateGlbClipFrame, evaluateNodeMotionDataCondition, evaluateNodeMotionDataMapping, evaluateNodeMotionFlowColorMapping, evaluatePathMotionSample, evaluateScanLightBandCenter, evaluateUvMotionPhaseDelta, getGlbAnimationClipsFromSnapshot, getNodeAvailableMaterialSlots, getNodeMotionPropertyChannel, getNodeMotionPropertyChannels, getNodeMotions, getNodeMotionPreviewStatusKey, getTimelineActionNodeMotionCandidates, isCameraTransitionMotion, isNodeMotionCameraViewResolved, isNodeMotionClipMissing, isNodeMotionClipResolvedInSnapshot, isNodeMotionExplodePartResolved, isNodeMotionFlowColorTargetTextureOnly, isNodeMotionFlowMissing, isNodeMotionFollowTargetResolved, isNodeMotionTargetMissing, isNodeMotionTriggerTargetMissing, isNodeMotionUvMaterialSlotMissing, isNodeMotionUvMaterialSlotResolvedInSnapshot, isUvMotion, NODE_MOTION_DATA_MAPPING_PROPERTIES, NODE_MOTION_DATA_OPERATORS, NODE_MOTION_EASINGS, NODE_MOTION_EXPLODE_ACTIONS, NODE_MOTION_FLOW_DIRECTIONS, NODE_MOTION_FLOW_SHAPES, NODE_MOTION_FOLLOW_AXES, NODE_MOTION_KINDS, NODE_MOTION_LOOK_AT_AXES, NODE_MOTION_PARTICLE_ACTIONS, NODE_MOTION_PARTICLE_MAX_COUNT, NODE_MOTION_PARTICLE_PRESETS, NODE_MOTION_PATH_FORWARD_AXES, NODE_MOTION_PATH_TIMING_MODES, NODE_MOTION_SCALE_ORIGINS, NODE_MOTION_SCAN_DIRECTIONS, NODE_MOTION_TRIGGER_KINDS, NODE_MOTION_UV_ACTIONS, NODE_MOTION_UV_AXES, NODE_MOTION_UV_DIRECTIONS, NODE_MOTION_UV_PRESETS, NODE_MOTION_UV_SOURCES, NODE_MOTION_UV_TEXTURE_SLOTS, planGlbImportRemap, resolveGlbAnimationClip, resolveNodeMotionCameraView, resolveNodeMotionFlowTarget, resolveNodeMotionParticleAction, resolveNodeMotionPathTarget, resolveNodeMotionTrigger, resolveNodeMotionUvAction, resolveNodeMotionUvTextureSlot, resolvePathMotionDurationSeconds, resolveTimelineNodeMotionAction, supportsNodeExplodeMotion, supportsNodeFlowIndicatorMotion, supportsNodeGlbClipMotion, supportsNodeParticleMotion, supportsNodeScaleMotion, supportsNodeScanLightMotion, supportsNodeUvMotion, updateNodeMotionField, validateSceneSnapshot, wrapUvMotionPhase, type CameraTransitionMotion, type DataMappingMotion, type DataRequestExecutor, type DataResponseDescriptor, type Editor, type ExplodeMotion, type FlowColorDataMappingMotion, type FlowIndicatorMotion, type FollowMotion, type GlbClipMotion, type LookAtMotion, type NodeMotion, type NodeMotionDataConditionTrigger, type NodeMotionUvTextureSlot, type ParticleMotion, type PathMotion, type ScaleMotion, type ScanLightMotion, type SceneImportedGlbNode, type UvMotion } from "../index";
 
 describe("node motion authoring", () => {
   it("commits, validates, copies, removes, and restores motion through Editor", () => {
@@ -9910,6 +9910,866 @@ describe("uv motions", () => {
       expect(runtime.getProblems().filter((p) => p.code === "motion-uv-material-slot-unresolved")).toEqual([]);
       expect(runtime.startNodeMotionPreview?.("pipe", 0)).toBe(true);
       runtime.stopNodeMotionPreview?.();
+    } finally {
+      editor.dispose();
+    }
+  });
+
+  it("drives preset UV motion speed (positive, zero freeze visible, negative reversal) and color rules via live flow-speed/flow-color mappings, restores base on stop/error, and .ek3d round-trips", async () => {
+    const pipeGlb = createUvMeshBoxGlb("PipeBody", [3, 0.8, 0.8]);
+    let telemetry: { flowRate: number; temperature: number } = { flowRate: 25, temperature: 30 };
+    let responseStatus = 200;
+    const executor: DataRequestExecutor = async () => ({
+      ok: responseStatus === 200,
+      status: responseStatus,
+      contentType: "application/json",
+      body: responseStatus === 200
+        ? JSON.stringify({ deviceId: "pipe-uv-01", ...telemetry })
+        : JSON.stringify({ error: "offline" })
+    } as DataResponseDescriptor);
+
+    const editor = createEditor({
+      executor,
+      credentials: [{ ref: "cred-1", label: "API", available: true }]
+    });
+    const harness = createMotionRuntimeHarness(pipeGlb, "/pipe-uv.glb");
+    try {
+      expect(editor.dispatch({
+        type: "import-glb",
+        objectId: "pipe",
+        name: "Pipe",
+        asset: { id: "pipe-uv-glb", source: pipeGlb }
+      }).ok).toBe(true);
+      expect(editor.dispatch({ type: "select-node", nodeId: "pipe" }).ok).toBe(true);
+
+      const connCmd = buildSaveDataConnectionCommand(editor.getSnapshot(), {
+        id: "conn-uv",
+        name: "Pipe Telemetry",
+        baseUrl: "https://pipe-uv.example.com",
+        auth: { kind: "bearer", credentialRef: "cred-1" },
+        headers: {},
+        timeoutMs: 5000
+      });
+      expect(connCmd.ok && editor.dispatch(connCmd.command).ok).toBe(true);
+
+      const queryCmd = buildSaveDataQueryCommand(editor.getSnapshot(), {
+        id: "query-uv",
+        connectionId: "conn-uv",
+        name: "Pipe Flow",
+        method: "GET",
+        readOnly: true,
+        path: "/pipe",
+        headers: {},
+        parameters: [],
+        successCondition: null,
+        mapping: {
+          mode: "single",
+          root: [],
+          identity: { kind: "path", path: [{ kind: "key", key: "deviceId" }], valueType: "string" },
+          displayName: null,
+          properties: [
+            { key: "flowRate", label: "Flow rate", type: "number", nullable: false, unit: "m3/h", source: [{ kind: "key", key: "flowRate" }], transform: { kind: "raw" }, range: null, allowed: null },
+            { key: "temperature", label: "Temperature", type: "number", nullable: false, unit: "C", source: [{ kind: "key", key: "temperature" }], transform: { kind: "raw" }, range: null, allowed: null }
+          ],
+          observedAt: null,
+          sourceQuality: null
+        },
+        updatePolicy: createDefaultDataQueryUpdatePolicy()
+      });
+      expect(queryCmd.ok && editor.dispatch(queryCmd.command).ok).toBe(true);
+
+      const bindCmd = buildSaveDataObjectBindingCommand(editor.getSnapshot(), {
+        objectNodeId: "pipe",
+        queryId: "query-uv",
+        deviceId: "pipe-uv-01",
+        enabled: true,
+        parameterOverrides: {},
+        details: [{ key: "flowRate" }, { key: "temperature" }],
+        color: null
+      });
+      expect(bindCmd.ok && editor.dispatch(bindCmd.command).ok).toBe(true);
+
+      const uvPreset: UvMotion = {
+        id: "uv-1",
+        kind: "uv-motion",
+        source: "preset",
+        preset: "arrows",
+        axis: "u",
+        direction: "forward",
+        speed: 0.5,
+        repeatAlong: 4,
+        repeatAcross: 1,
+        color: "#0ea5e9",
+        opacity: 0.85,
+        trigger: { kind: "scene-load" }
+      };
+      // Maps flowRate [-100..100] -> [-4..4] cycles/s
+      const speedMapping: DataMappingMotion = {
+        id: "map-uv-speed",
+        kind: "data-mapping",
+        propertyKey: "flowRate",
+        property: "flow-speed",
+        flowMotionId: "uv-1",
+        inputMin: -100,
+        inputMax: 100,
+        outputMin: -4,
+        outputMax: 4,
+        clamp: true
+      };
+      const colorMapping: FlowColorDataMappingMotion = {
+        id: "map-uv-color",
+        kind: "data-mapping",
+        propertyKey: "temperature",
+        property: "flow-color",
+        flowMotionId: "uv-1",
+        colorRules: [
+          { operator: "gte", value: 80, color: "#ef4444" },
+          { operator: "gte", value: 50, color: "#f59e0b" }
+        ]
+      };
+      expect(editor.dispatch({
+        type: "set-node-motions",
+        nodeId: "pipe",
+        motions: [uvPreset, speedMapping, colorMapping]
+      }).ok).toBe(true);
+      expect(buildDataConfigProblems(editor.getSnapshot())).toEqual([]);
+
+      const runtime = harness.mount(editor);
+      await runtime.project();
+      expect(runtime.getNodeMotionPreviewState?.("pipe", 1)).toBe("ready");
+      expect(runtime.getNodeMotionPreviewState?.("pipe", 2)).toBe("ready");
+
+      const findUvOverlays = (rt: typeof runtime) => {
+        const overlays: Mesh[] = [];
+        rt.scene.traverse((obj) => {
+          if ((obj as Mesh).isMesh && obj.userData.runtimeMotionEffect === "uv-motion") {
+            overlays.push(obj as Mesh);
+          }
+        });
+        return overlays;
+      };
+
+      // 1. Edit-mode data preview drives preset UV overlay live and cleans up completely on stopPreview()
+      telemetry = { flowRate: 50, temperature: 85 }; // speed = +2.0, color = #ef4444
+      await editor.getDataService!().startPreview();
+      harness.frame(0);
+      const editDataOverlays = findUvOverlays(runtime);
+      expect(editDataOverlays).toHaveLength(1);
+      const editDataMat = editDataOverlays[0]!.material as { uniforms: Record<string, { value: unknown }> };
+      expect((editDataMat.uniforms.uColor!.value as Color).getHexString()).toBe("ef4444");
+      expect(editDataMat.uniforms.uFlowDir!.value).toBe(1);
+      const ep0 = editDataMat.uniforms.uPhase!.value as number;
+      harness.frame(100); // dt = 0.1s at speed 2.0 -> +0.2
+      expect((editDataMat.uniforms.uPhase!.value as number) - ep0).toBeCloseTo(0.2, 4);
+      editor.getDataService!().stopPreview();
+      expect(findUvOverlays(runtime)).toHaveLength(0);
+
+      // 2. Edit preview of flow-speed / flow-color mapping cards works and Preview All deduplicates to 1 overlay
+      expect(runtime.startNodeMotionPreview?.("pipe")).toBe(true);
+      harness.frame(0);
+      expect(findUvOverlays(runtime)).toHaveLength(1);
+      runtime.stopNodeMotionPreview?.();
+      expect(findUvOverlays(runtime)).toHaveLength(0);
+
+      // 3. Export .ek3d, reopen in fresh editor, verify presentation mode live positive/zero/negative speed & color rules
+      const exported = editor.exportProject();
+      expect(exported.ok).toBe(true);
+      expect(JSON.stringify(editor.serialize())).not.toContain("runtimeMotionEffect");
+
+      telemetry = { flowRate: 25, temperature: 30 }; // speed = +1.0, base color #0ea5e9
+      const reopened = createEditor({
+        executor,
+        credentials: [{ ref: "cred-1", label: "API", available: true }]
+      });
+      const harness2 = createMotionRuntimeHarness(pipeGlb, "/pipe-uv.glb");
+      try {
+        expect(reopened.importProject(exported.packageBytes!).ok).toBe(true);
+        const runtime2 = harness2.mount(reopened);
+        await runtime2.project();
+
+        runtime2.setPresentationMode?.(true);
+        await new Promise((resolve) => setTimeout(resolve, 20));
+        harness2.frame(0);
+        const overlays = findUvOverlays(runtime2);
+        expect(overlays).toHaveLength(1);
+        const mat = overlays[0]!.material as { uniforms: Record<string, { value: unknown }> };
+        expect(overlays[0]!.visible).toBe(true);
+        expect((mat.uniforms.uColor!.value as Color).getHexString()).toBe("0ea5e9");
+        expect(mat.uniforms.uFlowDir!.value).toBe(1);
+
+        // Positive speed = +1.0 cycles/s
+        const p0 = mat.uniforms.uPhase!.value as number;
+        harness2.frame(200); // dt = 0.2s -> +0.2
+        const p1 = mat.uniforms.uPhase!.value as number;
+        expect(p1 - p0).toBeCloseTo(0.2, 4);
+
+        // Zero speed = 0 -> phase freezes in place and overlay remains VISIBLE
+        telemetry = { flowRate: 0, temperature: 30 };
+        await reopened.getDataService!().refreshPreview();
+        harness2.frame(500);
+        expect(overlays[0]!.visible).toBe(true);
+        expect(mat.uniforms.uPhase!.value as number).toBeCloseTo(p1, 4);
+        expect(mat.uniforms.uFlowDir!.value).toBe(1);
+
+        // Negative speed = -2.0 (flowRate = -50) -> reverses smoothly from p1 & flips uFlowDir to -1!
+        telemetry = { flowRate: -50, temperature: 60 }; // speed = -2.0, color = #f59e0b
+        await reopened.getDataService!().refreshPreview();
+        expect(mat.uniforms.uFlowDir!.value).toBe(-1);
+        expect((mat.uniforms.uColor!.value as Color).getHexString()).toBe("f59e0b");
+        harness2.frame(600); // dt = 0.1s at -2.0 -> -0.2 (wraps from p1=0.2 to 0.0)
+        const p2 = mat.uniforms.uPhase!.value as number;
+        expect(p2).toBeCloseTo(wrapUvMotionPhase(p1 - 0.2), 4);
+        harness2.frame(700); // dt = 0.1s at -2.0 -> another -0.2 (wraps to 0.8)
+        const p3 = mat.uniforms.uPhase!.value as number;
+        expect(p3).toBeCloseTo(wrapUvMotionPhase(p2 - 0.2), 4);
+
+        // Alarm color (>= 80 -> #ef4444)
+        telemetry = { flowRate: -50, temperature: 90 };
+        await reopened.getDataService!().refreshPreview();
+        expect((mat.uniforms.uColor!.value as Color).getHexString()).toBe("ef4444");
+
+        // Zero after negative flow stays frozen with uFlowDir preserved (-1)
+        telemetry = { flowRate: 0, temperature: 90 };
+        await reopened.getDataService!().refreshPreview();
+        harness2.frame(900);
+        expect(mat.uniforms.uPhase!.value as number).toBeCloseTo(p3, 4);
+        expect(mat.uniforms.uFlowDir!.value).toBe(-1);
+        expect(overlays[0]!.visible).toBe(true);
+
+        // Unavailable reading (HTTP 500) restores base speed (0.5 forward, uFlowDir=+1) and base color (#0ea5e9)
+        responseStatus = 500;
+        await reopened.getDataService!().refreshPreview();
+        expect((mat.uniforms.uColor!.value as Color).getHexString()).toBe("0ea5e9");
+        expect(mat.uniforms.uFlowDir!.value).toBe(1);
+        harness2.frame(1100); // dt = 0.2s at base speed 0.5 -> +0.1
+        const p4 = mat.uniforms.uPhase!.value as number;
+        expect(p4).toBeCloseTo(wrapUvMotionPhase(p3 + 0.1), 4);
+
+        // Recover reading then stopPreview() -> restores base speed (0.5) and base color (#0ea5e9) while staying active in presentation
+        responseStatus = 200;
+        telemetry = { flowRate: -75, temperature: 90 }; // speed = -3.0, color = #ef4444
+        await reopened.getDataService!().refreshPreview();
+        expect((mat.uniforms.uColor!.value as Color).getHexString()).toBe("ef4444");
+        expect(mat.uniforms.uFlowDir!.value).toBe(-1);
+        reopened.getDataService!().stopPreview();
+        expect((mat.uniforms.uColor!.value as Color).getHexString()).toBe("0ea5e9");
+        expect(mat.uniforms.uFlowDir!.value).toBe(1);
+        harness2.frame(1300); // dt = 0.2s at base speed 0.5 -> +0.1
+        expect(mat.uniforms.uPhase!.value as number).toBeCloseTo(wrapUvMotionPhase(p4 + 0.1), 4);
+
+        // Exit presentation mode -> cleans up all overlays
+        runtime2.setPresentationMode?.(false);
+        expect(findUvOverlays(runtime2)).toHaveLength(0);
+      } finally {
+        reopened.dispose();
+      }
+    } finally {
+      editor.dispose();
+    }
+  });
+
+  it("drives node-texture UV scrolling speed (positive, zero freeze, negative reversal) via flow-speed, ignores flow-color to preserve material/data color authority, and isolates multi-target bindings on one node", async () => {
+    const sharedTexture = new Texture();
+    sharedTexture.wrapS = ClampToEdgeWrapping;
+    sharedTexture.wrapT = ClampToEdgeWrapping;
+    sharedTexture.offset.set(0.15, 0.25);
+    sharedTexture.repeat.set(2, 1);
+    const sharedMat = new MeshStandardMaterial({ color: 0x3b82f6, map: sharedTexture });
+    const otherMat = new MeshStandardMaterial({ color: 0x64748b, map: sharedTexture });
+
+    const createPipeScene = (mat: MeshStandardMaterial, name: string) => {
+      const root = new Group();
+      const mesh = new Mesh(new BoxGeometry(3, 0.8, 0.8), mat);
+      mesh.name = name;
+      root.add(mesh);
+      return root;
+    };
+
+    let telemetry = { beltSpeed: 2, coldSpeed: 1, alarmTemp: 90, directColor: "#14b8a6" };
+    const executor: DataRequestExecutor = async () => ({
+      ok: true,
+      status: 200,
+      contentType: "application/json",
+      body: JSON.stringify({ deviceId: "conveyor-01", ...telemetry })
+    } as DataResponseDescriptor);
+
+    const editor = createEditor({ executor });
+    const frames = new Map<number, FrameRequestCallback>();
+    let handle = 0;
+    try {
+      expect(editor.dispatch({
+        type: "import-glb",
+        objectId: "belt-a",
+        name: "Belt A",
+        asset: { id: "belt-a-glb" }
+      }).ok).toBe(true);
+      expect(editor.dispatch({
+        type: "import-glb",
+        objectId: "belt-b",
+        name: "Belt B",
+        asset: { id: "belt-b-glb" }
+      }).ok).toBe(true);
+
+      const connCmd = buildSaveDataConnectionCommand(editor.getSnapshot(), {
+        id: "conn-belt",
+        name: "Belt API",
+        baseUrl: "https://belt.example.com",
+        auth: { kind: "none" },
+        headers: {},
+        timeoutMs: 5000
+      });
+      expect(connCmd.ok && editor.dispatch(connCmd.command).ok).toBe(true);
+
+      const queryCmd = buildSaveDataQueryCommand(editor.getSnapshot(), {
+        id: "query-belt",
+        connectionId: "conn-belt",
+        name: "Belt Telemetry",
+        method: "GET",
+        readOnly: true,
+        path: "/belt",
+        headers: {},
+        parameters: [],
+        successCondition: null,
+        mapping: {
+          mode: "single",
+          root: [],
+          identity: { kind: "path", path: [{ kind: "key", key: "deviceId" }], valueType: "string" },
+          displayName: null,
+          properties: [
+            { key: "beltSpeed", label: "Belt speed", type: "number", nullable: false, unit: "c/s", source: [{ kind: "key", key: "beltSpeed" }], transform: { kind: "raw" }, range: null, allowed: null },
+            { key: "coldSpeed", label: "Cold speed", type: "number", nullable: false, unit: "c/s", source: [{ kind: "key", key: "coldSpeed" }], transform: { kind: "raw" }, range: null, allowed: null },
+            { key: "alarmTemp", label: "Alarm temp", type: "number", nullable: false, unit: "C", source: [{ kind: "key", key: "alarmTemp" }], transform: { kind: "raw" }, range: null, allowed: null },
+            { key: "directColor", label: "Direct color", type: "string", nullable: false, unit: null, source: [{ kind: "key", key: "directColor" }], transform: { kind: "raw" }, range: null, allowed: null }
+          ],
+          observedAt: null,
+          sourceQuality: null
+        },
+        updatePolicy: createDefaultDataQueryUpdatePolicy()
+      });
+      expect(queryCmd.ok && editor.dispatch(queryCmd.command).ok).toBe(true);
+
+      const bindCmd = buildSaveDataObjectBindingCommand(editor.getSnapshot(), {
+        objectNodeId: "belt-a",
+        queryId: "query-belt",
+        deviceId: "conveyor-01",
+        enabled: true,
+        parameterOverrides: {},
+        details: [{ key: "beltSpeed" }, { key: "alarmTemp" }, { key: "directColor" }],
+        color: {
+          propertyKey: "alarmTemp",
+          rules: [{ operator: "gte", value: 120, color: "#a855f7" }]
+        }
+      });
+      expect(bindCmd.ok && editor.dispatch(bindCmd.command).ok).toBe(true);
+
+      // Same node hosts: (0) node-texture UV motion, (1) flow-indicator, (2) flow-speed -> uv-tex,
+      // (3) flow-color -> uv-tex (must be ignored!), (4) flow-speed -> flow-1, (5) flow-color -> flow-1 (direct hex)
+      const uvTex: UvMotion = {
+        id: "uv-tex",
+        kind: "uv-motion",
+        source: "texture",
+        preset: "water",
+        textureSlot: "map",
+        axis: "u",
+        direction: "forward",
+        speed: 0.5,
+        repeatAlong: 1,
+        repeatAcross: 1,
+        color: "#38bdf8",
+        opacity: 0.85,
+        trigger: { kind: "scene-load" }
+      };
+      const flowInd: FlowIndicatorMotion = {
+        id: "flow-1",
+        kind: "flow-indicator",
+        shape: "linear-plane",
+        axis: "x",
+        direction: "reverse",
+        color: "#22c55e",
+        speed: 1,
+        trigger: { kind: "scene-load" }
+      };
+      const speedToTex: DataMappingMotion = {
+        id: "map-tex-speed",
+        kind: "data-mapping",
+        propertyKey: "beltSpeed",
+        property: "flow-speed",
+        flowMotionId: "uv-tex",
+        inputMin: -5,
+        inputMax: 5,
+        outputMin: -5,
+        outputMax: 5,
+        clamp: true
+      };
+      const colorToTex: FlowColorDataMappingMotion = {
+        id: "map-tex-color",
+        kind: "data-mapping",
+        propertyKey: "alarmTemp",
+        property: "flow-color",
+        flowMotionId: "uv-tex",
+        colorRules: [{ operator: "gte", value: 80, color: "#ef4444" }]
+      };
+      const speedToInd: DataMappingMotion = {
+        id: "map-ind-speed",
+        kind: "data-mapping",
+        propertyKey: "coldSpeed",
+        property: "flow-speed",
+        flowMotionId: "flow-1",
+        inputMin: -5,
+        inputMax: 5,
+        outputMin: -5,
+        outputMax: 5,
+        clamp: true
+      };
+      const colorToInd: FlowColorDataMappingMotion = {
+        id: "map-ind-color",
+        kind: "data-mapping",
+        propertyKey: "directColor",
+        property: "flow-color",
+        flowMotionId: "flow-1"
+      };
+      expect(editor.dispatch({
+        type: "set-node-motions",
+        nodeId: "belt-a",
+        motions: [uvTex, flowInd, speedToTex, colorToTex, speedToInd, colorToInd]
+      }).ok).toBe(true);
+
+      const runtime = editor.mountRuntime({
+        container: document.createElement("div"),
+        resolver: new AssetResolverBridge((asset) => ({ uri: `/${asset.id}.glb` })),
+        loader: {
+          load: async (resolved) => resolved.uri.includes("belt-a")
+            ? createPipeScene(sharedMat, "BeltAMesh")
+            : createPipeScene(otherMat, "BeltBMesh")
+        },
+        rendererFactory: (container) => ({
+          domElement: container.ownerDocument.createElement("canvas"),
+          setSize() {}, render() {}, dispose() {}
+        }),
+        scheduleFrame: (callback) => { frames.set(++handle, callback); return handle; },
+        cancelFrame: (id) => { frames.delete(id); }
+      });
+      await runtime.project();
+
+      const step = (time: number) => {
+        expect(frames.size).toBe(1);
+        const pending = [...frames.values()][0]!;
+        frames.clear();
+        pending(time);
+      };
+
+      expect(runtime.getNodeMotionPreviewState?.("belt-a", 2)).toBe("ready");
+      expect(runtime.getNodeMotionPreviewState?.("belt-a", 3)).toBe("flow-color-texture-unsupported");
+      expect(runtime.getNodeMotionPreviewState?.("belt-a", 4)).toBe("ready");
+      expect(runtime.getNodeMotionPreviewState?.("belt-a", 5)).toBe("ready");
+
+      const meshA = runtime.getNodeTarget("belt-a")!.children[0] as Mesh;
+      const meshB = runtime.getNodeTarget("belt-b")!.children[0] as Mesh;
+      const findFlowInd = () => {
+        let found: Mesh | null = null;
+        runtime.scene.traverse((obj) => {
+          if (!found && (obj as Mesh).isMesh && obj.userData.runtimeMotionEffect === "flow-indicator") {
+            found = obj as Mesh;
+          }
+        });
+        return found as Mesh | null;
+      };
+
+      runtime.setPresentationMode?.(true);
+      await new Promise((resolve) => setTimeout(resolve, 20));
+      step(0);
+
+      // Belt A texture cloned & isolated; Belt B untouched; flow-color on uv-tex IGNORED (material stays authored #3b82f6!)
+      const activeMatA = meshA.material as MeshStandardMaterial;
+      expect(activeMatA).not.toBe(sharedMat);
+      expect(activeMatA.color.getHexString()).toBe("3b82f6");
+      expect(activeMatA.map).not.toBe(sharedTexture);
+      expect(meshB.material).toBe(otherMat);
+      expect((meshB.material as MeshStandardMaterial).map).toBe(sharedTexture);
+      expect(sharedTexture.offset.x).toBe(0.15);
+
+      // Flow indicator independently reflects its own direct hex color (#14b8a6) & reverse direction (-1)
+      const indMesh = findFlowInd();
+      expect(indMesh).not.toBeNull();
+      const indMat = indMesh!.material as { uniforms: Record<string, { value: unknown }> };
+      expect((indMat.uniforms.uColor!.value as Color).getHexString()).toBe("14b8a6");
+      expect(indMat.uniforms.uArrowDir!.value).toBe(-1);
+
+      // Positive speed (+2.0): offset decreases along U (baseOffset.x - phase)
+      const off0 = activeMatA.map!.offset.x;
+      step(100); // dt = 0.1s at +2.0 -> phase +0.2 -> offset 0.15 - 0.2 -> wraps to 0.95
+      const off1 = activeMatA.map!.offset.x;
+      expect(off1).toBeCloseTo(wrapUvMotionPhase(off0 - 0.2), 4);
+
+      // Zero speed (0): texture UV freezes at off1 while flow-indicator keeps moving at coldSpeed=1
+      telemetry = { beltSpeed: 0, coldSpeed: -2, alarmTemp: 90, directColor: "#14b8a6" };
+      await editor.getDataService!().refreshPreview();
+      expect(indMat.uniforms.uArrowDir!.value).toBe(1); // reverse + negative speed -> flipped to +1
+      step(300);
+      expect(activeMatA.map!.offset.x).toBeCloseTo(off1, 4);
+      expect(activeMatA.color.getHexString()).toBe("3b82f6"); // still untouched by flow-color!
+
+      // Negative speed (-1.5): texture smoothly reverses from off1 (offset increases along +U)
+      telemetry = { beltSpeed: -1.5, coldSpeed: 1, alarmTemp: 130, directColor: "#14b8a6" };
+      await editor.getDataService!().refreshPreview();
+      // Data color (>= 120 -> #a855f7) takes effect cleanly alongside texture UV scrolling while flow-color (#ef4444) stays ignored!
+      const recoloredMatA = meshA.material as MeshStandardMaterial;
+      expect(recoloredMatA.color.getHexString()).toBe("a855f7");
+      step(500); // dt = 0.2s at -1.5 -> phase delta -0.3 -> offset +0.3 from off1
+      const off2 = recoloredMatA.map!.offset.x;
+      expect(off2).toBeCloseTo(wrapUvMotionPhase(off1 + 0.3), 4);
+
+      // Stop data preview -> texture UV reverts to configured base speed (0.5 forward) & data color restores authored #3b82f6
+      editor.getDataService!().stopPreview();
+      const restoredColorMatA = meshA.material as MeshStandardMaterial;
+      expect(restoredColorMatA.color.getHexString()).toBe("3b82f6");
+      step(700); // dt = 0.2s at base speed 0.5 -> phase +0.1 -> offset -0.1 from off2
+      expect(restoredColorMatA.map!.offset.x).toBeCloseTo(wrapUvMotionPhase(off2 - 0.1), 4);
+
+      // Exit presentation mode -> complete restore of authored material and shared texture
+      runtime.setPresentationMode?.(false);
+      expect(meshA.material).toBe(sharedMat);
+      expect(sharedMat.color.getHexString()).toBe("3b82f6");
+      expect(sharedTexture.offset.x).toBe(0.15);
+      expect(sharedTexture.wrapS).toBe(ClampToEdgeWrapping);
+    } finally {
+      editor.dispose();
+      sharedMat.dispose();
+      otherMat.dispose();
+      sharedTexture.dispose();
+    }
+  });
+
+  it("exposes flow-indicator and UV motion targets in Inspector flow selectors, filters texture UV targets for flow-color, and reports texture-mode applicability feedback", () => {
+    const editor = createEditor();
+    try {
+      expect(editor.dispatch({
+        type: "import-glb",
+        objectId: "pipe",
+        name: "Pipe",
+        asset: { id: "pipe-glb" }
+      }).ok).toBe(true);
+
+      const flowInd: FlowIndicatorMotion = { ...DEFAULT_FLOW_INDICATOR_MOTION, id: "flow-1" };
+      const uvPreset: UvMotion = { ...createDefaultUvMotion("preset"), id: "uv-1" };
+      const uvTex: UvMotion = { ...createDefaultUvMotion("texture"), id: "uv-2" };
+      const speedMap: DataMappingMotion = {
+        id: "map-speed",
+        kind: "data-mapping",
+        propertyKey: "flowRate",
+        property: "flow-speed",
+        flowMotionId: "uv-1",
+        inputMin: 0,
+        inputMax: 100,
+        outputMin: 0,
+        outputMax: 4
+      };
+      const colorMap: FlowColorDataMappingMotion = {
+        id: "map-color",
+        kind: "data-mapping",
+        propertyKey: "temperature",
+        property: "flow-color",
+        flowMotionId: "uv-1",
+        colorRules: [{ operator: "gte", value: 80, color: "#ef4444" }]
+      };
+
+      expect(editor.dispatch({
+        type: "set-node-motions",
+        nodeId: "pipe",
+        motions: [flowInd, uvPreset, uvTex, speedMap, colorMap]
+      }).ok).toBe(true);
+
+      const snapshot = editor.getSnapshot();
+      const speedFields = buildNodeMotionFields(speedMap, "ready", { snapshot, nodeId: "pipe" });
+      const speedTargetField = speedFields.find((field) => field.id === "motion.flowMotion");
+      expect(speedTargetField && "options" in speedTargetField ? speedTargetField.options.map((o) => o.value) : []).toEqual([
+        "",
+        "flow-1",
+        "uv-1",
+        "uv-2"
+      ]);
+
+      const colorFields = buildNodeMotionFields(colorMap, "ready", { snapshot, nodeId: "pipe" });
+      const colorTargetField = colorFields.find((field) => field.id === "motion.flowMotion");
+      // Unbound texture-mode uv-2 is excluded from flow-color options to avoid misleading recoloring
+      expect(colorTargetField && "options" in colorTargetField ? colorTargetField.options.map((o) => o.value) : []).toEqual([
+        "",
+        "flow-1",
+        "uv-1"
+      ]);
+      expect(isNodeMotionFlowMissing(snapshot, "pipe", colorMap)).toBe(false);
+      expect(isNodeMotionFlowColorTargetTextureOnly(snapshot, "pipe", colorMap)).toBe(false);
+
+      // Switching bound uv-1 from preset to texture preserves its option entry and triggers applicability notice
+      expect(editor.dispatch({
+        type: "set-node-motions",
+        nodeId: "pipe",
+        motions: [flowInd, { ...uvPreset, source: "texture" }, uvTex, speedMap, colorMap]
+      }).ok).toBe(true);
+      const switchedSnapshot = editor.getSnapshot();
+      const switchedColorFields = buildNodeMotionFields(colorMap, "flow-color-texture-unsupported", { snapshot: switchedSnapshot, nodeId: "pipe" });
+      const switchedTargetField = switchedColorFields.find((field) => field.id === "motion.flowMotion");
+      expect(switchedTargetField && "options" in switchedTargetField ? switchedTargetField.options.map((o) => o.value) : []).toEqual([
+        "",
+        "flow-1",
+        "uv-1"
+      ]);
+      expect(isNodeMotionFlowMissing(switchedSnapshot, "pipe", colorMap)).toBe(false);
+      expect(isNodeMotionFlowColorTargetTextureOnly(switchedSnapshot, "pipe", colorMap)).toBe(true);
+      expect(getNodeMotionPreviewStatusKey(false, "flow-color-texture-unsupported", {
+        pathMissing: false,
+        targetMissing: false,
+        clipMissing: false,
+        flowColorTextureOnly: true
+      })).toBeNull();
+      expect(getNodeMotionPreviewStatusKey(false, "flow-color-texture-unsupported", {
+        pathMissing: false,
+        targetMissing: false,
+        clipMissing: false,
+        flowColorTextureOnly: false
+      })).toBe("inspector.motion.flow-color-texture-unsupported");
+
+      // Auto-target flow-color skips texture UV when a preset UV exists, and warns when only texture UV exists
+      const autoColorMap: FlowColorDataMappingMotion = {
+        id: "map-color-auto",
+        kind: "data-mapping",
+        propertyKey: "temperature",
+        property: "flow-color",
+        colorRules: [{ operator: "gte", value: 80, color: "#ef4444" }]
+      };
+      expect(editor.dispatch({
+        type: "set-node-motions",
+        nodeId: "pipe",
+        motions: [uvTex, uvPreset, autoColorMap]
+      }).ok).toBe(true);
+      expect(resolveNodeMotionFlowTarget(editor.getSnapshot().nodes.pipe, undefined, "flow-color")?.motion.id).toBe("uv-1");
+      expect(isNodeMotionFlowColorTargetTextureOnly(editor.getSnapshot(), "pipe", autoColorMap)).toBe(false);
+
+      expect(editor.dispatch({
+        type: "set-node-motions",
+        nodeId: "pipe",
+        motions: [uvTex, autoColorMap]
+      }).ok).toBe(true);
+      expect(isNodeMotionFlowMissing(editor.getSnapshot(), "pipe", autoColorMap)).toBe(false);
+      expect(isNodeMotionFlowColorTargetTextureOnly(editor.getSnapshot(), "pipe", autoColorMap)).toBe(true);
+
+      // Deleting the bound UV target reports flow-missing cleanly
+      expect(editor.dispatch({
+        type: "set-node-motions",
+        nodeId: "pipe",
+        motions: [speedMap, colorMap]
+      }).ok).toBe(true);
+      expect(isNodeMotionFlowMissing(editor.getSnapshot(), "pipe", speedMap)).toBe(true);
+      expect(isNodeMotionFlowMissing(editor.getSnapshot(), "pipe", colorMap)).toBe(true);
+    } finally {
+      editor.dispose();
+    }
+  });
+
+  it("handles edit-mode data preview edge cases: skips unusable readings, avoids phase thrash on overlapping UV channels, retains pre-projection flow-color overrides, and restores edit flow tracks after failed preview", async () => {
+    const pipeGlb = createUvMeshBoxGlb("PipeBody", [3, 0.8, 0.8]);
+    let telemetry = { flowRate: 50, temperature: 90 };
+    let responseStatus = 500;
+    const executor: DataRequestExecutor = async () => ({
+      ok: responseStatus === 200,
+      status: responseStatus,
+      contentType: "application/json",
+      body: responseStatus === 200
+        ? JSON.stringify({ deviceId: "edge-pipe-01", ...telemetry })
+        : JSON.stringify({ error: "offline" })
+    } as DataResponseDescriptor);
+
+    const editor = createEditor({ executor });
+    const harness = createMotionRuntimeHarness(pipeGlb, "/edge-pipe.glb");
+    try {
+      expect(editor.dispatch({
+        type: "import-glb",
+        objectId: "pipe",
+        name: "Pipe",
+        asset: { id: "edge-pipe-glb", source: pipeGlb }
+      }).ok).toBe(true);
+      expect(editor.dispatch({ type: "select-node", nodeId: "pipe" }).ok).toBe(true);
+
+      const connCmd = buildSaveDataConnectionCommand(editor.getSnapshot(), {
+        id: "conn-edge",
+        name: "Edge API",
+        baseUrl: "https://edge.example.com",
+        auth: { kind: "none" },
+        headers: {},
+        timeoutMs: 5000
+      });
+      expect(connCmd.ok && editor.dispatch(connCmd.command).ok).toBe(true);
+      const queryCmd = buildSaveDataQueryCommand(editor.getSnapshot(), {
+        id: "query-edge",
+        connectionId: "conn-edge",
+        name: "Edge Telemetry",
+        method: "GET",
+        readOnly: true,
+        path: "/edge",
+        headers: {},
+        parameters: [],
+        successCondition: null,
+        mapping: {
+          mode: "single",
+          root: [],
+          identity: { kind: "path", path: [{ kind: "key", key: "deviceId" }], valueType: "string" },
+          displayName: null,
+          properties: [
+            { key: "flowRate", label: "Flow rate", type: "number", nullable: false, unit: "m3/h", source: [{ kind: "key", key: "flowRate" }], transform: { kind: "raw" }, range: null, allowed: null },
+            { key: "temperature", label: "Temperature", type: "number", nullable: false, unit: "C", source: [{ kind: "key", key: "temperature" }], transform: { kind: "raw" }, range: null, allowed: null }
+          ],
+          observedAt: null,
+          sourceQuality: null
+        },
+        updatePolicy: createDefaultDataQueryUpdatePolicy()
+      });
+      expect(queryCmd.ok && editor.dispatch(queryCmd.command).ok).toBe(true);
+      const bindCmd = buildSaveDataObjectBindingCommand(editor.getSnapshot(), {
+        objectNodeId: "pipe",
+        queryId: "query-edge",
+        deviceId: "edge-pipe-01",
+        enabled: true,
+        details: [{ key: "flowRate" }, { key: "temperature" }]
+      });
+      expect(bindCmd.ok && editor.dispatch(bindCmd.command).ok).toBe(true);
+
+      const uv1: UvMotion = { ...createDefaultUvMotion("preset"), id: "uv-1", preset: "water", speed: 1, color: "#0ea5e9" };
+      const uv2: UvMotion = { ...createDefaultUvMotion("preset"), id: "uv-2", preset: "arrows", speed: 1, color: "#22c55e" };
+      const speed1: DataMappingMotion = {
+        id: "map-speed-1",
+        kind: "data-mapping",
+        propertyKey: "flowRate",
+        property: "flow-speed",
+        flowMotionId: "uv-1",
+        inputMin: 0,
+        inputMax: 100,
+        outputMin: 0,
+        outputMax: 4
+      };
+      const speed2: DataMappingMotion = {
+        id: "map-speed-2",
+        kind: "data-mapping",
+        propertyKey: "flowRate",
+        property: "flow-speed",
+        flowMotionId: "uv-2",
+        inputMin: 0,
+        inputMax: 100,
+        outputMin: 0,
+        outputMax: 4
+      };
+      const color2: FlowColorDataMappingMotion = {
+        id: "map-color-2",
+        kind: "data-mapping",
+        propertyKey: "temperature",
+        property: "flow-color",
+        flowMotionId: "uv-2",
+        colorRules: [{ operator: "gte", value: 80, color: "#ef4444" }]
+      };
+      const brokenColor: FlowColorDataMappingMotion = {
+        id: "map-broken-color",
+        kind: "data-mapping",
+        propertyKey: "temperature",
+        property: "flow-color",
+        flowMotionId: "missing-uv",
+        colorRules: [{ operator: "gte", value: 80, color: "#ef4444" }]
+      };
+      expect(editor.dispatch({
+        type: "set-node-motions",
+        nodeId: "pipe",
+        motions: [uv1, uv2, speed1, speed2, color2, brokenColor]
+      }).ok).toBe(true);
+
+      // Pre-projection flow-color override (delivered while project() is still loading)
+      // must NOT be dropped before project() settles!
+      let resolveGate!: () => void;
+      const loadGate = new Promise<void>((resolve) => { resolveGate = resolve; });
+      const gatedFrames = new Map<number, FrameRequestCallback>();
+      let gatedHandle = 0;
+      const gatedRuntime = editor.mountRuntime({
+        container: document.createElement("div"),
+        resolver: new AssetResolverBridge(() => ({ uri: "/edge-pipe.glb" })),
+        loader: {
+          load: async () => {
+            await loadGate;
+            return (await new GLTFLoader().parseAsync(pipeGlb.buffer, "")).scene;
+          }
+        },
+        rendererFactory: (container) => ({
+          domElement: container.ownerDocument.createElement("canvas"),
+          setSize() {}, render() {}, dispose() {}
+        }),
+        scheduleFrame: (cb) => { gatedFrames.set(++gatedHandle, cb); return gatedHandle; },
+        cancelFrame: (id) => { gatedFrames.delete(id); }
+      });
+      const findGatedUvOverlays = () => {
+        const overlays: Mesh[] = [];
+        gatedRuntime.scene.traverse((obj) => {
+          if ((obj as Mesh).isMesh && obj.userData.runtimeMotionEffect === "uv-motion") {
+            overlays.push(obj as Mesh);
+          }
+        });
+        return overlays;
+      };
+      responseStatus = 200;
+      gatedRuntime.setPresentationMode?.(true);
+      await editor.getDataService!().refreshPreview(); // arrives while #projectedSnapshot is still null!
+      resolveGate();
+      await gatedRuntime.project();
+      const preProjOverlays = findGatedUvOverlays();
+      expect(preProjOverlays).toHaveLength(1);
+      const preProjMat = preProjOverlays[0]!.material as { uniforms: Record<string, { value: unknown }> };
+      expect((preProjMat.uniforms.uColor!.value as Color).getHexString()).toBe("ef4444");
+      gatedRuntime.setPresentationMode?.(false);
+
+      const runtime = harness.mount(editor);
+      await runtime.project();
+      const findUvOverlays = () => {
+        const overlays: Mesh[] = [];
+        runtime.scene.traverse((obj) => {
+          if ((obj as Mesh).isMesh && obj.userData.runtimeMotionEffect === "uv-motion") {
+            overlays.push(obj as Mesh);
+          }
+        });
+        return overlays;
+      };
+
+      // 1. Edit-mode data preview with failing/unusable readings (HTTP 500) must NOT mount overlays
+      responseStatus = 500;
+      await editor.getDataService!().startPreview();
+      expect(findUvOverlays()).toHaveLength(0);
+
+      // 2. Recover to usable readings: overlapping uv-1 & uv-2 resolve deterministically (last-wins uv-2)
+      //    and repeated polls preserve phase without resetting to 0!
+      responseStatus = 200;
+      telemetry = { flowRate: 50, temperature: 90 }; // speed = 2.0, color = #ef4444
+      await editor.getDataService!().refreshPreview();
+      harness.frame(0);
+      const overlays1 = findUvOverlays();
+      expect(overlays1).toHaveLength(1);
+      expect(overlays1[0]!.userData.preset).toBe("arrows");
+      const mat1 = overlays1[0]!.material as { uniforms: Record<string, { value: unknown }> };
+      expect((mat1.uniforms.uColor!.value as Color).getHexString()).toBe("ef4444");
+      harness.frame(200); // dt = 0.2s at speed 2.0 -> phase = 0.4
+      const phaseBeforePoll = mat1.uniforms.uPhase!.value as number;
+      expect(phaseBeforePoll).toBeCloseTo(0.4, 4);
+
+      // Second poll with overlapping mappings must NOT recreate overlay or reset phase to 0!
+      await editor.getDataService!().refreshPreview();
+      const overlays2 = findUvOverlays();
+      expect(overlays2).toHaveLength(1);
+      expect(overlays2[0]).toBe(overlays1[0]);
+      expect(mat1.uniforms.uPhase!.value as number).toBeCloseTo(phaseBeforePoll, 4);
+
+      // 3. Failed startNodeMotionPreview (index 5 = brokenColor -> flow-missing) must restore active edit flow track!
+      expect(runtime.startNodeMotionPreview?.("pipe", 5)).toBe(false);
+      expect(findUvOverlays()).toHaveLength(1);
+
+      // 4. Failing reading in edit mode cleanly removes edit-mode overlay
+      responseStatus = 500;
+      await editor.getDataService!().refreshPreview();
+      expect(findUvOverlays()).toHaveLength(0);
+
+      editor.getDataService!().stopPreview();
     } finally {
       editor.dispose();
     }

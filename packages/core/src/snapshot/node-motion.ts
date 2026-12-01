@@ -992,13 +992,24 @@ export function resolveNodeMotionParticleAction(
   return motion.action ?? "toggle";
 }
 
+export type NodeMotionFlowMappingProperty = "flow-speed" | "flow-color";
+export type NodeMotionFlowTargetMotion = FlowIndicatorMotion | UvMotion;
+
+export function isNodeMotionFlowTarget(motion: NodeMotion | undefined): motion is NodeMotionFlowTargetMotion {
+  return motion?.kind === "flow-indicator" || motion?.kind === "uv-motion";
+}
+
+export function supportsNodeMotionFlowColorTarget(motion: NodeMotionFlowTargetMotion): boolean {
+  return motion.kind === "flow-indicator" || (motion.kind === "uv-motion" && motion.source === "preset");
+}
+
 export function isFlowColorDataMappingMotion(motion: NodeMotion): motion is FlowColorDataMappingMotion {
   return motion.kind === "data-mapping" && motion.property === "flow-color";
 }
 
 export function isFlowDataMappingProperty(
   property: NodeMotionDataMappingProperty
-): property is "flow-speed" | "flow-color" {
+): property is NodeMotionFlowMappingProperty {
   return property === "flow-speed" || property === "flow-color";
 }
 
@@ -1191,22 +1202,33 @@ export function resolveNodeMotionPathTarget(
 
 export function resolveNodeMotionFlowTarget(
   node: SceneNode | undefined,
-  flowMotionId?: string
-): { motion: FlowIndicatorMotion; motionIndex: number } | null {
+  flowMotionId?: string,
+  property?: NodeMotionFlowMappingProperty
+): { motion: NodeMotionFlowTargetMotion; motionIndex: number } | null {
   const motions = getNodeMotions(node);
-  let first: { motion: FlowIndicatorMotion; motionIndex: number } | null = null;
+  let firstAny: { motion: NodeMotionFlowTargetMotion; motionIndex: number } | null = null;
+  let firstColorCapable: { motion: NodeMotionFlowTargetMotion; motionIndex: number } | null = null;
   for (let motionIndex = 0; motionIndex < motions.length; motionIndex += 1) {
     const entry = motions[motionIndex]!;
-    if (entry.kind !== "flow-indicator") continue;
+    if (!isNodeMotionFlowTarget(entry)) continue;
     if (flowMotionId !== undefined) {
       if (entry.id === flowMotionId) {
         return { motion: entry, motionIndex };
       }
-    } else if (!first) {
-      first = { motion: entry, motionIndex };
+    } else {
+      if (!firstAny) {
+        firstAny = { motion: entry, motionIndex };
+      }
+      if (!firstColorCapable && supportsNodeMotionFlowColorTarget(entry)) {
+        firstColorCapable = { motion: entry, motionIndex };
+      }
     }
   }
-  return flowMotionId !== undefined ? null : first;
+  if (flowMotionId !== undefined) return null;
+  if (property === "flow-color") {
+    return firstColorCapable ?? firstAny;
+  }
+  return firstAny;
 }
 
 export function getNodeMotionPropertyChannel(motion: NodeMotion): NodeMotionPropertyChannel {

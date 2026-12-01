@@ -1,6 +1,6 @@
 import { useCallback, useId, useLayoutEffect, useRef, useState, useSyncExternalStore } from "react";
 import {
-  addExplodeMotionPart, addFlowColorMappingRule, addPathMotionWaypoint, buildExplodePartOptions, buildNodeMotionFields, createNodeMotionForNode, getAvailableGlbAnimationClips, getAvailableNodeMotionKindActions, getExplodePartCandidates, getExplodePartStatusForInspector, getFlowColorRuleOperators, getFlowColorRuleValueKind, getNodeMotionDataProblemKey, getNodeMotionFieldProblemKey, getNodeMotionPreviewStatusKey, getNodeMotions, getNodeMotionTitleKey, isExplodePartStatusBroken, isNodeMotionCameraViewMissing, isNodeMotionClipMissing, isNodeMotionExplodePartsMissing, isNodeMotionFlowMissing, isNodeMotionPathMissing, isNodeMotionTargetMissing, isNodeMotionTriggerTargetMissing, isNodeMotionUvMaterialSlotMissing, removeExplodeMotionPart, removeFlowColorMappingRule, removePathMotionWaypoint, resolveNodeMotionPreviewStates, updateExplodeMotionPartDirection, updateExplodeMotionPartDistance, updateExplodeMotionPartNode, updateFlowColorMappingRuleField, updateNodeMotionField, updatePathMotionWaypoint,
+  addExplodeMotionPart, addFlowColorMappingRule, addPathMotionWaypoint, buildExplodePartOptions, buildNodeMotionFields, createNodeMotionForNode, getAvailableGlbAnimationClips, getAvailableNodeMotionKindActions, getExplodePartCandidates, getExplodePartStatusForInspector, getFlowColorRuleOperators, getFlowColorRuleValueKind, getNodeMotionDataProblemKey, getNodeMotionFieldProblemKey, getNodeMotionPreviewStatusKey, getNodeMotions, getNodeMotionTitleKey, isExplodePartStatusBroken, isNodeMotionCameraViewMissing, isNodeMotionClipMissing, isNodeMotionExplodePartsMissing, isNodeMotionFlowColorTargetTextureOnly, isNodeMotionFlowMissing, isNodeMotionPathMissing, isNodeMotionTargetMissing, isNodeMotionTriggerTargetMissing, isNodeMotionUvMaterialSlotMissing, removeExplodeMotionPart, removeFlowColorMappingRule, removePathMotionWaypoint, resolveNodeMotionPreviewStates, updateExplodeMotionPartDirection, updateExplodeMotionPartDistance, updateExplodeMotionPartNode, updateFlowColorMappingRuleField, updateNodeMotionField, updatePathMotionWaypoint,
   type Editor, type EditorRuntime, type FlowColorDataMappingMotion, type NodeMotion, type NodeMotionFieldId, type NodeMotionKind, type NodeMotionPreviewState, type SceneSnapshot
 } from "@ek-aiot/3d-editor-core";
 import { InspectorColorInput } from "./InspectorColorInput";
@@ -200,12 +200,13 @@ export function NodeMotionInspector({ editor, snapshot, runtime, nodeId, motions
             const dataProblemKey = getNodeMotionDataProblemKey(snapshot, nodeId, motion);
             const pathMissing = isNodeMotionPathMissing(snapshot, nodeId, motion);
             const flowMissing = isNodeMotionFlowMissing(snapshot, nodeId, motion);
+            const flowColorTextureOnly = isNodeMotionFlowColorTargetTextureOnly(snapshot, nodeId, motion);
             const targetMissing = isNodeMotionTargetMissing(snapshot, nodeId, motion);
             const clipMissing = isNodeMotionClipMissing(snapshot, nodeId, motion, runtime);
             const partsMissing = isNodeMotionExplodePartsMissing(snapshot, motion, runtime);
             const cameraMissing = isNodeMotionCameraViewMissing(snapshot, motion);
             const uvMaterialSlotMissing = isNodeMotionUvMaterialSlotMissing(snapshot, nodeId, motion);
-            const previewStatusKey = getNodeMotionPreviewStatusKey(playing, itemState, { pathMissing, flowMissing, targetMissing, clipMissing, partsMissing, cameraMissing, uvMaterialSlotMissing });
+            const previewStatusKey = getNodeMotionPreviewStatusKey(playing, itemState, { pathMissing, flowMissing, flowColorTextureOnly, targetMissing, clipMissing, partsMissing, cameraMissing, uvMaterialSlotMissing });
             const canAddExplodePart = motion.kind === "explode"
               ? getExplodePartCandidates(snapshot, nodeId, runtime).some(
                 (candidate) => !motion.parts.some((part) => part.nodeId === candidate.value)
@@ -503,6 +504,9 @@ export function NodeMotionInspector({ editor, snapshot, runtime, nodeId, motions
                 ) : null}
                 {flowMissing ? (
                   <p className="ek-inspector-warning" role="status">{i18n.t("inspector.motion.flow-missing")}</p>
+                ) : null}
+                {flowColorTextureOnly ? (
+                  <p className="ek-inspector-warning" role="status">{i18n.t("inspector.motion.flow-color-texture-unsupported")}</p>
                 ) : null}
                 {targetMissing ? (
                   <p className="ek-inspector-warning" role="status">{i18n.t("inspector.motion.target-missing")}</p>

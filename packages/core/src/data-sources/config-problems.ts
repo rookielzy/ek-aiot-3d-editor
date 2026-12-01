@@ -94,8 +94,8 @@ const CONFIG_PROBLEM_CODES = {
     severity: "error"
   },
   "config-motion-flow-missing": {
-    title: "Motion references a missing flow indicator",
-    detail: "Flow mapping on node {nodeId} requires a configured flow indicator ({flowMotionId}).",
+    title: "Motion references a missing flow motion",
+    detail: "Flow mapping on node {nodeId} requires a configured flow indicator or UV motion ({flowMotionId}).",
     severity: "error"
   },
   "config-motion-camera-missing": {
@@ -328,7 +328,7 @@ export function buildDataConfigProblems(
       if (
         motion.kind === "data-mapping" &&
         isFlowDataMappingProperty(motion.property) &&
-        !resolveNodeMotionFlowTarget(node, motion.flowMotionId)
+        !resolveNodeMotionFlowTarget(node, motion.flowMotionId, motion.property)
       ) {
         const target = motionConfigTarget(node, null, null, null);
         problems.push(createConfigProblem(
