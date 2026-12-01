@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
-import { BoxGeometry, Color, Mesh, MeshBasicMaterial, MeshStandardMaterial, Points, Vector3 } from "three";
+import { BoxGeometry, Color, Group, Mesh, MeshBasicMaterial, MeshStandardMaterial, Points, Vector3 } from "three";
 import { GLTFLoader } from "three/examples/jsm/loaders/GLTFLoader.js";
-import { AssetResolverBridge, attachGlbImportManifestMetadata, buildDataConfigProblems, buildNodeMotionFields, buildSaveDataConnectionCommand, buildSaveDataObjectBindingCommand, buildSaveDataQueryCommand, buildWorkbenchModel, computeExplodePartOffset, computePathMotionLength, createDefaultDataQueryUpdatePolicy, createDefaultParticleMotion, createEditor, createGlbImportManifest, createNodeClipboardPayload, createNodeMotionForNode, DEFAULT_CAMERA_TRANSITION_MOTION, DEFAULT_DATA_MAPPING_MOTION, DEFAULT_EXPLODE_MOTION, DEFAULT_FLOW_INDICATOR_MOTION, DEFAULT_FOLLOW_MOTION, DEFAULT_GLB_CLIP_MOTION, DEFAULT_LOOK_AT_MOTION, DEFAULT_PARTICLE_MOTION, DEFAULT_PATH_MOTION, DEFAULT_SCALE_MOTION, DEFAULT_SCAN_LIGHT_MOTION, evaluateExplodeFrame, evaluateFlowIndicatorPhaseDelta, evaluateGlbClipFrame, evaluateNodeMotionDataCondition, evaluateNodeMotionDataMapping, evaluateNodeMotionFlowColorMapping, evaluatePathMotionSample, evaluateScanLightBandCenter, getGlbAnimationClipsFromSnapshot, getNodeMotionPropertyChannel, getNodeMotionPropertyChannels, getNodeMotions, isCameraTransitionMotion, isNodeMotionCameraViewResolved, isNodeMotionClipMissing, isNodeMotionClipResolvedInSnapshot, isNodeMotionExplodePartResolved, isNodeMotionFlowMissing, isNodeMotionFollowTargetResolved, isNodeMotionTargetMissing, isNodeMotionTriggerTargetMissing, NODE_MOTION_DATA_MAPPING_PROPERTIES, NODE_MOTION_DATA_OPERATORS, NODE_MOTION_EASINGS, NODE_MOTION_EXPLODE_ACTIONS, NODE_MOTION_FLOW_DIRECTIONS, NODE_MOTION_FLOW_SHAPES, NODE_MOTION_FOLLOW_AXES, NODE_MOTION_KINDS, NODE_MOTION_LOOK_AT_AXES, NODE_MOTION_PARTICLE_ACTIONS, NODE_MOTION_PARTICLE_MAX_COUNT, NODE_MOTION_PARTICLE_PRESETS, NODE_MOTION_PATH_FORWARD_AXES, NODE_MOTION_PATH_TIMING_MODES, NODE_MOTION_SCALE_ORIGINS, NODE_MOTION_SCAN_DIRECTIONS, NODE_MOTION_TRIGGER_KINDS, resolveGlbAnimationClip, resolveNodeMotionCameraView, resolveNodeMotionFlowTarget, resolveNodeMotionParticleAction, resolveNodeMotionPathTarget, resolveNodeMotionTrigger, resolvePathMotionDurationSeconds, supportsNodeExplodeMotion, supportsNodeFlowIndicatorMotion, supportsNodeGlbClipMotion, supportsNodeParticleMotion, supportsNodeScaleMotion, supportsNodeScanLightMotion, updateNodeMotionField, validateSceneSnapshot, type CameraTransitionMotion, type DataMappingMotion, type DataRequestExecutor, type DataResponseDescriptor, type Editor, type ExplodeMotion, type FlowColorDataMappingMotion, type FlowIndicatorMotion, type FollowMotion, type GlbClipMotion, type LookAtMotion, type NodeMotion, type NodeMotionDataConditionTrigger, type ParticleMotion, type PathMotion, type ScaleMotion, type ScanLightMotion } from "../index";
+import { AssetResolverBridge, attachGlbImportManifestMetadata, buildDataConfigProblems, buildNodeMotionFields, buildSaveDataConnectionCommand, buildSaveDataObjectBindingCommand, buildSaveDataQueryCommand, buildWorkbenchModel, computeExplodePartOffset, computePathMotionLength, createDefaultDataQueryUpdatePolicy, createDefaultParticleMotion, createEditor, createGlbImportManifest, createNodeClipboardPayload, createNodeMotionForNode, DEFAULT_CAMERA_TRANSITION_MOTION, DEFAULT_DATA_MAPPING_MOTION, DEFAULT_EXPLODE_MOTION, DEFAULT_FLOW_INDICATOR_MOTION, DEFAULT_FOLLOW_MOTION, DEFAULT_GLB_CLIP_MOTION, DEFAULT_LOOK_AT_MOTION, DEFAULT_PARTICLE_MOTION, DEFAULT_PATH_MOTION, DEFAULT_SCALE_MOTION, DEFAULT_SCAN_LIGHT_MOTION, DEFAULT_UV_MOTION, evaluateExplodeFrame, evaluateFlowIndicatorPhaseDelta, evaluateGlbClipFrame, evaluateNodeMotionDataCondition, evaluateNodeMotionDataMapping, evaluateNodeMotionFlowColorMapping, evaluatePathMotionSample, evaluateScanLightBandCenter, evaluateUvMotionPhaseDelta, getGlbAnimationClipsFromSnapshot, getNodeMotionPropertyChannel, getNodeMotionPropertyChannels, getNodeMotions, getTimelineActionNodeMotionCandidates, isCameraTransitionMotion, isNodeMotionCameraViewResolved, isNodeMotionClipMissing, isNodeMotionClipResolvedInSnapshot, isNodeMotionExplodePartResolved, isNodeMotionFlowMissing, isNodeMotionFollowTargetResolved, isNodeMotionTargetMissing, isNodeMotionTriggerTargetMissing, isUvMotion, NODE_MOTION_DATA_MAPPING_PROPERTIES, NODE_MOTION_DATA_OPERATORS, NODE_MOTION_EASINGS, NODE_MOTION_EXPLODE_ACTIONS, NODE_MOTION_FLOW_DIRECTIONS, NODE_MOTION_FLOW_SHAPES, NODE_MOTION_FOLLOW_AXES, NODE_MOTION_KINDS, NODE_MOTION_LOOK_AT_AXES, NODE_MOTION_PARTICLE_ACTIONS, NODE_MOTION_PARTICLE_MAX_COUNT, NODE_MOTION_PARTICLE_PRESETS, NODE_MOTION_PATH_FORWARD_AXES, NODE_MOTION_PATH_TIMING_MODES, NODE_MOTION_SCALE_ORIGINS, NODE_MOTION_SCAN_DIRECTIONS, NODE_MOTION_TRIGGER_KINDS, NODE_MOTION_UV_ACTIONS, NODE_MOTION_UV_AXES, NODE_MOTION_UV_DIRECTIONS, NODE_MOTION_UV_PRESETS, NODE_MOTION_UV_SOURCES, resolveGlbAnimationClip, resolveNodeMotionCameraView, resolveNodeMotionFlowTarget, resolveNodeMotionParticleAction, resolveNodeMotionPathTarget, resolveNodeMotionTrigger, resolveNodeMotionUvAction, resolvePathMotionDurationSeconds, resolveTimelineNodeMotionAction, supportsNodeExplodeMotion, supportsNodeFlowIndicatorMotion, supportsNodeGlbClipMotion, supportsNodeParticleMotion, supportsNodeScaleMotion, supportsNodeScanLightMotion, supportsNodeUvMotion, updateNodeMotionField, validateSceneSnapshot, wrapUvMotionPhase, type CameraTransitionMotion, type DataMappingMotion, type DataRequestExecutor, type DataResponseDescriptor, type Editor, type ExplodeMotion, type FlowColorDataMappingMotion, type FlowIndicatorMotion, type FollowMotion, type GlbClipMotion, type LookAtMotion, type NodeMotion, type NodeMotionDataConditionTrigger, type ParticleMotion, type PathMotion, type ScaleMotion, type ScanLightMotion, type UvMotion } from "../index";
 
 describe("node motion authoring", () => {
   it("commits, validates, copies, removes, and restores motion through Editor", () => {
@@ -7473,6 +7473,749 @@ describe("camera transition motions", () => {
   });
 });
 
+describe("uv motions", () => {
+  it("validates, persists, undoes/redoes, copies/pastes, and .ek3d round-trips preset uv-motion on root objects and GLB children", () => {
+    expect(NODE_MOTION_KINDS).toContain("uv-motion");
+    expect(NODE_MOTION_UV_SOURCES).toEqual(["preset"]);
+    expect(NODE_MOTION_UV_PRESETS).toEqual(["water", "arrows", "stripes"]);
+    expect(NODE_MOTION_UV_AXES).toEqual(["u", "v"]);
+    expect(NODE_MOTION_UV_DIRECTIONS).toEqual(["forward", "reverse"]);
+    expect(NODE_MOTION_UV_ACTIONS).toEqual(["start", "stop", "toggle"]);
+    expect(DEFAULT_UV_MOTION).toMatchObject({
+      kind: "uv-motion",
+      source: "preset",
+      preset: "water",
+      axis: "u",
+      direction: "forward",
+      speed: 1,
+      repeatAlong: 4,
+      repeatAcross: 1,
+      opacity: 0.85,
+      action: "start",
+      trigger: { kind: "scene-load" }
+    });
+    expect(isUvMotion(DEFAULT_UV_MOTION)).toBe(true);
+    expect(getNodeMotionPropertyChannel(DEFAULT_UV_MOTION)).toBe("uv-motion");
+    expect(resolveNodeMotionUvAction({ action: undefined })).toBe("start");
+    expect(resolveNodeMotionUvAction({ action: "toggle" })).toBe("toggle");
+    expect(resolveNodeMotionTrigger({
+      kind: "uv-motion",
+      source: "preset",
+      preset: "water",
+      axis: "u",
+      direction: "forward",
+      speed: 1,
+      repeatAlong: 4,
+      repeatAcross: 1,
+      color: "#38bdf8",
+      opacity: 0.85
+    })).toEqual({ kind: "scene-load" });
+    expect(evaluateUvMotionPhaseDelta(0.5, 2, "forward")).toBeCloseTo(1, 6);
+    expect(evaluateUvMotionPhaseDelta(0.5, 2, "reverse")).toBeCloseTo(-1, 6);
+    expect(evaluateUvMotionPhaseDelta(0.5, 0, "forward")).toBe(0);
+    expect(wrapUvMotionPhase(1.25)).toBeCloseTo(0.25, 6);
+    expect(wrapUvMotionPhase(-0.25)).toBeCloseTo(0.75, 6);
+    expect(wrapUvMotionPhase(0)).toBe(0);
+
+    const pipeGlb = createUvMeshBoxGlb("PipeRoot", [4, 1, 1]);
+    const pipeManifest = createGlbImportManifest({
+      gltf: {
+        parser: {
+          json: {
+            asset: { version: "2.0" },
+            scenes: [{ nodes: [0, 1] }],
+            nodes: [{ name: "PipeElbow" }, { name: "PipeCamera", camera: 0 }],
+            cameras: [{ name: "PipeCamera", type: "perspective" }]
+          }
+        }
+      }
+    });
+    const editor = createEditor();
+    try {
+      expect(editor.dispatch({
+        type: "import-glb",
+        objectId: "pipe",
+        name: "Pipe",
+        expandImportedTargets: true,
+        asset: { id: "pipe-glb", source: pipeGlb, metadata: attachGlbImportManifestMetadata(undefined, pipeManifest) }
+      }).ok).toBe(true);
+      expect(editor.dispatch({
+        type: "import-glb",
+        objectId: "valve",
+        name: "Valve",
+        asset: { id: "valve-glb", source: pipeGlb }
+      }).ok).toBe(true);
+
+      const snapshot0 = editor.getSnapshot();
+      const elbowNode = Object.values(snapshot0.nodes).find((node) => node.kind === "imported" && node.name === "PipeElbow")!;
+      const camNode = Object.values(snapshot0.nodes).find((node) => node.kind === "imported" && node.source.kind === "camera")!;
+
+      expect(supportsNodeUvMotion(snapshot0.nodes.pipe)).toBe(true);
+      expect(supportsNodeUvMotion(elbowNode)).toBe(true);
+      expect(supportsNodeUvMotion(camNode)).toBe(false);
+      // Existing flow-indicator support remains intact
+      expect(supportsNodeFlowIndicatorMotion(snapshot0.nodes.pipe)).toBe(true);
+
+      // Camera node rejects uv-motion
+      expect(editor.dispatch({
+        type: "set-node-motions",
+        nodeId: camNode.id,
+        motions: [DEFAULT_UV_MOTION]
+      }).ok).toBe(false);
+
+      const uvMotion: UvMotion = {
+        id: "uv-1",
+        kind: "uv-motion",
+        source: "preset",
+        preset: "arrows",
+        axis: "v",
+        direction: "reverse",
+        speed: 1.5,
+        repeatAlong: 6,
+        repeatAcross: 2,
+        color: "#22c55e",
+        opacity: 0.75,
+        action: "toggle",
+        trigger: { kind: "click", targetNodeId: "valve" }
+      };
+      expect(editor.dispatch({
+        type: "set-node-motions",
+        nodeId: "pipe",
+        motions: [uvMotion]
+      }).ok).toBe(true);
+      expect(editor.dispatch({
+        type: "set-node-motions",
+        nodeId: elbowNode.id,
+        motions: [{ ...DEFAULT_UV_MOTION, id: "uv-1", preset: "stripes" }]
+      }).ok).toBe(true);
+      const committed = editor.getSnapshot();
+
+      // Reject invalid UV motion configurations without mutating committed snapshot
+      const invalidVariants: unknown[] = [
+        { ...uvMotion, source: "unknown" },
+        { ...uvMotion, preset: "bubbles" },
+        { ...uvMotion, axis: "x" },
+        { ...uvMotion, direction: "sideways" },
+        { ...uvMotion, speed: -0.1 },
+        { ...uvMotion, speed: Number.NaN },
+        { ...uvMotion, repeatAlong: 0 },
+        { ...uvMotion, repeatAlong: -2 },
+        { ...uvMotion, repeatAcross: 0 },
+        { ...uvMotion, repeatAcross: Number.POSITIVE_INFINITY },
+        { ...uvMotion, color: "cyan" },
+        { ...uvMotion, opacity: -0.05 },
+        { ...uvMotion, opacity: 1.2 },
+        { ...uvMotion, action: "pause" },
+        { ...uvMotion, runtimePhase: 0.5 }
+      ];
+      for (const bad of invalidVariants) {
+        expect(editor.dispatch({
+          type: "set-node-motions",
+          nodeId: "pipe",
+          motions: [bad as NodeMotion]
+        }).ok).toBe(false);
+      }
+      expect(editor.getSnapshot()).toBe(committed);
+      expect(validateSceneSnapshot(committed).ok).toBe(true);
+
+      // Issue 01 scope boundary: uv-motion is not exposed as a Timeline action until Issue 05
+      expect(getTimelineActionNodeMotionCandidates(committed).filter((c) => c.motionKind === "uv-motion")).toEqual([]);
+      expect(resolveTimelineNodeMotionAction(committed, { nodeId: "pipe", motionId: "uv-1" })).toBeNull();
+      expect(resolveTimelineNodeMotionAction(committed, { nodeId: "pipe", motionIndex: 0 })).toBeNull();
+
+      // Undo & redo
+      expect(editor.undo().ok).toBe(true);
+      expect(getNodeMotions(editor.getSnapshot().nodes[elbowNode.id])).toEqual([]);
+      expect(editor.redo().ok).toBe(true);
+      expect(getNodeMotions(editor.getSnapshot().nodes[elbowNode.id])).toEqual([{ ...DEFAULT_UV_MOTION, id: "uv-1", preset: "stripes" }]);
+
+      // Clipboard copy & paste preserves uv-motion and remaps trigger target when pasted together
+      const clipboard = createNodeClipboardPayload(editor.getSnapshot(), ["pipe", "valve"]);
+      expect(clipboard).not.toBeNull();
+      const pasted = editor.dispatch({ type: "paste-objects", payload: clipboard! });
+      expect(pasted.ok).toBe(true);
+      const pastedPipe = Object.values(editor.getSnapshot().nodes).find(
+        (node) => node.kind === "object" && node.id !== "pipe" && node.id !== "valve" && getNodeMotions(node)[0]?.kind === "uv-motion"
+      );
+      const pastedValve = Object.values(editor.getSnapshot().nodes).find(
+        (node) => node.kind === "object" && node.id !== "pipe" && node.id !== "valve" && node.id !== pastedPipe?.id
+      );
+      expect(pastedPipe).toBeDefined();
+      expect(pastedValve).toBeDefined();
+      const pastedMotion = getNodeMotions(pastedPipe)[0] as UvMotion;
+      expect(pastedMotion).toMatchObject({
+        ...uvMotion,
+        trigger: { kind: "click", targetNodeId: pastedValve!.id }
+      });
+
+      // .ek3d export & restore round-trip
+      const exported = editor.exportProject();
+      expect(exported.ok).toBe(true);
+      const reopened = createEditor();
+      try {
+        expect(reopened.importProject(exported.packageBytes!).ok).toBe(true);
+        expect(getNodeMotions(reopened.getSnapshot().nodes.pipe)).toEqual([uvMotion]);
+        expect(getNodeMotions(reopened.getSnapshot().nodes[elbowNode.id])).toEqual([
+          { ...DEFAULT_UV_MOTION, id: "uv-1", preset: "stripes" }
+        ]);
+      } finally {
+        reopened.dispose();
+      }
+    } finally {
+      editor.dispose();
+    }
+  });
+
+  it("previews built-in preset UV overlays on root and GLB child meshes, supports stop/selection/presentation/dispose cleanup, and never mutates materials or snapshots", async () => {
+    const pipeGlb = createUvPipeWithChildGlb();
+    const pipeManifest = createGlbImportManifest({
+      gltf: {
+        parser: {
+          json: {
+            asset: { version: "2.0" },
+            scenes: [{ nodes: [0] }],
+            nodes: [
+              { name: "PipeRoot", children: [1] },
+              { name: "PipeElbow", mesh: 0 }
+            ],
+            meshes: [{ name: "ElbowMesh", primitives: [{ attributes: { POSITION: 0, TEXCOORD_0: 1 } }] }]
+          }
+        }
+      }
+    });
+    const editor = createEditor();
+    try {
+      expect(editor.dispatch({
+        type: "import-glb",
+        objectId: "pipe",
+        name: "Pipe",
+        expandImportedTargets: true,
+        asset: { id: "pipe-glb", source: pipeGlb, metadata: attachGlbImportManifestMetadata(undefined, pipeManifest) }
+      }).ok).toBe(true);
+      expect(editor.dispatch({
+        type: "import-glb",
+        objectId: "valve",
+        name: "Valve",
+        asset: { id: "valve-glb", source: pipeGlb }
+      }).ok).toBe(true);
+
+      const elbowNode = Object.values(editor.getSnapshot().nodes).find((n) => n.kind === "imported" && n.name === "PipeElbow")!;
+      // Configure an explicit stop action + click trigger to verify single-item edit preview STILL plays immediately
+      const stopClickUv: UvMotion = {
+        id: "uv-1",
+        kind: "uv-motion",
+        source: "preset",
+        preset: "arrows",
+        axis: "v",
+        direction: "reverse",
+        speed: 2,
+        repeatAlong: 6,
+        repeatAcross: 2,
+        color: "#22c55e",
+        opacity: 0.7,
+        action: "stop",
+        trigger: { kind: "click", targetNodeId: "valve" }
+      };
+      expect(editor.dispatch({ type: "set-node-motions", nodeId: "pipe", motions: [stopClickUv] }).ok).toBe(true);
+      expect(editor.dispatch({
+        type: "set-node-motions",
+        nodeId: elbowNode.id,
+        motions: [{ ...DEFAULT_UV_MOTION, id: "uv-child", preset: "stripes", axis: "u", direction: "forward", speed: 1.5, color: "#f59e0b", opacity: 0.9 }]
+      }).ok).toBe(true);
+
+      const harness = createMotionRuntimeHarness(pipeGlb, "/pipe.glb");
+      const runtime = harness.mount(editor);
+      await runtime.project();
+
+      const findUvOverlays = (): Mesh[] => {
+        const meshes: Mesh[] = [];
+        runtime.scene.traverse((obj) => {
+          if ((obj as Mesh).isMesh && obj.userData.runtimeMotionEffect === "uv-motion") {
+            meshes.push(obj as Mesh);
+          }
+        });
+        return meshes;
+      };
+
+      const pipeObject = runtime.getNodeTarget("pipe")!;
+      let sourceMesh: Mesh | null = null;
+      pipeObject.traverse((obj) => {
+        if (!sourceMesh && (obj as Mesh).isMesh) sourceMesh = obj as Mesh;
+      });
+      expect(sourceMesh).not.toBeNull();
+      const originalMaterial = sourceMesh!.material;
+
+      // 1. Single-item edit preview on root (even with action="stop" & click trigger) renders immediately
+      expect(editor.dispatch({ type: "select-node", nodeId: "pipe" }).ok).toBe(true);
+      await runtime.project();
+      expect(runtime.getNodeMotionPreviewState?.("pipe", 0)).toBe("ready");
+      expect(runtime.startNodeMotionPreview?.("pipe", 0)).toBe(true);
+      expect(runtime.getNodeMotionPreviewState?.("pipe", 0)).toBe("playing");
+
+      const overlays = findUvOverlays();
+      expect(overlays.length).toBeGreaterThan(0);
+      const overlay = overlays[0]!;
+      expect(overlay.userData.runtimeOnly).toBe(true);
+      expect(overlay.geometry).toBe(sourceMesh!.geometry);
+      expect(sourceMesh!.material).toBe(originalMaterial);
+      const mat = overlay.material as {
+        transparent: boolean;
+        depthWrite: boolean;
+        polygonOffset: boolean;
+        uniforms: Record<string, { value: unknown }>;
+      };
+      expect(mat.transparent).toBe(true);
+      expect(mat.depthWrite).toBe(false);
+      expect(mat.polygonOffset).toBe(true);
+      expect(mat.uniforms.uPreset!.value).toBe(1); // arrows
+      expect(mat.uniforms.uAxisMode!.value).toBe(1); // v
+      expect(mat.uniforms.uFlowDir!.value).toBe(-1); // reverse
+      expect(mat.uniforms.uRepeatAlong!.value).toBe(6);
+      expect(mat.uniforms.uRepeatAcross!.value).toBe(2);
+      expect(mat.uniforms.uOpacity!.value).toBeCloseTo(0.7, 5);
+      expect((mat.uniforms.uColor!.value as Color).getHexString()).toBe("22c55e");
+
+      // Advance frames: phase wraps smoothly in reverse direction
+      harness.frame(0);
+      expect(mat.uniforms.uPhase!.value).toBe(0);
+      harness.frame(200); // 0.2s * 2 cycles/s * -1 = -0.4 -> wrapped 0.6
+      expect(mat.uniforms.uPhase!.value).toBeCloseTo(0.6, 5);
+      harness.frame(400); // another -0.4 -> 0.2
+      expect(mat.uniforms.uPhase!.value).toBeCloseTo(0.2, 5);
+
+      // Persisted snapshot contains zero runtime shader/mesh/phase leakage
+      expect(JSON.stringify(editor.getSnapshot())).not.toContain("runtimeMotionEffect");
+      expect(JSON.stringify(editor.getSnapshot())).not.toContain("uPhase");
+
+      // Stop preview removes all overlays and restores edit state
+      runtime.stopNodeMotionPreview?.();
+      expect(findUvOverlays()).toHaveLength(0);
+      expect(runtime.scene.getObjectByName("runtime-uv-motion-effects")).toBeUndefined();
+      expect(sourceMesh!.material).toBe(originalMaterial);
+
+      // 2. Preview on renderable GLB child node + cleanup on selection switch
+      expect(editor.dispatch({ type: "select-node", nodeId: elbowNode.id }).ok).toBe(true);
+      await runtime.project();
+      expect(runtime.getNodeMotionPreviewState?.(elbowNode.id, 0)).toBe("ready");
+      expect(runtime.startNodeMotionPreview?.(elbowNode.id, 0)).toBe(true);
+      const childOverlays = findUvOverlays();
+      expect(childOverlays).toHaveLength(1);
+      const childMat = childOverlays[0]!.material as { uniforms: Record<string, { value: unknown }> };
+      expect(childMat.uniforms.uPreset!.value).toBe(2); // stripes
+      expect(childMat.uniforms.uAxisMode!.value).toBe(0); // u
+      expect(childMat.uniforms.uFlowDir!.value).toBe(1); // forward
+      harness.frame(0);
+      harness.frame(200); // 0.2s * 1.5 = 0.3
+      expect(childMat.uniforms.uPhase!.value).toBeCloseTo(0.3, 5);
+
+      // Switching selected node stops preview and removes overlays
+      expect(editor.dispatch({ type: "select-node", nodeId: "valve" }).ok).toBe(true);
+      await runtime.project();
+      expect(findUvOverlays()).toHaveLength(0);
+
+      // 3. Entering presentation mode stops active edit preview cleanly
+      expect(editor.dispatch({ type: "select-node", nodeId: "pipe" }).ok).toBe(true);
+      await runtime.project();
+      expect(runtime.startNodeMotionPreview?.("pipe", 0)).toBe(true);
+      expect(findUvOverlays().length).toBeGreaterThan(0);
+      runtime.setPresentationMode?.(true);
+      // pipe has click trigger (not scene-load), while elbowNode has scene-load -> only elbowNode's presentation overlay remains
+      const afterEnterOverlays = findUvOverlays();
+      expect(afterEnterOverlays.every((m) => m.userData.nodeId === elbowNode.id)).toBe(true);
+
+      // 4. Disposing runtime removes all remaining overlays cleanly
+      runtime.dispose();
+      expect(findUvOverlays()).toHaveLength(0);
+
+      // 5. Transform interaction guards: preview detaches gizmo & locks target transform edits, and active drag blocks preview
+      const dragListeners: Record<string, Set<() => void>> = { change: new Set(), mouseDown: new Set(), mouseUp: new Set(), objectChange: new Set() };
+      const dragHelper = new Group();
+      let attachedTarget: unknown = null;
+      const dragRuntime = editor.mountRuntime({
+        container: document.createElement("div"),
+        resolver: new AssetResolverBridge(() => ({ uri: "/pipe.glb" })),
+        loader: { load: async () => (await new GLTFLoader().parseAsync(pipeGlb.buffer, "")).scene },
+        rendererFactory: (container) => ({
+          domElement: container.ownerDocument.createElement("canvas"),
+          setSize() {}, render() {}, dispose() {}
+        }),
+        interactions: { transform: true },
+        transformControlsFactory: () => ({
+          attach(obj) { attachedTarget = obj; },
+          detach() { attachedTarget = null; },
+          dispose() {},
+          getHelper: () => dragHelper,
+          setMode() {},
+          setTranslationSnap() {},
+          setRotationSnap() {},
+          setScaleSnap() {},
+          addEventListener(type, listener) { dragListeners[type]?.add(listener); },
+          removeEventListener(type, listener) { dragListeners[type]?.delete(listener); }
+        })
+      });
+      try {
+        expect(editor.dispatch({ type: "select-node", nodeId: "pipe" }).ok).toBe(true);
+        await dragRuntime.project();
+        expect(attachedTarget).not.toBeNull();
+        expect(dragRuntime.startNodeMotionPreview?.("pipe", 0)).toBe(true);
+        expect(attachedTarget).toBeNull();
+        expect(dragRuntime.scene.getObjectByName("runtime-uv-motion-effects")).toBeDefined();
+
+        // While previewing, target transform edits are locked until preview stops
+        const lockedResult = editor.dispatch({ type: "set-node-transform", nodeId: "pipe", transform: { position: [1, 0, 0] } });
+        expect(lockedResult.ok).toBe(false);
+        expect(lockedResult.error).toContain("motion-preview-locked");
+
+        // Stopping UV preview removes overlays, re-attaches gizmo, and unlocks transforms
+        dragRuntime.stopNodeMotionPreview?.();
+        expect(dragRuntime.scene.getObjectByName("runtime-uv-motion-effects")).toBeUndefined();
+        expect(attachedTarget).not.toBeNull();
+
+        // Active transform drag blocks starting UV preview until drag ends
+        for (const listener of [...dragListeners.mouseDown!]) listener();
+        expect(dragRuntime.startNodeMotionPreview?.("pipe", 0)).toBe(false);
+        expect(dragRuntime.scene.getObjectByName("runtime-uv-motion-effects")).toBeUndefined();
+        for (const listener of [...dragListeners.mouseUp!]) listener();
+        expect(dragRuntime.startNodeMotionPreview?.("pipe", 0)).toBe(true);
+        dragRuntime.stopNodeMotionPreview?.();
+      } finally {
+        dragRuntime.dispose();
+      }
+    } finally {
+      editor.dispose();
+    }
+  });
+
+  it("supports scene-load auto-flow, valve click toggle/stop, data-condition triggers, and parallel material/data-color playback in presentation mode", async () => {
+    const pipeGlb = createUvMeshBoxGlb("PipeMesh", [4, 1, 1]);
+    let telemetry: { valveOpen: boolean; temp: number } = { valveOpen: false, temp: 25 };
+    const executor: DataRequestExecutor = async () => ({
+      ok: true,
+      status: 200,
+      contentType: "application/json",
+      body: JSON.stringify({ deviceId: "pipe-c", valveOpen: telemetry.valveOpen, temp: telemetry.temp })
+    } as DataResponseDescriptor);
+    const editor = createEditor({ executor });
+    try {
+      expect(editor.dispatch({ type: "import-glb", objectId: "auto-pipe", name: "AutoPipe", asset: { id: "pipe-a", source: pipeGlb } }).ok).toBe(true);
+      expect(editor.dispatch({ type: "import-glb", objectId: "valved-pipe", name: "ValvedPipe", asset: { id: "pipe-b", source: pipeGlb } }).ok).toBe(true);
+      expect(editor.dispatch({ type: "import-glb", objectId: "valve", name: "Valve", asset: { id: "valve-asset", source: pipeGlb } }).ok).toBe(true);
+      expect(editor.dispatch({ type: "import-glb", objectId: "data-pipe", name: "DataPipe", asset: { id: "pipe-c", source: pipeGlb } }).ok).toBe(true);
+
+      // Setup data source for data-pipe
+      const connCmd = buildSaveDataConnectionCommand(editor.getSnapshot(), {
+        id: "conn-1",
+        name: "Plant API",
+        baseUrl: "https://api.example.test",
+        auth: { kind: "none" },
+        headers: {},
+        timeoutMs: 5000
+      });
+      expect(connCmd.ok && editor.dispatch(connCmd.command).ok).toBe(true);
+      const queryCmd = buildSaveDataQueryCommand(editor.getSnapshot(), {
+        id: "query-1",
+        name: "Pipe Status",
+        connectionId: "conn-1",
+        method: "GET",
+        readOnly: true,
+        path: "/pipe",
+        headers: {},
+        parameters: [],
+        successCondition: null,
+        updatePolicy: createDefaultDataQueryUpdatePolicy(),
+        mapping: {
+          mode: "single",
+          root: [],
+          identity: { kind: "path", path: [{ kind: "key", key: "deviceId" }], valueType: "string" },
+          displayName: null,
+          properties: [
+            { key: "valveOpen", label: "Valve Open", type: "boolean", nullable: false, unit: null, source: [{ kind: "key", key: "valveOpen" }], transform: { kind: "raw" }, range: null, allowed: null },
+            { key: "temp", label: "Temp", type: "number", nullable: false, unit: "°C", source: [{ kind: "key", key: "temp" }], transform: { kind: "number" }, range: null, allowed: null }
+          ],
+          observedAt: null,
+          sourceQuality: null
+        }
+      });
+      expect(queryCmd.ok && editor.dispatch(queryCmd.command).ok).toBe(true);
+      const bindCmd = buildSaveDataObjectBindingCommand(editor.getSnapshot(), {
+        objectNodeId: "data-pipe",
+        queryId: "query-1",
+        deviceId: "pipe-c",
+        enabled: true,
+        parameterOverrides: {},
+        details: [{ key: "valveOpen" }, { key: "temp" }],
+        color: {
+          propertyKey: "temp",
+          rules: [{ operator: "gte", value: 80, color: "#ef4444" }]
+        }
+      });
+      expect(bindCmd.ok && editor.dispatch(bindCmd.command).ok).toBe(true);
+
+      // 1. auto-pipe: default scene-load water UV motion + parallel material transitions (color, highlight, opacity)
+      expect(editor.dispatch({
+        type: "set-node-motions",
+        nodeId: "auto-pipe",
+        motions: [
+          { ...DEFAULT_UV_MOTION, id: "uv-auto", preset: "water", speed: 1, color: "#38bdf8", opacity: 0.85 },
+          { id: "mat-color", kind: "material-transition", property: "color", color: "#ef4444", durationSeconds: 1, easing: "linear", trigger: { kind: "scene-load" } },
+          { id: "mat-highlight", kind: "material-transition", property: "highlight", color: "#f59e0b", emissiveIntensity: 1.5, durationSeconds: 1, easing: "linear", trigger: { kind: "scene-load" } },
+          { id: "mat-opacity", kind: "material-transition", property: "opacity", opacity: 0.4, durationSeconds: 1, easing: "linear", trigger: { kind: "scene-load" } }
+        ]
+      }).ok).toBe(true);
+
+      // 2. valved-pipe: click valve -> toggle UV motion, plus an explicit stop UV motion
+      expect(editor.dispatch({
+        type: "set-node-motions",
+        nodeId: "valved-pipe",
+        motions: [
+          {
+            ...DEFAULT_UV_MOTION,
+            id: "uv-toggle",
+            preset: "arrows",
+            axis: "u",
+            direction: "forward",
+            speed: 2,
+            action: "toggle",
+            trigger: { kind: "click", targetNodeId: "valve" }
+          },
+          {
+            ...DEFAULT_UV_MOTION,
+            id: "uv-stop",
+            action: "stop",
+            trigger: { kind: "click", targetNodeId: "valved-pipe" }
+          }
+        ]
+      }).ok).toBe(true);
+
+      // 3. data-pipe: data-condition start when valveOpen === true, stop when valveOpen === false
+      expect(editor.dispatch({
+        type: "set-node-motions",
+        nodeId: "data-pipe",
+        motions: [
+          {
+            ...DEFAULT_UV_MOTION,
+            id: "uv-data-start",
+            preset: "stripes",
+            action: "start",
+            trigger: { kind: "data-condition", propertyKey: "valveOpen", operator: "eq", value: true }
+          },
+          {
+            ...DEFAULT_UV_MOTION,
+            id: "uv-data-stop",
+            preset: "stripes",
+            action: "stop",
+            trigger: { kind: "data-condition", propertyKey: "valveOpen", operator: "eq", value: false }
+          }
+        ]
+      }).ok).toBe(true);
+
+      const harness = createMotionRuntimeHarness(pipeGlb, "/pipe.glb");
+      const runtime = harness.mount(editor);
+      await runtime.project();
+
+      const findUvOverlaysFor = (targetNodeId: string): Mesh[] => {
+        const meshes: Mesh[] = [];
+        runtime.scene.traverse((obj) => {
+          if ((obj as Mesh).isMesh && obj.userData.runtimeMotionEffect === "uv-motion" && obj.userData.nodeId === targetNodeId) {
+            meshes.push(obj as Mesh);
+          }
+        });
+        return meshes;
+      };
+
+      const getFirstMesh = (targetNodeId: string): Mesh => {
+        let found: Mesh | null = null;
+        runtime.getNodeTarget(targetNodeId)!.traverse((obj) => {
+          if (!found && (obj as Mesh).isMesh) found = obj as Mesh;
+        });
+        return found!;
+      };
+
+      const autoOriginalMat = getFirstMesh("auto-pipe").material;
+      const dataOriginalMat = getFirstMesh("data-pipe").material;
+
+      // Enter presentation mode
+      runtime.setPresentationMode?.(true);
+      await new Promise((resolve) => setTimeout(resolve, 20));
+
+      // auto-pipe starts UV flow AND all 3 material transitions in parallel!
+      expect(findUvOverlaysFor("auto-pipe")).toHaveLength(1);
+      expect(findUvOverlaysFor("valved-pipe")).toHaveLength(0);
+      expect(findUvOverlaysFor("data-pipe")).toHaveLength(0);
+
+      harness.frame(0);
+      harness.frame(1000);
+      // Both UV overlay phase AND material color/highlight/opacity transitions progressed simultaneously!
+      expect(findUvOverlaysFor("auto-pipe")).toHaveLength(1);
+      const autoActiveMat = getFirstMesh("auto-pipe").material as MeshStandardMaterial;
+      expect(autoActiveMat.color.getHexString()).toBe("ef4444");
+      expect(autoActiveMat.emissive.getHexString()).toBe("f59e0b");
+      expect(autoActiveMat.emissiveIntensity).toBeCloseTo(1.5, 4);
+      expect(autoActiveMat.opacity).toBeCloseTo(0.4, 4);
+
+      // valved-pipe: trigger toggle ON -> overlay appears and animates
+      expect(runtime.triggerPresentationNode?.("valved-pipe", 0)).toBe(true);
+      expect(findUvOverlaysFor("valved-pipe")).toHaveLength(1);
+      const valvedMat = findUvOverlaysFor("valved-pipe")[0]!.material as { uniforms: Record<string, { value: number }> };
+      harness.frame(1100);
+      harness.frame(1200);
+      expect(valvedMat.uniforms.uPhase!.value).toBeCloseTo(0.2, 5);
+
+      // trigger toggle OFF -> overlay hidden/removed, clean pipe wall restored
+      expect(runtime.triggerPresentationNode?.("valved-pipe", 0)).toBe(true);
+      expect(findUvOverlaysFor("valved-pipe")).toHaveLength(0);
+
+      // trigger toggle ON again, then explicit STOP action -> overlay removed
+      expect(runtime.triggerPresentationNode?.("valved-pipe", 0)).toBe(true);
+      expect(findUvOverlaysFor("valved-pipe")).toHaveLength(1);
+      expect(runtime.triggerPresentationNode?.("valved-pipe", 1)).toBe(true);
+      expect(findUvOverlaysFor("valved-pipe")).toHaveLength(0);
+
+      // data-pipe: data-condition valveOpen=true starts UV flow + data color rule temp=90 turns pipe red in parallel!
+      telemetry = { valveOpen: true, temp: 90 };
+      await editor.getDataService!().refreshPreview();
+      expect(findUvOverlaysFor("data-pipe")).toHaveLength(1);
+      const dataActiveMat = getFirstMesh("data-pipe").material as MeshStandardMaterial;
+      expect(dataActiveMat.color.getHexString()).toBe("ef4444");
+
+      // Re-triggering start while active preserves continuous phase instead of resetting
+      harness.frame(1300);
+      harness.frame(1550);
+      const dataUvMat = findUvOverlaysFor("data-pipe")[0]!.material as { uniforms: Record<string, { value: number }> };
+      const phaseMidFlow = dataUvMat.uniforms.uPhase!.value;
+      expect(phaseMidFlow).toBeCloseTo(0.25, 5);
+      expect(runtime.triggerPresentationNode?.("data-pipe", 0)).toBe(true);
+      expect(dataUvMat.uniforms.uPhase!.value).toBeCloseTo(phaseMidFlow, 5);
+
+      // data-condition valveOpen=false triggers stop -> UV overlay removed while data color stays red!
+      telemetry = { valveOpen: false, temp: 90 };
+      await editor.getDataService!().refreshPreview();
+      expect(findUvOverlaysFor("data-pipe")).toHaveLength(0);
+      expect((getFirstMesh("data-pipe").material as MeshStandardMaterial).color.getHexString()).toBe("ef4444");
+
+      // Exit presentation mode -> all overlays removed and edit materials cleanly restored
+      runtime.setPresentationMode?.(false);
+      expect(findUvOverlaysFor("auto-pipe")).toHaveLength(0);
+      expect(findUvOverlaysFor("valved-pipe")).toHaveLength(0);
+      expect(findUvOverlaysFor("data-pipe")).toHaveLength(0);
+      expect(getFirstMesh("auto-pipe").material).toBe(autoOriginalMat);
+      expect(getFirstMesh("data-pipe").material).toBe(dataOriginalMat);
+    } finally {
+      editor.dispose();
+    }
+  });
+
+  it("retains uv-motion config, surfaces bilingual diagnostics and problems when meshes lack UVs or no mesh exists, and skips safely without throwing", async () => {
+    const noUvGlb = createMeshBoxGlb("NoUvPipe", [2, 1, 1]);
+    const emptyGlb = encodeGlb({
+      asset: { version: "2.0" },
+      scene: 0,
+      scenes: [{ nodes: [0] }],
+      nodes: [{ name: "EmptyAnchor" }]
+    });
+
+    const editor = createEditor();
+    try {
+      expect(editor.dispatch({ type: "import-glb", objectId: "no-uv-pipe", name: "NoUvPipe", asset: { id: "no-uv-asset" } }).ok).toBe(true);
+      expect(editor.dispatch({ type: "import-glb", objectId: "empty-node", name: "EmptyNode", asset: { id: "empty-asset" } }).ok).toBe(true);
+
+      // Config saves cleanly even on UV-less and mesh-less nodes
+      expect(editor.dispatch({ type: "set-node-motions", nodeId: "no-uv-pipe", motions: [DEFAULT_UV_MOTION] }).ok).toBe(true);
+      expect(editor.dispatch({ type: "set-node-motions", nodeId: "empty-node", motions: [DEFAULT_UV_MOTION] }).ok).toBe(true);
+
+      // Also verify mixed sibling meshes (one with UVs, one without UVs) overlay ONLY the UV-bearing mesh cleanly
+      expect(editor.dispatch({ type: "import-glb", objectId: "mixed-pipe", name: "MixedPipe", asset: { id: "mixed-asset" } }).ok).toBe(true);
+      expect(editor.dispatch({ type: "set-node-motions", nodeId: "mixed-pipe", motions: [DEFAULT_UV_MOTION] }).ok).toBe(true);
+      const mixedRoot = new Group();
+      const uvGeom = new BoxGeometry(2, 1, 1);
+      const uvMesh = new Mesh(uvGeom, new MeshStandardMaterial());
+      uvMesh.name = "UvSegment";
+      const plainGeom = new BoxGeometry(1, 1, 1);
+      plainGeom.deleteAttribute("uv");
+      const plainMesh = new Mesh(plainGeom, new MeshStandardMaterial());
+      plainMesh.name = "PlainFlange";
+      mixedRoot.add(uvMesh, plainMesh);
+
+      const glbs: Record<string, Uint8Array<ArrayBuffer>> = {
+        "/no-uv-asset.glb": noUvGlb,
+        "/empty-asset.glb": emptyGlb
+      };
+      const runtime = editor.mountRuntime({
+        container: document.createElement("div"),
+        resolver: new AssetResolverBridge((asset) => ({ uri: `/${asset.id}.glb` })),
+        loader: {
+          load: async (resolved) => resolved.uri === "/mixed-asset.glb"
+            ? mixedRoot
+            : (await new GLTFLoader().parseAsync(glbs[resolved.uri]!.buffer, "")).scene
+        },
+        rendererFactory: (container) => ({
+          domElement: container.ownerDocument.createElement("canvas"),
+          setSize() {}, render() {}, dispose() {}
+        })
+      });
+      await runtime.project();
+
+      // Mixed node is ready with no UV problem and creates an overlay ONLY for the UV-bearing mesh
+      expect(runtime.getNodeMotionPreviewState?.("mixed-pipe", 0)).toBe("ready");
+      expect(runtime.getProblems().filter((p) => p.objectId === "mixed-pipe")).toEqual([]);
+      expect(editor.dispatch({ type: "select-node", nodeId: "mixed-pipe" }).ok).toBe(true);
+      await runtime.project();
+      expect(runtime.startNodeMotionPreview?.("mixed-pipe", 0)).toBe(true);
+      const mixedOverlays: Mesh[] = [];
+      runtime.scene.traverse((obj) => {
+        if ((obj as Mesh).isMesh && obj.userData.runtimeMotionEffect === "uv-motion") {
+          mixedOverlays.push(obj as Mesh);
+        }
+      });
+      expect(mixedOverlays).toHaveLength(1);
+      expect(mixedOverlays[0]!.geometry).toBe(uvGeom);
+      runtime.stopNodeMotionPreview?.();
+
+      // Preview states clearly distinguish missing UV vs missing mesh
+      expect(runtime.getNodeMotionPreviewState?.("no-uv-pipe", 0)).toBe("uv-missing");
+      expect(runtime.getNodeMotionPreviewState?.("empty-node", 0)).toBe("mesh-unsupported");
+
+      // Runtime problems surface both issues for the Problems panel
+      const problems = runtime.getProblems();
+      expect(problems.find((p) => p.code === "motion-uv-missing")).toMatchObject({
+        severity: "warning",
+        code: "motion-uv-missing",
+        objectId: "no-uv-pipe",
+        display: {
+          titleDescriptor: { key: "problem.motionUv.missingUv.title" },
+          detailDescriptor: { key: "problem.motionUv.missingUv.detail" }
+        }
+      });
+      expect(problems.find((p) => p.code === "motion-uv-no-mesh")).toMatchObject({
+        severity: "warning",
+        code: "motion-uv-no-mesh",
+        objectId: "empty-node",
+        display: {
+          titleDescriptor: { key: "problem.motionUv.noMesh.title" },
+          detailDescriptor: { key: "problem.motionUv.noMesh.detail" }
+        }
+      });
+
+      // Preview and presentation playback skip safely without throwing
+      expect(editor.dispatch({ type: "select-node", nodeId: "no-uv-pipe" }).ok).toBe(true);
+      await runtime.project();
+      expect(runtime.startNodeMotionPreview?.("no-uv-pipe", 0)).toBe(false);
+      expect(() => runtime.setPresentationMode?.(true)).not.toThrow();
+      expect(runtime.triggerPresentationNode?.("no-uv-pipe", 0)).toBe(false);
+      expect(runtime.triggerPresentationNode?.("empty-node", 0)).toBe(false);
+      runtime.setPresentationMode?.(false);
+
+      // Removing uv-motion clears the runtime problems
+      expect(editor.dispatch({ type: "set-node-motions", nodeId: "no-uv-pipe", motions: [] }).ok).toBe(true);
+      expect(editor.dispatch({ type: "set-node-motions", nodeId: "empty-node", motions: [] }).ok).toBe(true);
+      await runtime.project();
+      expect(runtime.getProblems().filter((p) => p.code === "motion-uv-missing" || p.code === "motion-uv-no-mesh")).toEqual([]);
+    } finally {
+      editor.dispose();
+    }
+  });
+});
+
 function createMotorAssemblyGlb(): Uint8Array<ArrayBuffer> {
   return encodeBinaryGlb(
     {
@@ -7775,6 +8518,135 @@ function createMeshBoxGlb(name: string, size: readonly [number, number, number])
     accessors: [
       { bufferView: 0, componentType: 5126, count: 8, type: "VEC3", min: [-hx, -hy, -hz], max: [hx, hy, hz] },
       { bufferView: 1, componentType: 5123, count: 36, type: "SCALAR", min: [0], max: [7] }
+    ]
+  };
+  const jsonBytes = new TextEncoder().encode(JSON.stringify(gltf));
+  const jsonPadded = Math.ceil(jsonBytes.byteLength / 4) * 4;
+  const totalLength = 12 + 8 + jsonPadded + 8 + binPadded;
+  const glb = new Uint8Array(new ArrayBuffer(totalLength));
+  const dv = new DataView(glb.buffer);
+  dv.setUint32(0, 0x46546c67, true);
+  dv.setUint32(4, 2, true);
+  dv.setUint32(8, totalLength, true);
+  dv.setUint32(12, jsonPadded, true);
+  dv.setUint32(16, 0x4e4f534a, true);
+  glb.set(jsonBytes, 20);
+  for (let i = jsonBytes.byteLength; i < jsonPadded; i += 1) glb[20 + i] = 0x20;
+  const binOffset = 20 + jsonPadded;
+  dv.setUint32(binOffset, binPadded, true);
+  dv.setUint32(binOffset + 4, 0x004e4942, true);
+  glb.set(new Uint8Array(binBuffer), binOffset + 8);
+  return glb;
+}
+
+function createUvMeshBoxGlb(name: string, size: readonly [number, number, number]): Uint8Array<ArrayBuffer> {
+  const hx = size[0] / 2;
+  const hy = size[1] / 2;
+  const hz = size[2] / 2;
+  const positions = new Float32Array([
+    -hx, -hy, -hz,  hx, -hy, -hz,  hx,  hy, -hz, -hx,  hy, -hz,
+    -hx, -hy,  hz,  hx, -hy,  hz,  hx,  hy,  hz, -hx,  hy,  hz
+  ]);
+  const uvs = new Float32Array([
+    0, 0,  1, 0,  1, 1,  0, 1,
+    0, 0,  1, 0,  1, 1,  0, 1
+  ]);
+  const indices = new Uint16Array([
+    0, 2, 1, 0, 3, 2,
+    4, 5, 6, 4, 6, 7,
+    0, 1, 5, 0, 5, 4,
+    2, 3, 7, 2, 7, 6,
+    0, 4, 7, 0, 7, 3,
+    1, 2, 6, 1, 6, 5
+  ]);
+  const binLength = positions.byteLength + uvs.byteLength + indices.byteLength;
+  const binPadded = Math.ceil(binLength / 4) * 4;
+  const binBuffer = new ArrayBuffer(binPadded);
+  new Uint8Array(binBuffer, 0, positions.byteLength).set(new Uint8Array(positions.buffer));
+  new Uint8Array(binBuffer, positions.byteLength, uvs.byteLength).set(new Uint8Array(uvs.buffer));
+  new Uint8Array(binBuffer, positions.byteLength + uvs.byteLength, indices.byteLength).set(new Uint8Array(indices.buffer));
+  const gltf = {
+    asset: { version: "2.0" },
+    scene: 0,
+    scenes: [{ nodes: [0] }],
+    nodes: [{ name, mesh: 0 }],
+    meshes: [{ name: `${name}Mesh`, primitives: [{ attributes: { POSITION: 0, TEXCOORD_0: 1 }, indices: 2 }] }],
+    buffers: [{ byteLength: binLength }],
+    bufferViews: [
+      { buffer: 0, byteOffset: 0, byteLength: positions.byteLength, target: 34962 },
+      { buffer: 0, byteOffset: positions.byteLength, byteLength: uvs.byteLength, target: 34962 },
+      { buffer: 0, byteOffset: positions.byteLength + uvs.byteLength, byteLength: indices.byteLength, target: 34963 }
+    ],
+    accessors: [
+      { bufferView: 0, componentType: 5126, count: 8, type: "VEC3", min: [-hx, -hy, -hz], max: [hx, hy, hz] },
+      { bufferView: 1, componentType: 5126, count: 8, type: "VEC2", min: [0, 0], max: [1, 1] },
+      { bufferView: 2, componentType: 5123, count: 36, type: "SCALAR", min: [0], max: [7] }
+    ]
+  };
+  const jsonBytes = new TextEncoder().encode(JSON.stringify(gltf));
+  const jsonPadded = Math.ceil(jsonBytes.byteLength / 4) * 4;
+  const totalLength = 12 + 8 + jsonPadded + 8 + binPadded;
+  const glb = new Uint8Array(new ArrayBuffer(totalLength));
+  const dv = new DataView(glb.buffer);
+  dv.setUint32(0, 0x46546c67, true);
+  dv.setUint32(4, 2, true);
+  dv.setUint32(8, totalLength, true);
+  dv.setUint32(12, jsonPadded, true);
+  dv.setUint32(16, 0x4e4f534a, true);
+  glb.set(jsonBytes, 20);
+  for (let i = jsonBytes.byteLength; i < jsonPadded; i += 1) glb[20 + i] = 0x20;
+  const binOffset = 20 + jsonPadded;
+  dv.setUint32(binOffset, binPadded, true);
+  dv.setUint32(binOffset + 4, 0x004e4942, true);
+  glb.set(new Uint8Array(binBuffer), binOffset + 8);
+  return glb;
+}
+
+function createUvPipeWithChildGlb(): Uint8Array<ArrayBuffer> {
+  const hx = 1.5;
+  const hy = 0.5;
+  const hz = 0.5;
+  const positions = new Float32Array([
+    -hx, -hy, -hz,  hx, -hy, -hz,  hx,  hy, -hz, -hx,  hy, -hz,
+    -hx, -hy,  hz,  hx, -hy,  hz,  hx,  hy,  hz, -hx,  hy,  hz
+  ]);
+  const uvs = new Float32Array([
+    0, 0,  1, 0,  1, 1,  0, 1,
+    0, 0,  1, 0,  1, 1,  0, 1
+  ]);
+  const indices = new Uint16Array([
+    0, 2, 1, 0, 3, 2,
+    4, 5, 6, 4, 6, 7,
+    0, 1, 5, 0, 5, 4,
+    2, 3, 7, 2, 7, 6,
+    0, 4, 7, 0, 7, 3,
+    1, 2, 6, 1, 6, 5
+  ]);
+  const binLength = positions.byteLength + uvs.byteLength + indices.byteLength;
+  const binPadded = Math.ceil(binLength / 4) * 4;
+  const binBuffer = new ArrayBuffer(binPadded);
+  new Uint8Array(binBuffer, 0, positions.byteLength).set(new Uint8Array(positions.buffer));
+  new Uint8Array(binBuffer, positions.byteLength, uvs.byteLength).set(new Uint8Array(uvs.buffer));
+  new Uint8Array(binBuffer, positions.byteLength + uvs.byteLength, indices.byteLength).set(new Uint8Array(indices.buffer));
+  const gltf = {
+    asset: { version: "2.0" },
+    scene: 0,
+    scenes: [{ nodes: [0] }],
+    nodes: [
+      { name: "PipeRoot", children: [1] },
+      { name: "PipeElbow", mesh: 0 }
+    ],
+    meshes: [{ name: "ElbowMesh", primitives: [{ attributes: { POSITION: 0, TEXCOORD_0: 1 }, indices: 2 }] }],
+    buffers: [{ byteLength: binLength }],
+    bufferViews: [
+      { buffer: 0, byteOffset: 0, byteLength: positions.byteLength, target: 34962 },
+      { buffer: 0, byteOffset: positions.byteLength, byteLength: uvs.byteLength, target: 34962 },
+      { buffer: 0, byteOffset: positions.byteLength + uvs.byteLength, byteLength: indices.byteLength, target: 34963 }
+    ],
+    accessors: [
+      { bufferView: 0, componentType: 5126, count: 8, type: "VEC3", min: [-hx, -hy, -hz], max: [hx, hy, hz] },
+      { bufferView: 1, componentType: 5126, count: 8, type: "VEC2", min: [0, 0], max: [1, 1] },
+      { bufferView: 2, componentType: 5123, count: 36, type: "SCALAR", min: [0], max: [7] }
     ]
   };
   const jsonBytes = new TextEncoder().encode(JSON.stringify(gltf));

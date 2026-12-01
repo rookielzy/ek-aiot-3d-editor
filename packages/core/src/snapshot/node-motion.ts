@@ -69,6 +69,26 @@ export const NODE_MOTION_FLOW_DIRECTIONS = ["forward", "reverse"] as const;
 
 export type NodeMotionFlowDirection = (typeof NODE_MOTION_FLOW_DIRECTIONS)[number];
 
+export const NODE_MOTION_UV_SOURCES = ["preset"] as const;
+
+export type NodeMotionUvSource = (typeof NODE_MOTION_UV_SOURCES)[number];
+
+export const NODE_MOTION_UV_PRESETS = ["water", "arrows", "stripes"] as const;
+
+export type NodeMotionUvPreset = (typeof NODE_MOTION_UV_PRESETS)[number];
+
+export const NODE_MOTION_UV_AXES = ["u", "v"] as const;
+
+export type NodeMotionUvAxis = (typeof NODE_MOTION_UV_AXES)[number];
+
+export const NODE_MOTION_UV_DIRECTIONS = ["forward", "reverse"] as const;
+
+export type NodeMotionUvDirection = (typeof NODE_MOTION_UV_DIRECTIONS)[number];
+
+export const NODE_MOTION_UV_ACTIONS = ["start", "stop", "toggle"] as const;
+
+export type NodeMotionUvAction = (typeof NODE_MOTION_UV_ACTIONS)[number];
+
 export const NODE_MOTION_PARTICLE_PRESETS = ["steam", "droplets", "smoke"] as const;
 
 export type NodeMotionParticlePreset = (typeof NODE_MOTION_PARTICLE_PRESETS)[number];
@@ -169,6 +189,7 @@ export const NODE_MOTION_KINDS = [
   "explode",
   "scan-light",
   "flow-indicator",
+  "uv-motion",
   "particle",
   "camera-transition",
   "data-mapping"
@@ -187,6 +208,7 @@ export type NodeMotionPropertyChannel =
   | "explode"
   | "scan-light"
   | "flow-indicator"
+  | "uv-motion"
   | "flow-speed"
   | "flow-color"
   | "particle"
@@ -362,6 +384,22 @@ export interface FlowIndicatorMotion {
   trigger?: NodeMotionTrigger;
 }
 
+export interface UvMotion {
+  id?: string;
+  kind: "uv-motion";
+  source: NodeMotionUvSource;
+  preset: NodeMotionUvPreset;
+  axis: NodeMotionUvAxis;
+  direction: NodeMotionUvDirection;
+  speed: number;
+  repeatAlong: number;
+  repeatAcross: number;
+  color: string;
+  opacity: number;
+  action?: NodeMotionUvAction;
+  trigger?: NodeMotionTrigger;
+}
+
 export interface ParticleMotion {
   id?: string;
   kind: "particle";
@@ -430,6 +468,7 @@ export type TriggerableNodeMotion =
   | ExplodeMotion
   | ScanLightMotion
   | FlowIndicatorMotion
+  | UvMotion
   | ParticleMotion
   | CameraTransitionMotion
   | BoundedNodeMotion;
@@ -563,6 +602,21 @@ export const DEFAULT_FLOW_INDICATOR_MOTION: Readonly<FlowIndicatorMotion> = Obje
   direction: "forward",
   color: "#22c55e",
   speed: 1,
+  trigger: { kind: "scene-load" }
+});
+
+export const DEFAULT_UV_MOTION: Readonly<UvMotion> = Object.freeze<UvMotion>({
+  kind: "uv-motion",
+  source: "preset",
+  preset: "water",
+  axis: "u",
+  direction: "forward",
+  speed: 1,
+  repeatAlong: 4,
+  repeatAcross: 1,
+  color: "#38bdf8",
+  opacity: 0.85,
+  action: "start",
   trigger: { kind: "scene-load" }
 });
 
@@ -703,6 +757,12 @@ export function createDefaultNodeMotion(kind: NodeMotionKind): NodeMotion {
       trigger: { kind: "scene-load" }
     };
   }
+  if (kind === "uv-motion") {
+    return {
+      ...DEFAULT_UV_MOTION,
+      trigger: { kind: "scene-load" }
+    };
+  }
   if (kind === "particle") {
     return createDefaultParticleMotion("steam");
   }
@@ -746,6 +806,10 @@ export function supportsNodeFlowIndicatorMotion(node: SceneNode | undefined): bo
   return isRenderableMotionNode(node);
 }
 
+export function supportsNodeUvMotion(node: SceneNode | undefined): boolean {
+  return isRenderableMotionNode(node);
+}
+
 export function supportsNodeParticleMotion(node: SceneNode | undefined): boolean {
   return isRenderableMotionNode(node);
 }
@@ -756,6 +820,16 @@ export function isScanLightMotion(motion: NodeMotion): motion is ScanLightMotion
 
 export function isFlowIndicatorMotion(motion: NodeMotion): motion is FlowIndicatorMotion {
   return motion.kind === "flow-indicator";
+}
+
+export function isUvMotion(motion: NodeMotion): motion is UvMotion {
+  return motion.kind === "uv-motion";
+}
+
+export function resolveNodeMotionUvAction(
+  motion: Pick<UvMotion, "action">
+): NodeMotionUvAction {
+  return motion.action ?? "start";
 }
 
 export function isParticleMotion(motion: NodeMotion): motion is ParticleMotion {
@@ -829,6 +903,7 @@ export function supportsNodeMotionKind(node: SceneNode | undefined, kind: NodeMo
   if (kind === "explode") return supportsNodeExplodeMotion(node);
   if (kind === "scan-light") return supportsNodeScanLightMotion(node);
   if (kind === "flow-indicator") return supportsNodeFlowIndicatorMotion(node);
+  if (kind === "uv-motion") return supportsNodeUvMotion(node);
   if (kind === "particle") return supportsNodeParticleMotion(node);
   return true;
 }
@@ -1026,6 +1101,8 @@ export function getNodeMotionPropertyChannel(motion: NodeMotion): NodeMotionProp
       return "scan-light";
     case "flow-indicator":
       return "flow-indicator";
+    case "uv-motion":
+      return "uv-motion";
     case "particle":
       return "particle";
     case "camera-transition":
@@ -1270,16 +1347,38 @@ export function evaluateScanLightBandCenter(
     : -halfBand + cycle * travel;
 }
 
+function evaluateDirectedPhaseDelta(
+  dtSeconds: number,
+  speed: number,
+  direction: "forward" | "reverse"
+): number {
+  if (!Number.isFinite(dtSeconds) || dtSeconds <= 0 || !Number.isFinite(speed) || speed === 0) {
+    return 0;
+  }
+  return dtSeconds * speed * (direction === "reverse" ? -1 : 1);
+}
+
 export function evaluateFlowIndicatorPhaseDelta(
   dtSeconds: number,
   speed: number,
   direction: NodeMotionFlowDirection
 ): number {
-  if (!Number.isFinite(dtSeconds) || dtSeconds <= 0 || !Number.isFinite(speed) || speed === 0) {
-    return 0;
-  }
-  const sign = direction === "reverse" ? -1 : 1;
-  return dtSeconds * speed * sign;
+  return evaluateDirectedPhaseDelta(dtSeconds, speed, direction);
+}
+
+export function evaluateUvMotionPhaseDelta(
+  dtSeconds: number,
+  speed: number,
+  direction: NodeMotionUvDirection
+): number {
+  return evaluateDirectedPhaseDelta(dtSeconds, speed, direction);
+}
+
+export function wrapUvMotionPhase(phase: number): number {
+  if (!Number.isFinite(phase)) return 0;
+  const mod = phase % 1;
+  if (mod === 0) return 0;
+  return mod < 0 ? mod + 1 : mod;
 }
 
 export function getNodeMotions(node: SceneNode | undefined): readonly NodeMotion[] {
@@ -1320,7 +1419,7 @@ export function cloneNodeMotionTrigger(trigger: NodeMotionTrigger): NodeMotionTr
 export function resolveNodeMotionTrigger(motion: NodeMotion): NodeMotionTrigger {
   if (motion.kind === "data-mapping") return { ...DEFAULT_NODE_MOTION_TRIGGER };
   if (motion.trigger) return cloneNodeMotionTrigger(motion.trigger);
-  if (isTargetConstraintMotion(motion) || motion.kind === "scan-light" || motion.kind === "flow-indicator") {
+  if (isTargetConstraintMotion(motion) || motion.kind === "scan-light" || motion.kind === "flow-indicator" || motion.kind === "uv-motion") {
     return { kind: "scene-load" };
   }
   return { ...DEFAULT_NODE_MOTION_TRIGGER };
@@ -1545,6 +1644,34 @@ export function isNodeMotionFlowDirection(value: unknown): value is NodeMotionFl
 
 export function isNodeMotionFlowSpeed(value: unknown): value is number {
   return typeof value === "number" && Number.isFinite(value) && value >= 0;
+}
+
+export function isNodeMotionUvSource(value: unknown): value is NodeMotionUvSource {
+  return NODE_MOTION_UV_SOURCES.some((source) => source === value);
+}
+
+export function isNodeMotionUvPreset(value: unknown): value is NodeMotionUvPreset {
+  return NODE_MOTION_UV_PRESETS.some((preset) => preset === value);
+}
+
+export function isNodeMotionUvAxis(value: unknown): value is NodeMotionUvAxis {
+  return NODE_MOTION_UV_AXES.some((axis) => axis === value);
+}
+
+export function isNodeMotionUvDirection(value: unknown): value is NodeMotionUvDirection {
+  return NODE_MOTION_UV_DIRECTIONS.some((direction) => direction === value);
+}
+
+export function isNodeMotionUvAction(value: unknown): value is NodeMotionUvAction {
+  return NODE_MOTION_UV_ACTIONS.some((action) => action === value);
+}
+
+export function isNodeMotionUvSpeed(value: unknown): value is number {
+  return typeof value === "number" && Number.isFinite(value) && value >= 0;
+}
+
+export function isNodeMotionUvRepeat(value: unknown): value is number {
+  return typeof value === "number" && Number.isFinite(value) && value > 0;
 }
 
 export function isNodeMotionParticlePreset(value: unknown): value is NodeMotionParticlePreset {
@@ -2169,6 +2296,33 @@ export function isNodeMotion(value: unknown): value is NodeMotion {
       isNodeMotionFlowSpeed(value.speed) &&
       hasOnlyKeys(value, ["id", "kind", "shape", "axis", "direction", "color", "speed", "trigger"]);
   }
+  if (value.kind === "uv-motion") {
+    if ("action" in value && !isNodeMotionUvAction(value.action)) return false;
+    return isNodeMotionUvSource(value.source) &&
+      isNodeMotionUvPreset(value.preset) &&
+      isNodeMotionUvAxis(value.axis) &&
+      isNodeMotionUvDirection(value.direction) &&
+      isNodeMotionUvSpeed(value.speed) &&
+      isNodeMotionUvRepeat(value.repeatAlong) &&
+      isNodeMotionUvRepeat(value.repeatAcross) &&
+      isColorString(value.color) &&
+      isNodeMotionOpacity(value.opacity) &&
+      hasOnlyKeys(value, [
+        "id",
+        "kind",
+        "source",
+        "preset",
+        "axis",
+        "direction",
+        "speed",
+        "repeatAlong",
+        "repeatAcross",
+        "color",
+        "opacity",
+        "action",
+        "trigger"
+      ]);
+  }
   if (value.kind === "particle") {
     if ("action" in value && !isNodeMotionParticleAction(value.action)) return false;
     return isNodeMotionParticlePreset(value.preset) &&
@@ -2452,6 +2606,19 @@ export function areNodeMotionsEqual(left: NodeMotion | undefined, right: NodeMot
       left.color === right.color &&
       left.speed === right.speed;
   }
+  if (left.kind === "uv-motion") {
+    return right.kind === "uv-motion" &&
+      left.source === right.source &&
+      left.preset === right.preset &&
+      left.axis === right.axis &&
+      left.direction === right.direction &&
+      left.speed === right.speed &&
+      left.repeatAlong === right.repeatAlong &&
+      left.repeatAcross === right.repeatAcross &&
+      left.color === right.color &&
+      left.opacity === right.opacity &&
+      left.action === right.action;
+  }
   if (left.kind === "particle") {
     return right.kind === "particle" &&
       left.preset === right.preset &&
@@ -2544,6 +2711,7 @@ export function areNodeMotionsEqual(left: NodeMotion | undefined, right: NodeMot
     right.kind === "explode" ||
     right.kind === "scan-light" ||
     right.kind === "flow-indicator" ||
+    right.kind === "uv-motion" ||
     right.kind === "particle" ||
     right.kind === "camera-transition" ||
     right.kind === "path" ||

@@ -852,6 +852,11 @@ export type {
   NodeMotionSceneLoadTrigger,
   NodeMotionTrigger,
   NodeMotionTriggerKind,
+  NodeMotionUvAction,
+  NodeMotionUvAxis,
+  NodeMotionUvDirection,
+  NodeMotionUvPreset,
+  NodeMotionUvSource,
   NumericDataMappingMotion,
   OneWayTranslationMotion,
   ParticleDirection,
@@ -862,7 +867,8 @@ export type {
   PingPongTranslationMotion,
   ScaleMotion,
   ScanLightMotion,
-  TriggerableNodeMotion
+  TriggerableNodeMotion,
+  UvMotion
 } from "./snapshot/node-motion";
 export {
   computeExplodePartOffset,
@@ -887,6 +893,7 @@ export {
   DEFAULT_PATH_MOTION,
   DEFAULT_SCALE_MOTION,
   DEFAULT_SCAN_LIGHT_MOTION,
+  DEFAULT_UV_MOTION,
   evaluateExplodeFrame,
   evaluateFlowIndicatorPhaseDelta,
   evaluateGlbClipFrame,
@@ -895,6 +902,7 @@ export {
   evaluateNodeMotionFlowColorMapping,
   evaluatePathMotionSample,
   evaluateScanLightBandCenter,
+  evaluateUvMotionPhaseDelta,
   formatGlbClipRef,
   getGlbAnimationClipsFromSnapshot,
   getNodeMotionDataBindingRef,
@@ -913,6 +921,7 @@ export {
   isNodeMotionFollowTargetResolved,
   isParticleMotion,
   isScanLightMotion,
+  isUvMotion,
   NODE_MOTION_DATA_MAPPING_PROPERTIES,
   NODE_MOTION_DATA_OPERATORS,
   NODE_MOTION_EASINGS,
@@ -933,6 +942,11 @@ export {
   NODE_MOTION_SCALE_ORIGINS,
   NODE_MOTION_SCAN_DIRECTIONS,
   NODE_MOTION_TRIGGER_KINDS,
+  NODE_MOTION_UV_ACTIONS,
+  NODE_MOTION_UV_AXES,
+  NODE_MOTION_UV_DIRECTIONS,
+  NODE_MOTION_UV_PRESETS,
+  NODE_MOTION_UV_SOURCES,
   resolveGlbAnimationClip,
   resolveNodeMotionCameraView,
   resolveNodeMotionDataSourceNodeId,
@@ -942,6 +956,7 @@ export {
   resolveNodeMotionPathTarget,
   resolveNodeMotionPlayback,
   resolveNodeMotionTrigger,
+  resolveNodeMotionUvAction,
   resolvePathMotionDurationSeconds,
   supportsNodeExplodeMotion,
   supportsNodeFlowIndicatorMotion,
@@ -951,7 +966,9 @@ export {
   supportsNodeMotionFollowTarget,
   supportsNodeParticleMotion,
   supportsNodeScaleMotion,
-  supportsNodeScanLightMotion
+  supportsNodeScanLightMotion,
+  supportsNodeUvMotion,
+  wrapUvMotionPhase
 } from "./snapshot/node-motion";
 export type {
   BuildNodeMotionFieldsOptions,

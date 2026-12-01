@@ -23,6 +23,7 @@ import {
   isNodeMotionExplodePartResolved,
   isNodeMotionFollowTargetResolved,
   isTargetConstraintMotion,
+  isUvMotion,
   resolveGlbAnimationClip,
   resolveNodeMotionCameraView,
   resolveNodeMotionExplodeAction,
@@ -31,6 +32,7 @@ import {
   resolveNodeMotionPathTarget,
   resolveNodeMotionPlayback,
   resolveNodeMotionTrigger,
+  resolveNodeMotionUvAction,
   resolvePathMotionDurationSeconds,
   supportsNodeMotion,
   supportsNodeMotionExplodePart,
@@ -46,7 +48,8 @@ import {
   type NodeMotionAxis,
   type NodeMotionPropertyChannel,
   type ParticleMotion,
-  type PathMotion
+  type PathMotion,
+  type UvMotion
 } from "../snapshot/node-motion";
 import {
   getSceneTimelines,
@@ -100,7 +103,8 @@ import { NodeMotionParticleController, type ActiveParticleTrack } from "./node-m
 import { computePathOrientationQuaternion } from "./node-motion-path";
 import { computeLocalScalePivot, computeScaleLocalOffset, rotateScaleLocalOffset } from "./node-motion-scale";
 import { NodeMotionScanLightController, type ActiveScanLightTrack } from "./node-motion-scan-light";
-import { createMotionExplodePartUnresolvedProblem, createMotionGlbClipMissingProblem } from "./problems";
+import { NodeMotionUvController, type ActiveUvMotionTrack } from "./node-motion-uv";
+import { createMotionExplodePartUnresolvedProblem, createMotionGlbClipMissingProblem, createMotionUvUnsupportedProblem } from "./problems";
 import type { AuthoredCameraView, AuthoredCameraViewInput } from "../cameras/types";
 import type { GltfLoaderAdapter } from "./gltf-loader-adapter";
 import type { RuntimePmremAdapter } from "./pmrem-adapter";
@@ -231,7 +235,7 @@ export interface EditorRuntime {
 export type RuntimeProjectionSubscriber = () => void;
 export type NodeMotionExplodePartStatus = "loading" | "missing" | "unresolved" | "not-transformable" | "ready";
 export type NodeMotionPreviewState = "unavailable" | "loading" | "asset-unavailable" |
-  "target-unresolved" | "target-not-transformable" | "material-unsupported" | "mesh-unsupported" | "path-missing" | "flow-missing" | "target-missing" | "clip-missing" | "part-missing" | "camera-missing" | "ready" | "playing";
+  "target-unresolved" | "target-not-transformable" | "material-unsupported" | "mesh-unsupported" | "uv-missing" | "path-missing" | "flow-missing" | "target-missing" | "clip-missing" | "part-missing" | "camera-missing" | "ready" | "playing";
 
 export interface ActiveNodeMotionPreviewRef {
   nodeId: string;
@@ -283,6 +287,7 @@ interface RuntimeMotionTrack {
   flowMotion: FlowIndicatorMotion | null;
   flowMotionIndex: number | null;
   ownsFlowTrack: boolean;
+  uvTrack: ActiveUvMotionTrack | null;
   particleTrack: ActiveParticleTrack | null;
   cameraTrack: ActiveCameraTransitionTrack | null;
   firstFrame: number | null;
@@ -333,6 +338,7 @@ export class ThreeEditorRuntime implements EditorRuntime {
   #dataDisplayProblems: readonly Problem[] = [];
   #motionClipProblems: readonly Problem[] = [];
   #motionExplodeProblems: readonly Problem[] = [];
+  #motionUvProblems: readonly Problem[] = [];
   readonly scene = new Scene();
   readonly camera = new PerspectiveCamera(50, 1, 0.1, 1000);
   readonly projector: SceneProjector;
@@ -377,6 +383,7 @@ export class ThreeEditorRuntime implements EditorRuntime {
   #previewGlbClips: NodeMotionGlbClipController;
   #previewScanLights: NodeMotionScanLightController;
   #previewFlowIndicators: NodeMotionFlowIndicatorController;
+  #previewUvMotions: NodeMotionUvController;
   #previewParticles: NodeMotionParticleController;
   #motionPreviewSubscribers = new Set<RuntimeProjectionSubscriber>();
   #presentationMode = false;
@@ -390,6 +397,7 @@ export class ThreeEditorRuntime implements EditorRuntime {
   #presentationGlbClips: NodeMotionGlbClipController;
   #presentationScanLights: NodeMotionScanLightController;
   #presentationFlowIndicators: NodeMotionFlowIndicatorController;
+  #presentationUvMotions: NodeMotionUvController;
   #presentationParticles: NodeMotionParticleController;
   #presentationModeSubscribers = new Set<RuntimeProjectionSubscriber>();
   #dataMappings = new Map<string, NodeMotionDataMappingAssignment>();
@@ -417,6 +425,9 @@ export class ThreeEditorRuntime implements EditorRuntime {
   } | null = null;
   #marqueeDragging = false;
   #handleControlsChange = () => {
+    if (this.#transformControls?.dragging && this.#motionPreview) {
+      this.stopNodeMotionPreview();
+    }
     this.invalidateRender();
   };
   #handleCameraControlsChange = () => {
@@ -554,11 +565,13 @@ export class ThreeEditorRuntime implements EditorRuntime {
     this.#previewGlbClips = new NodeMotionGlbClipController(this.projector.objects);
     this.#previewScanLights = new NodeMotionScanLightController(this.scene, this.projector.objects);
     this.#previewFlowIndicators = new NodeMotionFlowIndicatorController(this.scene, this.projector.objects);
+    this.#previewUvMotions = new NodeMotionUvController(this.scene, this.projector.objects);
     this.#previewParticles = new NodeMotionParticleController(this.scene, this.projector.objects);
     this.#presentationMaterials = new NodeMotionMaterialController(this.projector.objects);
     this.#presentationGlbClips = new NodeMotionGlbClipController(this.projector.objects);
     this.#presentationScanLights = new NodeMotionScanLightController(this.scene, this.projector.objects);
     this.#presentationFlowIndicators = new NodeMotionFlowIndicatorController(this.scene, this.projector.objects);
+    this.#presentationUvMotions = new NodeMotionUvController(this.scene, this.projector.objects);
     this.#presentationParticles = new NodeMotionParticleController(this.scene, this.projector.objects);
     this.#transformController = new TransformController(this.projector.objects, options.dispatcher);
     this.camera.position.set(0, 2, 5);
@@ -608,6 +621,7 @@ export class ThreeEditorRuntime implements EditorRuntime {
     this.invalidateRender();
     this.#motionClipProblems = this.#deriveMotionClipProblems(snapshot);
     this.#motionExplodeProblems = this.#deriveMotionExplodeProblems(snapshot);
+    this.#motionUvProblems = this.#deriveMotionUvProblems(snapshot);
     this.#publishProblems();
     this.#projectedSnapshot = snapshot;
     if (this.#presentationMode) {
@@ -808,6 +822,9 @@ export class ThreeEditorRuntime implements EditorRuntime {
         if (track.flowTrack && track.ownsFlowTrack) {
           this.#presentationFlowIndicators.disposeTrack(track.flowTrack);
         }
+        if (track.uvTrack) {
+          this.#presentationUvMotions.disposeTrack(track.uvTrack);
+        }
         if (track.particleTrack) {
           this.#presentationParticles.disposeTrack(track.particleTrack);
         }
@@ -899,6 +916,40 @@ export class ThreeEditorRuntime implements EditorRuntime {
               problemTarget
             ));
           }
+        }
+      }
+    }
+    return problems;
+  }
+
+  #deriveMotionUvProblems(snapshot: SceneSnapshot): Problem[] {
+    const problems: Problem[] = [];
+    for (const node of Object.values(snapshot.nodes)) {
+      if (!supportsNodeMotion(node)) continue;
+      const motions = getNodeMotions(node);
+      if (motions.length === 0) continue;
+      const target = this.projector.objects.getTarget(node.id);
+      const ownerObjectId = node.kind === "object" ? node.objectId : node.ownerObjectId;
+      const owner = node.kind === "object" ? target?.object : this.projector.objects.getObject(ownerObjectId);
+      if (!owner || owner.userData.problem || owner.userData.runtimePlaceholder) continue;
+      if (!target || (node.kind === "imported" && node.remap?.status === "unresolved")) continue;
+      const object = snapshot.objects[ownerObjectId];
+      const problemTarget: Problem["target"] = node.kind === "imported"
+        ? { kind: "imported-target", objectId: node.ownerObjectId, nodeId: node.id, importKey: node.importKey }
+        : { kind: "object", objectId: node.objectId };
+      for (let motionIndex = 0; motionIndex < motions.length; motionIndex += 1) {
+        const motion = motions[motionIndex]!;
+        if (!isUvMotion(motion)) continue;
+        const inspection = this.#previewUvMotions.inspectTarget(node.id, target.object);
+        if (inspection.status === "no-mesh" || inspection.status === "missing-uv") {
+          problems.push(createMotionUvUnsupportedProblem(
+            node.id,
+            ownerObjectId,
+            motionIndex,
+            inspection.status,
+            object?.asset.id,
+            problemTarget
+          ));
         }
       }
     }
@@ -1081,6 +1132,12 @@ export class ThreeEditorRuntime implements EditorRuntime {
         ? "ready"
         : "mesh-unsupported";
     }
+    if (motion?.kind === "uv-motion") {
+      const inspection = this.#previewUvMotions.inspectTarget(nodeId, target.object);
+      if (inspection.status === "no-mesh") return "mesh-unsupported";
+      if (inspection.status === "missing-uv") return "uv-missing";
+      return "ready";
+    }
     if (motion?.kind === "particle") {
       return "ready";
     }
@@ -1182,6 +1239,7 @@ export class ThreeEditorRuntime implements EditorRuntime {
       this.#previewGlbClips.restoreAll();
       this.#previewScanLights.restoreAll();
       this.#previewFlowIndicators.restoreAll();
+      this.#previewUvMotions.restoreAll();
       this.#previewParticles.restoreAll();
     };
     const findExistingPreviewFlowTrack = (targetFlowIndex: number): ActiveFlowIndicatorTrack | null => {
@@ -1357,6 +1415,14 @@ export class ThreeEditorRuntime implements EditorRuntime {
       ) {
         continue;
       }
+      if (
+        motionIndex === undefined &&
+        entry.motion.kind === "uv-motion" &&
+        resolveNodeMotionUvAction(entry.motion) === "stop" &&
+        channelTracks.has("uv-motion")
+      ) {
+        continue;
+      }
       let cameraTrack: ActiveCameraTransitionTrack | null = null;
       if (entry.motion.kind === "camera-transition") {
         const targetView = resolveNodeMotionCameraView(snapshot, entry.motion.cameraViewId);
@@ -1384,6 +1450,7 @@ export class ThreeEditorRuntime implements EditorRuntime {
           materials: this.#previewMaterials,
           scanLights: this.#previewScanLights,
           flowIndicators: this.#previewFlowIndicators,
+          uvMotions: this.#previewUvMotions,
           particles: this.#previewParticles,
           particleStartPrewarmed: entry.motion.kind === "particle" && resolveNodeMotionParticleAction(entry.motion) === "stop",
           cameraTrack,
@@ -1440,6 +1507,9 @@ export class ThreeEditorRuntime implements EditorRuntime {
               }
             }
           }
+          if (existingTrack.uvTrack) {
+            this.#previewUvMotions.disposeTrack(existingTrack.uvTrack);
+          }
           if (existingTrack.particleTrack) {
             this.#previewParticles.disposeTrack(existingTrack.particleTrack);
           }
@@ -1482,6 +1552,7 @@ export class ThreeEditorRuntime implements EditorRuntime {
     this.#previewGlbClips.restoreAll();
     this.#previewScanLights.restoreAll();
     this.#previewFlowIndicators.restoreAll();
+    this.#previewUvMotions.restoreAll();
     this.#previewParticles.restoreAll();
     if (this.#previewCameraBase) {
       const cameraBase = this.#previewCameraBase;
@@ -1598,6 +1669,7 @@ export class ThreeEditorRuntime implements EditorRuntime {
     this.#previewGlbClips.restoreAll();
     this.#previewScanLights.restoreAll();
     this.#previewFlowIndicators.restoreAll();
+    this.#previewUvMotions.restoreAll();
     this.#previewParticles.restoreAll();
     for (const base of session.nodeBases.values()) {
       base.object.position.copy(base.basePosition);
@@ -1944,6 +2016,9 @@ export class ThreeEditorRuntime implements EditorRuntime {
     if (motion.kind === "explode") {
       return this.#triggerPresentationExplodeMotion(nodeId, motionIndex, motion, object, node);
     }
+    if (motion.kind === "uv-motion") {
+      return this.#triggerPresentationUvMotion(nodeId, motionIndex, motion, object, node);
+    }
     if (motion.kind === "particle") {
       return this.#triggerPresentationParticleMotion(nodeId, motionIndex, motion, object, node);
     }
@@ -2020,6 +2095,63 @@ export class ThreeEditorRuntime implements EditorRuntime {
         node,
         rotationYielded,
         flowOverrides
+      }
+    );
+    if (!nextTrack) return false;
+    this.#presentationTracks.set(trackKey, nextTrack);
+    this.invalidateRender();
+    return true;
+  }
+
+  #triggerPresentationUvMotion(
+    nodeId: string,
+    motionIndex: number,
+    motion: UvMotion,
+    object: Object3D,
+    node: SceneNode | undefined
+  ): boolean {
+    const action = resolveNodeMotionUvAction(motion);
+    const channel = getNodeMotionPropertyChannel(motion);
+    const trackKey = `${nodeId}\0${channel}`;
+    const existing = this.#presentationTracks.get(trackKey);
+
+    if (action === "stop") {
+      if (existing?.uvTrack) {
+        this.#presentationUvMotions.disposeTrack(existing.uvTrack);
+        this.#presentationTracks.delete(trackKey);
+        this.invalidateRender();
+      }
+      return true;
+    }
+
+    if (action === "toggle" && existing?.uvTrack) {
+      this.#presentationUvMotions.disposeTrack(existing.uvTrack);
+      this.#presentationTracks.delete(trackKey);
+      this.invalidateRender();
+      return true;
+    }
+
+    if (action === "start" && existing?.uvTrack && existing.motionIndex === motionIndex) {
+      return true;
+    }
+
+    if (existing?.uvTrack) {
+      this.#presentationUvMotions.disposeTrack(existing.uvTrack);
+      this.#presentationTracks.delete(trackKey);
+    }
+
+    const base = this.#getOrCreatePresentationNodeBase(nodeId, object);
+    const nextTrack = createRuntimeMotionTrack(
+      nodeId,
+      motionIndex,
+      base,
+      motion,
+      {
+        materials: this.#presentationMaterials,
+        uvMotions: this.#presentationUvMotions,
+        objects: this.projector.objects,
+        isChannelHandoff: false,
+        node
       }
     );
     if (!nextTrack) return false;
@@ -2565,6 +2697,7 @@ export class ThreeEditorRuntime implements EditorRuntime {
     this.#presentationMaterials.restoreAll();
     this.#presentationScanLights.restoreAll();
     this.#presentationFlowIndicators.restoreAll();
+    this.#presentationUvMotions.restoreAll();
     this.#presentationParticles.restoreAll();
     const cameraBase = this.#presentationCameraBase;
     const shouldRestoreCamera = this.#presentationCameraTransitioned && cameraBase !== null;
@@ -2658,7 +2791,8 @@ export class ThreeEditorRuntime implements EditorRuntime {
       ...this.projector.problems,
       ...this.#dataDisplayProblems,
       ...this.#motionClipProblems,
-      ...this.#motionExplodeProblems
+      ...this.#motionExplodeProblems,
+      ...this.#motionUvProblems
     ];
   }
 
@@ -2723,6 +2857,7 @@ export class ThreeEditorRuntime implements EditorRuntime {
             this.#previewGlbClips,
             this.#previewScanLights,
             this.#previewFlowIndicators,
+            this.#previewUvMotions,
             this.#previewParticles,
             this.projector.objects,
             { camera: this.camera, controls: this.#controls }
@@ -2759,6 +2894,7 @@ export class ThreeEditorRuntime implements EditorRuntime {
               this.#presentationGlbClips,
               this.#presentationScanLights,
               this.#presentationFlowIndicators,
+              this.#presentationUvMotions,
               this.#presentationParticles,
               this.projector.objects,
               { bases: this.#presentationNodeBases, camera: this.camera, controls: this.#controls }
@@ -2881,9 +3017,11 @@ export class ThreeEditorRuntime implements EditorRuntime {
     this.#restorePresentationMotions();
     this.#previewScanLights.dispose();
     this.#previewFlowIndicators.dispose();
+    this.#previewUvMotions.dispose();
     this.#previewParticles.dispose();
     this.#presentationScanLights.dispose();
     this.#presentationFlowIndicators.dispose();
+    this.#presentationUvMotions.dispose();
     this.#presentationParticles.dispose();
     this.#restoreEditDataMappings();
     this.#dataMappings.clear();
@@ -3491,6 +3629,7 @@ function stepMotionTracks(
   glbClips: NodeMotionGlbClipController,
   scanLights: NodeMotionScanLightController,
   flowIndicators: NodeMotionFlowIndicatorController,
+  uvMotions: NodeMotionUvController,
   particles: NodeMotionParticleController,
   objects: ThreeEditorRuntime["projector"]["objects"],
   context: StepMotionTracksContext = {}
@@ -3511,6 +3650,7 @@ function stepMotionTracks(
     if (
       track.motion.kind === "scan-light" ||
       track.motion.kind === "flow-indicator" ||
+      track.motion.kind === "uv-motion" ||
       track.motion.kind === "particle" ||
       (track.motion.kind === "data-mapping" && isFlowDataMappingProperty(track.motion.property))
     ) {
@@ -3552,7 +3692,7 @@ function stepMotionTracks(
       if (track.active) continueMotion = true;
       continue;
     }
-    track.active = applyNodeMotionFrame(track, time, materials, scanLights, flowIndicators, particles, objects);
+    track.active = applyNodeMotionFrame(track, time, materials, scanLights, flowIndicators, uvMotions, particles, objects);
     track.lastFrame = time;
     if (track.motion.kind !== "material-transition") {
       primaryUpdated.add(track.base.object);
@@ -3568,7 +3708,7 @@ function stepMotionTracks(
 
   for (const track of orderConstraintTracks(constraintTracks, objects)) {
     track.firstFrame ??= time;
-    track.active = applyNodeMotionFrame(track, time, materials, scanLights, flowIndicators, particles, objects);
+    track.active = applyNodeMotionFrame(track, time, materials, scanLights, flowIndicators, uvMotions, particles, objects);
     track.lastFrame = time;
     track.base.object.updateMatrix();
     track.base.object.updateWorldMatrix(true, true);
@@ -3579,7 +3719,7 @@ function stepMotionTracks(
   // Step visual overlay tracks last so their world matrices lock to the current frame's transforms.
   for (const track of overlayTracks) {
     track.firstFrame ??= time;
-    track.active = applyNodeMotionFrame(track, time, materials, scanLights, flowIndicators, particles, objects);
+    track.active = applyNodeMotionFrame(track, time, materials, scanLights, flowIndicators, uvMotions, particles, objects);
     track.lastFrame = time;
     if (track.active) continueMotion = true;
   }
@@ -3627,6 +3767,7 @@ interface CreateRuntimeMotionTrackOptions {
   materials: NodeMotionMaterialController;
   scanLights?: NodeMotionScanLightController;
   flowIndicators?: NodeMotionFlowIndicatorController;
+  uvMotions?: NodeMotionUvController;
   particles?: NodeMotionParticleController;
   particleStartPrewarmed?: boolean;
   cameraTrack?: ActiveCameraTransitionTrack | null;
@@ -3774,6 +3915,7 @@ function createRuntimeMotionTrack(
   let flowMotion: FlowIndicatorMotion | null = null;
   let flowMotionIndex: number | null = null;
   let ownsFlowTrack = false;
+  let uvTrack: ActiveUvMotionTrack | null = null;
   let particleTrack: ActiveParticleTrack | null = null;
   const cameraTrack = options.cameraTrack ?? null;
   const glbClipTrack = options.glbClipTrack ?? null;
@@ -3794,6 +3936,9 @@ function createRuntimeMotionTrack(
     flowMotion = cloned;
     flowMotionIndex = motionIndex;
     ownsFlowTrack = true;
+  } else if (cloned.kind === "uv-motion") {
+    uvTrack = options.uvMotions?.beginTrack(nodeId, motionIndex, base.object, cloned) ?? null;
+    if (!uvTrack) return null;
   } else if (cloned.kind === "particle") {
     particleTrack = options.particles?.beginTrack(
       nodeId,
@@ -3883,6 +4028,7 @@ function createRuntimeMotionTrack(
     flowMotion,
     flowMotionIndex,
     ownsFlowTrack,
+    uvTrack,
     particleTrack,
     cameraTrack,
     firstFrame: null,
@@ -3898,6 +4044,7 @@ function applyNodeMotionFrame(
   materials: NodeMotionMaterialController,
   scanLights: NodeMotionScanLightController,
   flowIndicators: NodeMotionFlowIndicatorController,
+  uvMotions: NodeMotionUvController,
   particles: NodeMotionParticleController,
   objects: ThreeEditorRuntime["projector"]["objects"]
 ): boolean {
@@ -3917,6 +4064,12 @@ function applyNodeMotionFrame(
       const dtSeconds = track.lastFrame === null ? 0 : Math.max(0, (time - track.lastFrame) / 1000);
       flowIndicators.applyTrack(track.flowTrack, dtSeconds);
     }
+    return true;
+  }
+  if (track.motion.kind === "uv-motion") {
+    if (!track.uvTrack) return false;
+    const dtSeconds = track.lastFrame === null ? 0 : Math.max(0, (time - track.lastFrame) / 1000);
+    uvMotions.applyTrack(track.uvTrack, dtSeconds);
     return true;
   }
   if (track.motion.kind === "particle") {

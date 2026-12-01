@@ -13,7 +13,8 @@ import {
   verifyWorkbenchPathMotion,
   verifyWorkbenchPresentationRoundtrip,
   verifyWorkbenchScaleMotion,
-  verifyWorkbenchScanLightAndFlow
+  verifyWorkbenchScanLightAndFlow,
+  verifyWorkbenchUvMotion
 } from "../../test/workbench-node-motion";
 import { EditorWorkbench } from "../src/components/EditorWorkbench";
 import { selectInspectorOption } from "./support/inspector-controls";
@@ -115,6 +116,14 @@ it("authors particle emission parameters, previews steam, and toggles start/stop
 
 it("authors camera transitions between saved views, previews and restores browsing state, and diagnoses missing views in the React Workbench", async () => {
   await verifyWorkbenchCameraTransition(
+    "en",
+    (props, host) => render(<EditorWorkbench {...props} />, { container: host }),
+    (trigger, value) => selectInspectorOption(trigger, value)
+  );
+}, 20_000);
+
+it("authors preset UV motion, previews/toggles flow alongside material transitions, and diagnoses missing UVs in the React Workbench", async () => {
+  await verifyWorkbenchUvMotion(
     "en",
     (props, host) => render(<EditorWorkbench {...props} />, { container: host }),
     (trigger, value) => selectInspectorOption(trigger, value)

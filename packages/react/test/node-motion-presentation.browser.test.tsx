@@ -2516,6 +2516,320 @@ describe("node motion click-open-door browser acceptance", () => {
       document.body.innerHTML = "";
     }
   }, 60000);
+
+  it("authors preset UV motion, previews in WebGL without shader errors, round-trips .ek3d across React and Vue, toggles via valve click, runs alongside material transition, and diagnoses missing UVs", async () => {
+    await page.viewport(1440, 900);
+    installStyles("node-motion-uv-styles", [
+      ReactWorkbenchStyles,
+      ReactInspectorStyles,
+      VueWorkbenchStyles,
+      VueInspectorStyles
+    ]);
+
+    const consoleErrors: string[] = [];
+    const errorSpy = vi.spyOn(console, "error").mockImplementation((...args) => {
+      consoleErrors.push(args.map((arg) => String(arg)).join(" "));
+    });
+
+    try {
+      const uvPipeGlb = createUvBoxMeshBrowserGlb("UvPipe", [2, 1, 1]);
+      const uvValveGlb = createUvBoxMeshBrowserGlb("Valve", [1.4, 1.4, 1.4]);
+      const noUvPipeGlb = createBoxMeshBrowserGlb("NoUvPipe", [1.5, 0.8, 0.8]);
+
+      const authorEditor = createEditor();
+      expect((await authorEditor.importGlbAsset({
+        objectId: "auto-pipe",
+        name: "AutoPipe",
+        loader: new ThreeGltfLoaderAdapter(),
+        asset: { id: "auto-pipe-glb", kind: "glb", label: "auto-pipe.glb", source: uvPipeGlb }
+      })).ok, "import auto-pipe GLB").toBe(true);
+      expect((await authorEditor.importGlbAsset({
+        objectId: "valve",
+        name: "Valve",
+        loader: new ThreeGltfLoaderAdapter(),
+        asset: { id: "valve-glb", kind: "glb", label: "valve.glb", source: uvValveGlb }
+      })).ok, "import valve GLB").toBe(true);
+      expect((await authorEditor.importGlbAsset({
+        objectId: "valved-pipe",
+        name: "ValvedPipe",
+        loader: new ThreeGltfLoaderAdapter(),
+        asset: { id: "valved-pipe-glb", kind: "glb", label: "valved-pipe.glb", source: uvPipeGlb }
+      })).ok, "import valved-pipe GLB").toBe(true);
+      expect((await authorEditor.importGlbAsset({
+        objectId: "no-uv-pipe",
+        name: "NoUvPipe",
+        loader: new ThreeGltfLoaderAdapter(),
+        asset: { id: "no-uv-pipe-glb", kind: "glb", label: "no-uv-pipe.glb", source: noUvPipeGlb }
+      })).ok, "import no-uv-pipe GLB").toBe(true);
+
+      // Place Valve at origin so a WebGL canvas center click raycasts it cleanly; spread pipes around it
+      expect(authorEditor.dispatch({ type: "set-node-transform", nodeId: "auto-pipe", transform: { position: [-2.8, 0, 0] } }).ok).toBe(true);
+      expect(authorEditor.dispatch({ type: "set-node-transform", nodeId: "valved-pipe", transform: { position: [2.8, 0, 0] } }).ok).toBe(true);
+      expect(authorEditor.dispatch({ type: "set-node-transform", nodeId: "no-uv-pipe", transform: { position: [0, 2.5, 0] } }).ok).toBe(true);
+
+      // 1. Author in React Workbench (en):
+      //    - AutoPipe: default scene-load water UV motion + parallel scene-load red material transition
+      //    - ValvedPipe: arrows UV motion (axis=v, reverse, speed=2, repeat 6x2, opacity=0.75, toggle on Valve click)
+      //    - NoUvPipe: UV motion saves cleanly and reports missing-UV diagnostic
+      const authorHost = await mountFrameworkHost("react", authorEditor, "en");
+      cleanup = authorHost.cleanup;
+      const authorRuntime = authorEditor.getRuntime()!;
+      await waitForCondition(
+        () => Boolean(authorRuntime.getNodeTarget("auto-pipe") && authorRuntime.getNodeTarget("valved-pipe") && authorRuntime.getNodeTarget("no-uv-pipe")),
+        "UV browser scene targets ready"
+      );
+
+      const findUvOverlays = (runtimeScene: { traverse(fn: (obj: Object3D) => void): void }, nodeId?: string): Mesh[] => {
+        const meshes: Mesh[] = [];
+        runtimeScene.traverse((obj) => {
+          if (
+            (obj as Mesh).isMesh &&
+            obj.userData.runtimeMotionEffect === "uv-motion" &&
+            (nodeId === undefined || obj.userData.nodeId === nodeId)
+          ) {
+            meshes.push(obj as Mesh);
+          }
+        });
+        return meshes;
+      };
+
+      // Configure AutoPipe: UV motion (default scene-load water) + parallel color material transition
+      await clickTreeItem(authorHost.host, "AutoPipe");
+      await clickByText(authorHost.host, "Motion");
+      await clickByText(authorHost.host, "Add UV motion");
+      await waitForCondition(
+        () => getNodeMotions(authorEditor.getSnapshot().nodes["auto-pipe"]).some((m) => m.kind === "uv-motion"),
+        "AutoPipe UV motion added"
+      );
+      expect(authorEditor.dispatch({
+        type: "set-node-motions",
+        nodeId: "auto-pipe",
+        motions: [
+          ...getNodeMotions(authorEditor.getSnapshot().nodes["auto-pipe"]),
+          {
+            id: "mat-red",
+            kind: "material-transition",
+            property: "color",
+            color: "#ef4444",
+            durationSeconds: 0.2,
+            easing: "linear",
+            trigger: { kind: "scene-load" }
+          }
+        ]
+      }).ok).toBe(true);
+
+      // Configure ValvedPipe completely via React Workbench UI and test edit preview in real WebGL
+      await clickTreeItem(authorHost.host, "ValvedPipe");
+      await clickByText(authorHost.host, "Motion");
+      await clickByText(authorHost.host, "Add UV motion");
+      await waitForCondition(
+        () => getNodeMotions(authorEditor.getSnapshot().nodes["valved-pipe"]).length === 1,
+        "ValvedPipe UV motion added"
+      );
+      const valvedCard = () => authorHost.host.querySelector<HTMLElement>("[data-motion-index='0']")!;
+      await selectComboboxOption(valvedCard(), "Pattern preset", "arrows");
+      await selectComboboxOption(valvedCard(), "Flow axis", "v");
+      await selectComboboxOption(valvedCard(), "Flow direction", "reverse");
+
+      const fillSpin = async (label: string, value: string) => {
+        const input = findSpinbutton(valvedCard(), label);
+        await userEvent.clear(input);
+        await userEvent.fill(input, value);
+        await userEvent.keyboard("{Enter}");
+      };
+      await fillSpin("Flow speed (cycles/s)", "2");
+      await fillSpin("Repeat along flow", "6");
+      await fillSpin("Repeat across flow", "2");
+      await fillSpin("Opacity", "0.75");
+      await selectComboboxOption(valvedCard(), "Playback action", "toggle");
+      await selectComboboxOption(valvedCard(), "Trigger", "click");
+      await selectComboboxOption(valvedCard(), "Trigger object", "valve");
+
+      await waitForCondition(() => {
+        const m = getNodeMotions(authorEditor.getSnapshot().nodes["valved-pipe"])[0];
+        return m?.kind === "uv-motion" &&
+          m.preset === "arrows" &&
+          m.axis === "v" &&
+          m.direction === "reverse" &&
+          m.speed === 2 &&
+          m.repeatAlong === 6 &&
+          m.repeatAcross === 2 &&
+          m.opacity === 0.75 &&
+          m.action === "toggle" &&
+          m.trigger?.kind === "click" &&
+          m.trigger.targetNodeId === "valve";
+      }, "ValvedPipe UV motion configured");
+
+      // Single-item edit preview renders overlay immediately in real WebGL and advances uPhase across frames
+      const valvedSourceMesh = findFirstMesh(authorRuntime.getNodeTarget("valved-pipe")!)!;
+      const valvedOriginalMat = valvedSourceMesh.material;
+      await clickByText(valvedCard(), "Preview");
+      await waitForCondition(
+        () => findUvOverlays(authorRuntime.scene, "valved-pipe").length === 1,
+        "ValvedPipe edit preview UV overlay created"
+      );
+      const previewOverlay = findUvOverlays(authorRuntime.scene, "valved-pipe")[0]!;
+      const previewUniforms = (previewOverlay.material as { uniforms: Record<string, { value: number }> }).uniforms;
+      const initialPhase = previewUniforms.uPhase!.value;
+      await waitForCondition(
+        () => previewUniforms.uPhase!.value !== initialPhase,
+        "ValvedPipe UV overlay uPhase animates in real WebGL"
+      );
+      expect(valvedSourceMesh.material).toBe(valvedOriginalMat);
+
+      await clickByText(valvedCard(), "Stop");
+      await waitForCondition(
+        () => findUvOverlays(authorRuntime.scene).length === 0,
+        "ValvedPipe edit preview stop removes UV overlay"
+      );
+
+      // Configure NoUvPipe -> saves cleanly & shows missing-UV warning in Motion panel
+      await clickTreeItem(authorHost.host, "NoUvPipe");
+      await clickByText(authorHost.host, "Motion");
+      await clickByText(authorHost.host, "Add UV motion");
+      await waitForCondition(
+        () => getNodeMotions(authorEditor.getSnapshot().nodes["no-uv-pipe"]).length === 1,
+        "NoUvPipe UV motion saved"
+      );
+      await waitForCondition(
+        () => Boolean(authorHost.host.textContent?.includes("Flow indicator")),
+        "NoUvPipe shows missing-UV warning suggesting Flow indicator"
+      );
+
+      // Export .ek3d and verify zero runtime leakage
+      const exported = authorEditor.exportProject();
+      expect(exported.ok, "export UV motion .ek3d").toBe(true);
+      expect(JSON.stringify(authorEditor.getSnapshot())).not.toContain("runtimeMotionEffect");
+      expect(JSON.stringify(authorEditor.getSnapshot())).not.toContain("uPhase");
+      const packageBytes = new Uint8Array(exported.packageBytes!);
+      authorHost.cleanup();
+      cleanup = null;
+      document.body.innerHTML = "";
+
+      // 2. Reopen the exact .ek3d in both React (en) and Vue (zh-CN) with real WebGL viewports
+      for (const [framework, locale] of [["react", "en"], ["vue", "zh-CN"]] as const) {
+        const reopened = createEditor();
+        const restored = reopened.importProject(new Uint8Array(packageBytes));
+        expect(restored.ok, `${framework} import UV motion .ek3d`).toBe(true);
+
+        const mounted = await mountFrameworkHost(framework, reopened, locale);
+        cleanup = mounted.cleanup;
+        const runtime = reopened.getRuntime()!;
+        await waitForCondition(
+          () => runtime.getNodeMotionPreviewState?.("auto-pipe", 0) === "ready" &&
+            runtime.getNodeMotionPreviewState?.("valved-pipe", 0) === "ready" &&
+            runtime.getNodeMotionPreviewState?.("no-uv-pipe", 0) === "uv-missing",
+          `${framework} UV targets resolved and diagnosed`
+        );
+
+        const canvas = mounted.host.querySelector("canvas")!;
+        expect(canvas.getContext("webgl2") ?? canvas.getContext("webgl"), `${framework} WebGL context`).toBeTruthy();
+
+        const autoMesh = findFirstMesh(runtime.getNodeTarget("auto-pipe")!)!;
+        const autoOriginalMat = autoMesh.material;
+        const snapshotBefore = reopened.getSnapshot();
+        expect(getNodeMotions(snapshotBefore.nodes["valved-pipe"])[0]).toMatchObject({
+          kind: "uv-motion",
+          preset: "arrows",
+          axis: "v",
+          direction: "reverse",
+          action: "toggle",
+          trigger: { kind: "click", targetNodeId: "valve" }
+        });
+
+        // Enter presentation mode and wait for presentation viewport resize before aiming camera
+        await clickByText(mounted.host, locale === "en" ? "Presentation mode" : "展示模式");
+        await waitForCondition(() => Boolean(runtime.isPresentationMode?.()), `${framework} presentation mode active`);
+        await waitForCondition(
+          () => canvas.getBoundingClientRect().width >= 1000,
+          `${framework} presentation viewport expanded`
+        );
+
+        // Position camera cleanly facing Valve at origin
+        runtime.applyCameraView({
+          id: "uv-view",
+          name: "UV View",
+          projection: { kind: "perspective", fov: 50 },
+          position: [0, 0, 6],
+          target: [0, 0, 0],
+          near: 0.1,
+          far: 120
+        });
+        await waitFrames(2);
+
+        // AutoPipe immediately starts UV water flow AND transitions to red in parallel
+        await waitForCondition(
+          () => findUvOverlays(runtime.scene, "auto-pipe").length === 1,
+          `${framework} AutoPipe auto-starts UV overlay`
+        );
+        const autoOverlay = findUvOverlays(runtime.scene, "auto-pipe")[0]!;
+        const autoUniforms = (autoOverlay.material as { uniforms: Record<string, { value: number }> }).uniforms;
+        const autoStartPhase = autoUniforms.uPhase!.value;
+        await waitForCondition(
+          () => autoUniforms.uPhase!.value !== autoStartPhase &&
+            (autoMesh.material as MeshStandardMaterial).color.getHexString() === "ef4444",
+          `${framework} AutoPipe UV flow and red material transition run in parallel`
+        );
+
+        // ValvedPipe starts OFF; NoUvPipe skips safely with zero overlays
+        expect(findUvOverlays(runtime.scene, "valved-pipe"), `${framework} ValvedPipe initially off`).toHaveLength(0);
+        expect(findUvOverlays(runtime.scene, "no-uv-pipe"), `${framework} NoUvPipe safely skipped`).toHaveLength(0);
+
+        // Click Valve in the real WebGL viewport -> toggles ValvedPipe arrows overlay ON
+        const canvasCenter = () => {
+          const rect = canvas.getBoundingClientRect();
+          return { x: Math.round(rect.width / 2), y: Math.round(rect.height / 2) };
+        };
+        await userEvent.click(canvas, { position: canvasCenter() });
+        await waitForCondition(
+          () => findUvOverlays(runtime.scene, "valved-pipe").length === 1,
+          `${framework} Valve click toggles ValvedPipe UV overlay ON`
+        );
+        const valvedOverlay = findUvOverlays(runtime.scene, "valved-pipe")[0]!;
+        const valvedUniforms = (valvedOverlay.material as { uniforms: Record<string, { value: number }> }).uniforms;
+        expect(valvedUniforms.uPreset!.value).toBe(1); // arrows
+        const valvedStartPhase = valvedUniforms.uPhase!.value;
+        await waitForCondition(
+          () => valvedUniforms.uPhase!.value !== valvedStartPhase,
+          `${framework} ValvedPipe arrows animate in real WebGL`
+        );
+
+        // Second click on Valve -> toggles ValvedPipe overlay OFF restoring clean pipe wall
+        await userEvent.click(canvas, { position: canvasCenter() });
+        await waitForCondition(
+          () => findUvOverlays(runtime.scene, "valved-pipe").length === 0,
+          `${framework} second Valve click toggles ValvedPipe UV overlay OFF`
+        );
+
+        // Exit presentation mode -> removes all overlays and restores materials cleanly
+        await clickByText(mounted.host, locale === "en" ? "Exit presentation" : "退出展示");
+        await waitForCondition(() => !runtime.isPresentationMode?.(), `${framework} exited presentation mode`);
+        expect(findUvOverlays(runtime.scene), `${framework} all UV overlays cleaned up`).toHaveLength(0);
+        expect(autoMesh.material, `${framework} AutoPipe material restored`).toBe(autoOriginalMat);
+        expect(reopened.getSnapshot()).toBe(snapshotBefore);
+
+        // Verify localized missing-UV warning in Motion panel on NoUvPipe
+        await clickTreeItem(mounted.host, "NoUvPipe");
+        await clickByText(mounted.host, locale === "en" ? "Motion" : "动效");
+        const expectedDiagnostic = locale === "en" ? "Flow indicator" : "流向指示";
+        await waitForCondition(
+          () => Boolean(mounted.host.textContent?.includes(expectedDiagnostic)),
+          `${framework} shows localized missing-UV diagnostic`
+        );
+
+        mounted.cleanup();
+        cleanup = null;
+        document.body.innerHTML = "";
+      }
+
+      const webglErrors = consoleErrors.filter((line) =>
+        /webgl|shader|gl_invalid|program/i.test(line)
+      );
+      expect(webglErrors, `Expected zero WebGL shader/program errors, got: ${webglErrors.join("\n")}`).toEqual([]);
+    } finally {
+      errorSpy.mockRestore();
+    }
+  }, 60000);
 });
 
 async function mountFrameworkHost(
@@ -2655,6 +2969,69 @@ function createBoxMeshBrowserGlb(name: string, size: readonly [number, number, n
     accessors: [
       { bufferView: 0, componentType: 5126, count: 8, type: "VEC3", min: [-hx, -hy, -hz], max: [hx, hy, hz] },
       { bufferView: 1, componentType: 5123, count: 36, type: "SCALAR", min: [0], max: [7] }
+    ]
+  };
+  const jsonBytes = new TextEncoder().encode(JSON.stringify(gltf));
+  const jsonPadded = Math.ceil(jsonBytes.byteLength / 4) * 4;
+  const totalLength = 12 + 8 + jsonPadded + 8 + binPadded;
+  const glb = new Uint8Array(new ArrayBuffer(totalLength));
+  const dv = new DataView(glb.buffer);
+  dv.setUint32(0, 0x46546c67, true);
+  dv.setUint32(4, 2, true);
+  dv.setUint32(8, totalLength, true);
+  dv.setUint32(12, jsonPadded, true);
+  dv.setUint32(16, 0x4e4f534a, true);
+  glb.set(jsonBytes, 20);
+  for (let i = jsonBytes.byteLength; i < jsonPadded; i += 1) glb[20 + i] = 0x20;
+  const binOffset = 20 + jsonPadded;
+  dv.setUint32(binOffset, binPadded, true);
+  dv.setUint32(binOffset + 4, 0x004e4942, true);
+  glb.set(new Uint8Array(binBuffer), binOffset + 8);
+  return glb;
+}
+
+function createUvBoxMeshBrowserGlb(name: string, size: readonly [number, number, number]): Uint8Array<ArrayBuffer> {
+  const hx = size[0] / 2;
+  const hy = size[1] / 2;
+  const hz = size[2] / 2;
+  const positions = new Float32Array([
+    -hx, -hy, -hz,  hx, -hy, -hz,  hx,  hy, -hz, -hx,  hy, -hz,
+    -hx, -hy,  hz,  hx, -hy,  hz,  hx,  hy,  hz, -hx,  hy,  hz
+  ]);
+  const uvs = new Float32Array([
+    0, 0,  1, 0,  1, 1,  0, 1,
+    0, 0,  1, 0,  1, 1,  0, 1
+  ]);
+  const indices = new Uint16Array([
+    0, 2, 1, 0, 3, 2,
+    4, 5, 6, 4, 6, 7,
+    0, 1, 5, 0, 5, 4,
+    2, 3, 7, 2, 7, 6,
+    0, 4, 7, 0, 7, 3,
+    1, 2, 6, 1, 6, 5
+  ]);
+  const binLength = positions.byteLength + uvs.byteLength + indices.byteLength;
+  const binPadded = Math.ceil(binLength / 4) * 4;
+  const binBuffer = new ArrayBuffer(binPadded);
+  new Uint8Array(binBuffer, 0, positions.byteLength).set(new Uint8Array(positions.buffer));
+  new Uint8Array(binBuffer, positions.byteLength, uvs.byteLength).set(new Uint8Array(uvs.buffer));
+  new Uint8Array(binBuffer, positions.byteLength + uvs.byteLength, indices.byteLength).set(new Uint8Array(indices.buffer));
+  const gltf = {
+    asset: { version: "2.0" },
+    scene: 0,
+    scenes: [{ nodes: [0] }],
+    nodes: [{ name, mesh: 0 }],
+    meshes: [{ name: `${name}Mesh`, primitives: [{ attributes: { POSITION: 0, TEXCOORD_0: 1 }, indices: 2 }] }],
+    buffers: [{ byteLength: binLength }],
+    bufferViews: [
+      { buffer: 0, byteOffset: 0, byteLength: positions.byteLength, target: 34962 },
+      { buffer: 0, byteOffset: positions.byteLength, byteLength: uvs.byteLength, target: 34962 },
+      { buffer: 0, byteOffset: positions.byteLength + uvs.byteLength, byteLength: indices.byteLength, target: 34963 }
+    ],
+    accessors: [
+      { bufferView: 0, componentType: 5126, count: 8, type: "VEC3", min: [-hx, -hy, -hz], max: [hx, hy, hz] },
+      { bufferView: 1, componentType: 5126, count: 8, type: "VEC2", min: [0, 0], max: [1, 1] },
+      { bufferView: 2, componentType: 5123, count: 36, type: "SCALAR", min: [0], max: [7] }
     ]
   };
   const jsonBytes = new TextEncoder().encode(JSON.stringify(gltf));

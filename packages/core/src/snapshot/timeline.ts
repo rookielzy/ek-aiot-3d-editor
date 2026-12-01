@@ -243,11 +243,11 @@ export function resolveTimelineNodeMotionAction(
     const motionIndex = motions.findIndex((entry) => entry.id === action.motionId);
     if (motionIndex < 0) return null;
     const motion = motions[motionIndex]!;
-    return isTriggerableNodeMotion(motion) ? { node, motion, motionIndex } : null;
+    return isTriggerableNodeMotion(motion) && motion.kind !== "uv-motion" ? { node, motion, motionIndex } : null;
   }
   if (action.motionIndex !== undefined && Number.isInteger(action.motionIndex) && action.motionIndex >= 0) {
     const motion = motions[action.motionIndex];
-    if (!motion || !isTriggerableNodeMotion(motion)) return null;
+    if (!motion || !isTriggerableNodeMotion(motion) || motion.kind === "uv-motion") return null;
     return { node, motion, motionIndex: action.motionIndex };
   }
   return null;

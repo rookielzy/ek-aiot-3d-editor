@@ -3283,3 +3283,301 @@ export async function verifyWorkbenchCameraTransition(
     host.remove();
   }
 }
+
+export async function verifyWorkbenchUvMotion(
+  locale: SupportedLocale,
+  mountWorkbench: (props: {
+    editor: Editor;
+    resolver: AssetResolverBridge;
+    loader: GltfLoaderAdapter;
+    rendererFactory(container: HTMLElement): RendererLike;
+    defaultLocale: SupportedLocale;
+  }, host: HTMLElement) => { unmount(): void },
+  selectOption: (trigger: HTMLElement, value: string) => void | Promise<void>
+) {
+  window.localStorage?.removeItem?.("ek-aiot.workbench.locale");
+  const editor = createEditor();
+  editor.dispatch({
+    type: "import-glb",
+    objectId: "pipe",
+    name: "Pipe",
+    expandImportedTargets: true,
+    asset: { id: "pipe-asset", metadata: glbMetadata(["Elbow"]) }
+  });
+  editor.dispatch({
+    type: "import-glb",
+    objectId: "valve",
+    name: "Valve",
+    asset: { id: "valve-asset" }
+  });
+  editor.dispatch({
+    type: "import-glb",
+    objectId: "no-uv-pipe",
+    name: "NoUvPipe",
+    asset: { id: "no-uv-asset" }
+  });
+
+  const elbowNode = Object.values(editor.getSnapshot().nodes).find((node) => node.name === "Elbow")!;
+  const host = document.createElement("div");
+  document.body.append(host);
+  const view = mountWorkbench({
+    editor,
+    resolver: new AssetResolverBridge((asset) => ({ uri: `/${asset.id}.glb` })),
+    loader: {
+      load: async (asset) => {
+        const model = new Group();
+        if (asset.uri === "/pipe-asset.glb") {
+          const elbow = new Mesh(new BoxGeometry(2, 0.8, 0.8), new MeshStandardMaterial({ color: "#94a3b8" }));
+          elbow.name = "Elbow";
+          model.add(elbow);
+        } else if (asset.uri === "/valve-asset.glb") {
+          const body = new Mesh(new BoxGeometry(0.8, 0.8, 0.8), new MeshStandardMaterial({ color: "#64748b" }));
+          body.name = "ValveBody";
+          model.add(body);
+        } else {
+          const geom = new BoxGeometry(2, 0.8, 0.8);
+          geom.deleteAttribute("uv");
+          const mesh = new Mesh(geom, new MeshStandardMaterial({ color: "#94a3b8" }));
+          mesh.name = "RawCadPipe";
+          model.add(mesh);
+        }
+        return model;
+      }
+    },
+    rendererFactory: (container) => {
+      container.getBoundingClientRect = () => new DOMRect(0, 0, 240, 240);
+      const canvas = container.ownerDocument.createElement("canvas");
+      canvas.setPointerCapture = () => {};
+      canvas.releasePointerCapture = () => {};
+      return {
+        domElement: canvas,
+        setSize() {}, render() {}, dispose() {}
+      };
+    },
+    defaultLocale: locale
+  }, host);
+
+  const labels = locale === "en"
+    ? {
+      inspector: "Scene inspector",
+      tab: "Motion",
+      problemsDrawer: "Problem details",
+      addFlowIndicator: "Add flow indicator",
+      addUvMotion: "Add UV motion",
+      addMaterialTransition: "Add material transition",
+      uvSource: "Pattern source",
+      uvPreset: "Pattern preset",
+      uvAxis: "Flow axis",
+      uvDirection: "Flow direction",
+      uvSpeed: "Flow speed (cycles/s)",
+      uvRepeatAlong: "Repeat along flow",
+      uvRepeatAcross: "Repeat across flow",
+      uvOpacity: "Opacity",
+      uvAction: "Playback action",
+      trigger: "Trigger",
+      triggerTarget: "Trigger object",
+      invalidUvSpeed: "Enter a finite UV flow speed of zero or greater.",
+      invalidUvRepeat: "Enter a finite repeat value greater than zero.",
+      invalidOpacity: "Enter a finite opacity between 0 and 1.",
+      uvMissingInline: "This object has no vertex UV coordinates for UV motion. Use Flow indicator instead.",
+      uvMissingProblemTitle: "UV motion requires vertex UV coordinates",
+      preview: "Preview",
+      stop: "Stop",
+      enterPresentation: "Presentation mode",
+      exitPresentation: "Exit presentation"
+    }
+    : {
+      inspector: "场景检查器",
+      tab: "动效",
+      problemsDrawer: "问题详情",
+      addFlowIndicator: "添加流向指示",
+      addUvMotion: "添加 UV 动效",
+      addMaterialTransition: "添加材质过渡",
+      uvSource: "图案来源",
+      uvPreset: "内置图案",
+      uvAxis: "流向轴",
+      uvDirection: "流动方向",
+      uvSpeed: "流速 (周/秒)",
+      uvRepeatAlong: "流向平铺",
+      uvRepeatAcross: "横向平铺",
+      uvOpacity: "不透明度",
+      uvAction: "控制动作",
+      trigger: "触发方式",
+      triggerTarget: "触发对象",
+      invalidUvSpeed: "请输入有限且大于等于零的流速。",
+      invalidUvRepeat: "请输入有限且大于零的平铺数值。",
+      invalidOpacity: "请输入 0 到 1 之间的有限不透明度。",
+      uvMissingInline: "该对象的网格缺少顶点 UV 坐标，无法播放 UV 动效，可改用流向指示。",
+      uvMissingProblemTitle: "UV 动效缺少顶点 UV 坐标",
+      preview: "预览",
+      stop: "停止",
+      enterPresentation: "展示模式",
+      exitPresentation: "退出展示"
+    };
+
+  try {
+    const ui = within(host);
+    const inspector = within(ui.getByRole("complementary", { name: labels.inspector, exact: true }));
+    const tree = within(ui.getByRole("tree"));
+    await waitFor(() => expect(editor.getRuntime()?.getNodeMotionPreviewState?.("pipe")).toBe("ready"));
+
+    const runtime = editor.getRuntime()!;
+    const countUvOverlays = (targetNodeId?: string) => {
+      let count = 0;
+      runtime.scene.traverse((obj) => {
+        if ((obj as Mesh).isMesh && obj.userData.runtimeMotionEffect === "uv-motion") {
+          if (!targetNodeId || obj.userData.nodeId === targetNodeId) count += 1;
+        }
+      });
+      return count;
+    };
+
+    // 1. Select Pipe root: both Flow indicator and UV motion actions are available
+    fireEvent.click(tree.getByRole("treeitem", { name: "Pipe" }));
+    fireEvent.click(await inspector.findByRole("tab", { name: labels.tab, exact: true }));
+    const motionPanel = await inspector.findByRole("tabpanel", { name: labels.tab, exact: true });
+    const motion = within(motionPanel);
+
+    expect(motion.getByRole("button", { name: labels.addFlowIndicator, exact: true })).toBeTruthy();
+    fireEvent.click(motion.getByRole("button", { name: labels.addUvMotion, exact: true }));
+    await waitFor(() => expect(getNodeMotions(editor.getSnapshot().nodes.pipe)).toHaveLength(1));
+    expect(getNodeMotions(editor.getSnapshot().nodes.pipe)[0]).toMatchObject({
+      kind: "uv-motion",
+      source: "preset",
+      preset: "water",
+      axis: "u",
+      direction: "forward",
+      speed: 1,
+      repeatAlong: 4,
+      repeatAcross: 1,
+      opacity: 0.85,
+      action: "start",
+      trigger: { kind: "scene-load" }
+    });
+
+    const pipeCard = within(motionPanel.querySelector<HTMLElement>("[data-motion-index='0']")!);
+    expect(pipeCard.getByRole("combobox", { name: labels.uvSource, exact: true })).toBeTruthy();
+    await selectOption(pipeCard.getByRole("combobox", { name: labels.uvPreset, exact: true }), "arrows");
+    await selectOption(pipeCard.getByRole("combobox", { name: labels.uvAxis, exact: true }), "v");
+    await selectOption(pipeCard.getByRole("combobox", { name: labels.uvDirection, exact: true }), "reverse");
+
+    // Validate speed, repeatAlong, repeatAcross, opacity reject invalid inputs without overwriting snapshot
+    const speedInput = pipeCard.getByRole<HTMLInputElement>("spinbutton", { name: labels.uvSpeed, exact: true });
+    fireEvent.input(speedInput, { target: { value: "-1" } });
+    fireEvent.keyDown(speedInput, { key: "Enter" });
+    expect((await pipeCard.findByRole("alert")).textContent).toBe(labels.invalidUvSpeed);
+    expect(getNodeMotions(editor.getSnapshot().nodes.pipe)[0]).toMatchObject({ speed: 1 });
+    fireEvent.input(speedInput, { target: { value: "1.8" } });
+    fireEvent.keyDown(speedInput, { key: "Enter" });
+    await waitFor(() => expect(getNodeMotions(editor.getSnapshot().nodes.pipe)[0]).toMatchObject({ speed: 1.8 }));
+
+    const repeatAlongInput = pipeCard.getByRole<HTMLInputElement>("spinbutton", { name: labels.uvRepeatAlong, exact: true });
+    fireEvent.input(repeatAlongInput, { target: { value: "0" } });
+    fireEvent.keyDown(repeatAlongInput, { key: "Enter" });
+    expect((await pipeCard.findByRole("alert")).textContent).toBe(labels.invalidUvRepeat);
+    fireEvent.input(repeatAlongInput, { target: { value: "6" } });
+    fireEvent.keyDown(repeatAlongInput, { key: "Enter" });
+    await waitFor(() => expect(getNodeMotions(editor.getSnapshot().nodes.pipe)[0]).toMatchObject({ repeatAlong: 6 }));
+
+    const repeatAcrossInput = pipeCard.getByRole<HTMLInputElement>("spinbutton", { name: labels.uvRepeatAcross, exact: true });
+    fireEvent.input(repeatAcrossInput, { target: { value: "-2" } });
+    fireEvent.keyDown(repeatAcrossInput, { key: "Enter" });
+    expect((await pipeCard.findByRole("alert")).textContent).toBe(labels.invalidUvRepeat);
+    fireEvent.input(repeatAcrossInput, { target: { value: "2" } });
+    fireEvent.keyDown(repeatAcrossInput, { key: "Enter" });
+    await waitFor(() => expect(getNodeMotions(editor.getSnapshot().nodes.pipe)[0]).toMatchObject({ repeatAcross: 2 }));
+
+    const opacityInput = pipeCard.getByRole<HTMLInputElement>("spinbutton", { name: labels.uvOpacity, exact: true });
+    fireEvent.input(opacityInput, { target: { value: "1.5" } });
+    fireEvent.keyDown(opacityInput, { key: "Enter" });
+    expect((await pipeCard.findByRole("alert")).textContent).toBe(labels.invalidOpacity);
+    fireEvent.input(opacityInput, { target: { value: "0.75" } });
+    fireEvent.keyDown(opacityInput, { key: "Enter" });
+    await waitFor(() => expect(getNodeMotions(editor.getSnapshot().nodes.pipe)[0]).toMatchObject({ opacity: 0.75 }));
+
+    // Configure toggle action + click valve trigger
+    await selectOption(pipeCard.getByRole("combobox", { name: labels.uvAction, exact: true }), "toggle");
+    await selectOption(pipeCard.getByRole("combobox", { name: labels.trigger, exact: true }), "click");
+    await selectOption(pipeCard.getByRole("combobox", { name: labels.triggerTarget, exact: true }), "valve");
+    await waitFor(() => expect(getNodeMotions(editor.getSnapshot().nodes.pipe)[0]).toMatchObject({
+      kind: "uv-motion",
+      preset: "arrows",
+      axis: "v",
+      direction: "reverse",
+      speed: 1.8,
+      repeatAlong: 6,
+      repeatAcross: 2,
+      opacity: 0.75,
+      action: "toggle",
+      trigger: { kind: "click", targetNodeId: "valve" }
+    }));
+
+    // Single-item preview immediately renders overlay despite click trigger & toggle action; Stop cleans up
+    fireEvent.click(pipeCard.getByRole("button", { name: labels.preview, exact: true }));
+    await waitFor(() => expect(countUvOverlays("pipe")).toBe(1));
+    fireEvent.click(pipeCard.getByRole("button", { name: labels.stop, exact: true }));
+    await waitFor(() => expect(countUvOverlays()).toBe(0));
+
+    // Undo / redo works cleanly
+    act(() => {
+      expect(editor.undo().ok).toBe(true);
+    });
+    expect(getNodeMotions(editor.getSnapshot().nodes.pipe)[0]).toMatchObject({ trigger: { kind: "click" } });
+    act(() => {
+      expect(editor.redo().ok).toBe(true);
+    });
+    expect(getNodeMotions(editor.getSnapshot().nodes.pipe)[0]).toMatchObject({ trigger: { kind: "click", targetNodeId: "valve" } });
+
+    // 2. Select renderable GLB child Elbow: add scene-load stripes UV motion + parallel material transition
+    fireEvent.click(tree.getByRole("treeitem", { name: "Elbow" }));
+    const childPanel = await inspector.findByRole("tabpanel", { name: labels.tab, exact: true });
+    const childMotion = within(childPanel);
+    fireEvent.click(childMotion.getByRole("button", { name: labels.addUvMotion, exact: true }));
+    await waitFor(() => expect(getNodeMotions(editor.getSnapshot().nodes[elbowNode.id])).toHaveLength(1));
+    const childCard = within(childPanel.querySelector<HTMLElement>("[data-motion-index='0']")!);
+    await selectOption(childCard.getByRole("combobox", { name: labels.uvPreset, exact: true }), "stripes");
+    await waitFor(() => expect(getNodeMotions(editor.getSnapshot().nodes[elbowNode.id])[0]).toMatchObject({ preset: "stripes" }));
+
+    fireEvent.click(childMotion.getByRole("button", { name: labels.addMaterialTransition, exact: true }));
+    await waitFor(() => expect(getNodeMotions(editor.getSnapshot().nodes[elbowNode.id])).toHaveLength(2));
+    const childMatCard = within(childPanel.querySelector<HTMLElement>("[data-motion-index='1']")!);
+    await selectOption(childMatCard.getByRole("combobox", { name: labels.trigger, exact: true }), "scene-load");
+
+    // 3. Select NoUvPipe (missing vertex UV coordinates): saves cleanly, shows bilingual inline warning & Problems panel entry
+    fireEvent.click(tree.getByRole("treeitem", { name: "NoUvPipe" }));
+    const noUvPanel = await inspector.findByRole("tabpanel", { name: labels.tab, exact: true });
+    const noUvMotion = within(noUvPanel);
+    fireEvent.click(noUvMotion.getByRole("button", { name: labels.addUvMotion, exact: true }));
+    await waitFor(() => expect(getNodeMotions(editor.getSnapshot().nodes["no-uv-pipe"])).toHaveLength(1));
+    await waitFor(() => expect(noUvPanel.textContent).toContain(labels.uvMissingInline));
+    const noUvCard = within(noUvPanel.querySelector<HTMLElement>("[data-motion-index='0']")!);
+    expect((noUvCard.getByRole("button", { name: labels.preview, exact: true }) as HTMLButtonElement).disabled).toBe(true);
+
+    // Problems drawer displays localized missing-UV warning
+    fireEvent.click(ui.getByRole("button", { name: labels.problemsDrawer, exact: true }));
+    const problemsDrawer = await ui.findByRole("region", { name: labels.problemsDrawer, exact: true });
+    await waitFor(() => expect(problemsDrawer.textContent).toContain(labels.uvMissingProblemTitle));
+
+    // 4. Presentation mode: Elbow auto-flows alongside material transition, Pipe toggles on valve trigger, NoUvPipe skips safely
+    fireEvent.click(ui.getByRole("button", { name: labels.enterPresentation, exact: true }));
+    await waitFor(() => expect(runtime.isPresentationMode?.()).toBe(true));
+    await waitFor(() => expect(countUvOverlays(elbowNode.id)).toBe(1));
+    expect(countUvOverlays("pipe")).toBe(0);
+    expect(countUvOverlays("no-uv-pipe")).toBe(0);
+
+    // Trigger toggle ON -> Pipe overlay appears; trigger toggle OFF -> Pipe overlay disappears
+    expect(runtime.triggerPresentationNode?.("pipe", 0)).toBe(true);
+    await waitFor(() => expect(countUvOverlays("pipe")).toBe(1));
+    expect(runtime.triggerPresentationNode?.("pipe", 0)).toBe(true);
+    await waitFor(() => expect(countUvOverlays("pipe")).toBe(0));
+
+    // Exit presentation mode -> all overlays removed cleanly
+    fireEvent.click(ui.getByRole("button", { name: labels.exitPresentation, exact: true }));
+    await waitFor(() => expect(runtime.isPresentationMode?.()).toBe(false));
+    expect(countUvOverlays()).toBe(0);
+  } finally {
+    view.unmount();
+    editor.dispose();
+    host.remove();
+  }
+}

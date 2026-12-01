@@ -83,13 +83,16 @@ import {
   DEFAULT_NODE_MOTION_PLAYBACK,
   DEFAULT_ONE_WAY_TRANSLATION_MOTION,
   DEFAULT_SCALE_MOTION,
+  DEFAULT_UV_MOTION,
   createNodeMotionForNode,
   evaluateNodeMotionDataCondition,
   evaluateNodeMotionDataMapping,
+  evaluateUvMotionPhaseDelta,
   getNodeMotionDataProblemKey,
   getNodeMotionPropertyChannel,
   getNodeMotions,
   inspectNodeMotionDataConfig,
+  isUvMotion,
   NODE_MOTION_DATA_MAPPING_PROPERTIES,
   NODE_MOTION_DATA_OPERATORS,
   NODE_MOTION_EASINGS,
@@ -99,7 +102,15 @@ import {
   NODE_MOTION_PLAYBACK_MODES,
   NODE_MOTION_SCALE_ORIGINS,
   NODE_MOTION_TRIGGER_KINDS,
+  NODE_MOTION_UV_ACTIONS,
+  NODE_MOTION_UV_AXES,
+  NODE_MOTION_UV_DIRECTIONS,
+  NODE_MOTION_UV_PRESETS,
+  NODE_MOTION_UV_SOURCES,
+  resolveNodeMotionUvAction,
   supportsNodeScaleMotion,
+  supportsNodeUvMotion,
+  wrapUvMotionPhase,
   type ActiveNodeMotionPreviewRef,
   type DataMappingMotion,
   type FixedRotationMotion,
@@ -111,9 +122,15 @@ import {
   type NodeMotionPlayback,
   type NodeMotionScaleOrigin,
   type NodeMotionTrigger,
+  type NodeMotionUvAction,
+  type NodeMotionUvAxis,
+  type NodeMotionUvDirection,
+  type NodeMotionUvPreset,
+  type NodeMotionUvSource,
   type OneWayTranslationMotion,
   type ScaleMotion,
   type SetNodeMotionsCommand,
+  type UvMotion,
   type EditorRuntime,
   type AdvancedEditorOperations,
   type AssetWorkspacePayloadSummary,
@@ -855,6 +872,7 @@ describe("core public API", () => {
     expect(NODE_MOTION_KINDS).toContain("explode");
     expect(NODE_MOTION_KINDS).toContain("scan-light");
     expect(NODE_MOTION_KINDS).toContain("flow-indicator");
+    expect(NODE_MOTION_KINDS).toContain("uv-motion");
     expect(NODE_MOTION_KINDS).toContain("particle");
     expect(NODE_MOTION_KINDS).toContain("camera-transition");
     expect(NODE_MOTION_MATERIAL_PROPERTIES).toEqual(["color", "highlight", "opacity"]);
@@ -868,6 +886,21 @@ describe("core public API", () => {
     expect(oneWayTranslation.distance).toBe(1);
     expect(materialTransition.property).toBe("color");
     expect(scaleMotion.kind).toBe("scale");
+    const uvMotion: UvMotion = { ...DEFAULT_UV_MOTION };
+    const uvSource: NodeMotionUvSource = uvMotion.source;
+    const uvPreset: NodeMotionUvPreset = uvMotion.preset;
+    const uvAxis: NodeMotionUvAxis = uvMotion.axis;
+    const uvDirection: NodeMotionUvDirection = uvMotion.direction;
+    const uvAction: NodeMotionUvAction = resolveNodeMotionUvAction(uvMotion);
+    expect(NODE_MOTION_UV_SOURCES).toContain(uvSource);
+    expect(NODE_MOTION_UV_PRESETS).toContain(uvPreset);
+    expect(NODE_MOTION_UV_AXES).toContain(uvAxis);
+    expect(NODE_MOTION_UV_DIRECTIONS).toContain(uvDirection);
+    expect(NODE_MOTION_UV_ACTIONS).toContain(uvAction);
+    expect(isUvMotion(uvMotion)).toBe(true);
+    expect(supportsNodeUvMotion(objectNode)).toBe(true);
+    expect(getNodeMotionPropertyChannel(uvMotion)).toBe("uv-motion");
+    expect(wrapUvMotionPhase(evaluateUvMotionPhaseDelta(0.5, 2, "forward"))).toBe(0);
     expect(supportsNodeScaleMotion(objectNode)).toBe(true);
     expect(getNodeMotionPropertyChannel(materialTransition)).toBe("material.color");
     expect(getNodeMotionPropertyChannel(scaleMotion)).toBe("scale");

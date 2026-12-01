@@ -63,6 +63,13 @@ import {
   isNodeMotionScanSpeed,
   isNodeMotionSpeed,
   isNodeMotionTriggerKind,
+  isNodeMotionUvAction,
+  isNodeMotionUvAxis,
+  isNodeMotionUvDirection,
+  isNodeMotionUvPreset,
+  isNodeMotionUvRepeat,
+  isNodeMotionUvSource,
+  isNodeMotionUvSpeed,
   isNumericOnlyDataOperator,
   isParticleDirection,
   isTargetConstraintMotion,
@@ -89,6 +96,11 @@ import {
   NODE_MOTION_SCALE_ORIGINS,
   NODE_MOTION_SCAN_DIRECTIONS,
   NODE_MOTION_TRIGGER_KINDS,
+  NODE_MOTION_UV_ACTIONS,
+  NODE_MOTION_UV_AXES,
+  NODE_MOTION_UV_DIRECTIONS,
+  NODE_MOTION_UV_PRESETS,
+  NODE_MOTION_UV_SOURCES,
   resolveGlbAnimationClip,
   resolveNodeMotionDataSourceNodeId,
   resolveNodeMotionExplodeAction,
@@ -97,6 +109,7 @@ import {
   resolveNodeMotionPathTarget,
   resolveNodeMotionPlayback,
   resolveNodeMotionTrigger,
+  resolveNodeMotionUvAction,
   supportsNodeMotion,
   supportsNodeMotionKind,
   supportsNodeMotionPlayback,
@@ -136,10 +149,16 @@ import {
   type NodeMotionScaleOrigin,
   type NodeMotionScanDirection,
   type NodeMotionTriggerKind,
+  type NodeMotionUvAction,
+  type NodeMotionUvAxis,
+  type NodeMotionUvDirection,
+  type NodeMotionUvPreset,
+  type NodeMotionUvSource,
   type NumericDataMappingMotion,
   type ParticleDirection,
   type PathMotion,
-  type PathWaypoint
+  type PathWaypoint,
+  type UvMotion
 } from "../snapshot/node-motion";
 import { isColorString, isFiniteNumber } from "../snapshot/primitives";
 import type { SceneSnapshot } from "../snapshot/types";
@@ -187,6 +206,16 @@ export type NodeMotionFieldId =
   | "motion.flowDirection"
   | "motion.flowSpeed"
   | "motion.flowMotion"
+  | "motion.uvSource"
+  | "motion.uvPreset"
+  | "motion.uvAxis"
+  | "motion.uvDirection"
+  | "motion.uvSpeed"
+  | "motion.uvRepeatAlong"
+  | "motion.uvRepeatAcross"
+  | "motion.uvColor"
+  | "motion.uvOpacity"
+  | "motion.uvAction"
   | "motion.particlePreset"
   | "motion.particleAction"
   | "motion.emissionRange"
@@ -235,6 +264,7 @@ export const NODE_MOTION_KIND_ACTIONS = [
   { kind: "explode", titleKey: "inspector.motion.explode", addKey: "inspector.motion.addExplode" },
   { kind: "scan-light", titleKey: "inspector.motion.scanLight", addKey: "inspector.motion.addScanLight" },
   { kind: "flow-indicator", titleKey: "inspector.motion.flowIndicator", addKey: "inspector.motion.addFlowIndicator" },
+  { kind: "uv-motion", titleKey: "inspector.motion.uvMotion", addKey: "inspector.motion.addUvMotion" },
   { kind: "particle", titleKey: "inspector.motion.particle", addKey: "inspector.motion.addParticle" },
   { kind: "camera-transition", titleKey: "inspector.motion.cameraTransition", addKey: "inspector.motion.addCameraTransition" },
   { kind: "data-mapping", titleKey: "inspector.motion.dataMapping", addKey: "inspector.motion.addDataMapping" }
@@ -416,6 +446,11 @@ export function createNodeMotionForNode(
     const node = snapshot.nodes[nodeId];
     const id = createUniqueFlowMotionId(getNodeMotions(node));
     return { ...(base as FlowIndicatorMotion), id };
+  }
+  if (kind === "uv-motion" && snapshot && nodeId) {
+    const node = snapshot.nodes[nodeId];
+    const id = createUniqueUvMotionId(getNodeMotions(node));
+    return { ...(base as UvMotion), id };
   }
   if (kind === "path" && snapshot && nodeId) {
     const node = snapshot.nodes[nodeId];
@@ -1008,6 +1043,96 @@ export function buildNodeMotionFields(
       ...triggerFields
     ];
   }
+  if (motion.kind === "uv-motion") {
+    return [
+      kindField,
+      {
+        ...selectField(
+          "motion.uvSource",
+          "Pattern source",
+          motion.source,
+          NODE_MOTION_UV_SOURCES.map(motionUvSourceOption),
+          locked
+        ),
+        id: "motion.uvSource" as const
+      },
+      {
+        ...selectField(
+          "motion.uvPreset",
+          "Pattern preset",
+          motion.preset,
+          NODE_MOTION_UV_PRESETS.map(motionUvPresetOption),
+          locked
+        ),
+        id: "motion.uvPreset" as const
+      },
+      {
+        ...selectField(
+          "motion.uvAxis",
+          "Flow axis",
+          motion.axis,
+          NODE_MOTION_UV_AXES.map(motionUvAxisOption),
+          locked
+        ),
+        id: "motion.uvAxis" as const
+      },
+      {
+        ...selectField(
+          "motion.uvDirection",
+          "Flow direction",
+          motion.direction,
+          NODE_MOTION_UV_DIRECTIONS.map(motionUvDirectionOption),
+          locked
+        ),
+        id: "motion.uvDirection" as const
+      },
+      {
+        ...numberField("motion.uvSpeed", "Flow speed (cycles/s)", motion.speed, {
+          disabled: locked,
+          min: 0,
+          step: 0.1
+        }),
+        id: "motion.uvSpeed" as const
+      },
+      {
+        ...numberField("motion.uvRepeatAlong", "Repeat along flow", motion.repeatAlong, {
+          disabled: locked,
+          min: 0.1,
+          step: 0.5
+        }),
+        id: "motion.uvRepeatAlong" as const
+      },
+      {
+        ...numberField("motion.uvRepeatAcross", "Repeat across flow", motion.repeatAcross, {
+          disabled: locked,
+          min: 0.1,
+          step: 0.5
+        }),
+        id: "motion.uvRepeatAcross" as const
+      },
+      { ...colorField("motion.uvColor", "Pattern color", motion.color, locked), id: "motion.uvColor" as const },
+      {
+        ...numberField("motion.uvOpacity", "Opacity", motion.opacity, {
+          disabled: locked,
+          min: 0,
+          max: 1,
+          step: 0.05
+        }),
+        id: "motion.uvOpacity" as const
+      },
+      {
+        ...selectField(
+          "motion.uvAction",
+          "Playback action",
+          resolveNodeMotionUvAction(motion),
+          NODE_MOTION_UV_ACTIONS.map(motionUvActionOption),
+          locked
+        ),
+        id: "motion.uvAction" as const
+      },
+      ...triggerFields
+    ];
+  }
   return [
     kindField,
     { ...selectField("motion.axis", "Local axis", motion.axis, axisOptions, locked), id: "motion.axis" as const },
@@ -1437,6 +1562,42 @@ export function updateNodeMotionField(
     }
     return null;
   }
+  if (motion.kind === "uv-motion") {
+    if (field === "motion.uvSource") {
+      return isNodeMotionUvSource(input) ? { ...motion, source: input } : null;
+    }
+    if (field === "motion.uvPreset") {
+      return isNodeMotionUvPreset(input) ? { ...motion, preset: input } : null;
+    }
+    if (field === "motion.uvAxis") {
+      return isNodeMotionUvAxis(input) ? { ...motion, axis: input } : null;
+    }
+    if (field === "motion.uvDirection") {
+      return isNodeMotionUvDirection(input) ? { ...motion, direction: input } : null;
+    }
+    if (field === "motion.uvAction") {
+      return isNodeMotionUvAction(input) ? { ...motion, action: input } : null;
+    }
+    if (field === "motion.uvColor") {
+      const color = input.trim().toLowerCase();
+      return isColorString(color) ? { ...motion, color } : null;
+    }
+    if (input.trim() === "") return null;
+    const value = Number(input);
+    if (field === "motion.uvSpeed") {
+      return isNodeMotionUvSpeed(value) ? { ...motion, speed: value } : null;
+    }
+    if (field === "motion.uvRepeatAlong") {
+      return isNodeMotionUvRepeat(value) ? { ...motion, repeatAlong: value } : null;
+    }
+    if (field === "motion.uvRepeatAcross") {
+      return isNodeMotionUvRepeat(value) ? { ...motion, repeatAcross: value } : null;
+    }
+    if (field === "motion.uvOpacity") {
+      return isNodeMotionOpacity(value) ? { ...motion, opacity: value } : null;
+    }
+    return null;
+  }
   if (field === "motion.axis" || field === "motion.parentAxis") {
     return isNodeMotionAxis(input) ? { ...motion, axis: input } : null;
   }
@@ -1821,9 +1982,9 @@ export function getNodeMotionFieldProblemKey(field: NodeMotionFieldId, motion?: 
   if (field === "motion.degrees") return "inspector.motion.invalidDegrees" as const;
   if (field === "motion.duration") return "inspector.motion.invalidDuration" as const;
   if (field === "motion.delay") return "inspector.motion.invalidDelay" as const;
-  if (field === "motion.color") return "inspector.motion.invalidColor" as const;
+  if (field === "motion.color" || field === "motion.uvColor") return "inspector.motion.invalidColor" as const;
   if (field === "motion.emissiveIntensity") return "inspector.motion.invalidEmissiveIntensity" as const;
-  if (field === "motion.opacity") return "inspector.motion.invalidOpacity" as const;
+  if (field === "motion.opacity" || field === "motion.uvOpacity") return "inspector.motion.invalidOpacity" as const;
   if (field === "motion.fromScale" || field === "motion.toScale") return "inspector.motion.invalidScale" as const;
   if (field === "motion.pathSpeed") return "inspector.motion.invalidPathSpeed" as const;
   if (field === "motion.startProgress" || field === "motion.endProgress") return "inspector.motion.invalidProgress" as const;
@@ -1836,6 +1997,8 @@ export function getNodeMotionFieldProblemKey(field: NodeMotionFieldId, motion?: 
   if (field === "motion.bandLength") return "inspector.motion.invalidBandLength" as const;
   if (field === "motion.scanSpeed") return "inspector.motion.invalidScanSpeed" as const;
   if (field === "motion.flowSpeed") return "inspector.motion.invalidFlowSpeed" as const;
+  if (field === "motion.uvSpeed") return "inspector.motion.invalidUvSpeed" as const;
+  if (field === "motion.uvRepeatAlong" || field === "motion.uvRepeatAcross") return "inspector.motion.invalidUvRepeat" as const;
   if (field === "motion.emissionRange") return "inspector.motion.invalidEmissionRange" as const;
   if (field === "motion.particleCount") return "inspector.motion.invalidParticleCount" as const;
   if (field === "motion.particleLifetime") return "inspector.motion.invalidParticleLifetime" as const;
@@ -2635,22 +2798,25 @@ function motionDescriptorOption<T extends string>(group: string, value: T, label
   };
 }
 
-function createUniquePathMotionId(motions: readonly NodeMotion[]): string {
+function createUniquePrefixedMotionId(prefix: string, motions: readonly NodeMotion[]): string {
   const used = new Set(motions.map((motion) => motion.id).filter((id): id is string => Boolean(id)));
   let index = 1;
-  while (used.has(`path-${index}`)) {
+  while (used.has(`${prefix}-${index}`)) {
     index += 1;
   }
-  return `path-${index}`;
+  return `${prefix}-${index}`;
+}
+
+function createUniquePathMotionId(motions: readonly NodeMotion[]): string {
+  return createUniquePrefixedMotionId("path", motions);
 }
 
 function createUniqueFlowMotionId(motions: readonly NodeMotion[]): string {
-  const used = new Set(motions.map((motion) => motion.id).filter((id): id is string => Boolean(id)));
-  let index = 1;
-  while (used.has(`flow-${index}`)) {
-    index += 1;
-  }
-  return `flow-${index}`;
+  return createUniquePrefixedMotionId("flow", motions);
+}
+
+function createUniqueUvMotionId(motions: readonly NodeMotion[]): string {
+  return createUniquePrefixedMotionId("uv", motions);
 }
 
 function roundPercent(value: number): number {
@@ -2791,6 +2957,47 @@ function motionFlowDirectionOption(direction: NodeMotionFlowDirection) {
   return motionDescriptorOption("flowDirection", direction, labels[direction], "direction");
 }
 
+function motionUvSourceOption(source: NodeMotionUvSource) {
+  const labels: Record<NodeMotionUvSource, string> = {
+    preset: "Built-in pattern preset"
+  };
+  return motionDescriptorOption("uvSource", source, labels[source], "source");
+}
+
+function motionUvPresetOption(preset: NodeMotionUvPreset) {
+  const labels: Record<NodeMotionUvPreset, string> = {
+    water: "Water ripples",
+    arrows: "Flow arrows",
+    stripes: "Glowing stripes"
+  };
+  return motionDescriptorOption("uvPreset", preset, labels[preset], "preset");
+}
+
+function motionUvAxisOption(axis: NodeMotionUvAxis) {
+  const labels: Record<NodeMotionUvAxis, string> = {
+    u: "U",
+    v: "V"
+  };
+  return motionDescriptorOption("uvAxis", axis, labels[axis], "axis");
+}
+
+function motionUvDirectionOption(direction: NodeMotionUvDirection) {
+  const labels: Record<NodeMotionUvDirection, string> = {
+    forward: "Forward (+)",
+    reverse: "Reverse (-)"
+  };
+  return motionDescriptorOption("uvDirection", direction, labels[direction], "direction");
+}
+
+function motionUvActionOption(action: NodeMotionUvAction) {
+  const labels: Record<NodeMotionUvAction, string> = {
+    start: "Start flow",
+    stop: "Stop flow",
+    toggle: "Start / stop toggle"
+  };
+  return motionDescriptorOption("uvAction", action, labels[action], "action");
+}
+
 function motionKindOption(kind: NodeMotionKind) {
   const labels: Record<NodeMotionKind, string> = {
     "continuous-spin": "Continuous spin",
@@ -2806,6 +3013,7 @@ function motionKindOption(kind: NodeMotionKind) {
     explode: "Explode & reassemble",
     "scan-light": "Surface scan light",
     "flow-indicator": "Flow indicator",
+    "uv-motion": "UV motion",
     particle: "Particle emitter",
     "camera-transition": "Camera transition",
     "data-mapping": "Real-time mapping"
@@ -2937,6 +3145,7 @@ export const NODE_MOTION_INSPECTOR_MESSAGES = {
     "inspector.motion.addExplode": "Add explode & reassemble",
     "inspector.motion.addScanLight": "Add scan light",
     "inspector.motion.addFlowIndicator": "Add flow indicator",
+    "inspector.motion.addUvMotion": "Add UV motion",
     "inspector.motion.addParticle": "Add particle emitter",
     "inspector.motion.addCameraTransition": "Add camera transition",
     "inspector.motion.addDataMapping": "Add real-time mapping",
@@ -2953,6 +3162,7 @@ export const NODE_MOTION_INSPECTOR_MESSAGES = {
     "inspector.motion.explode": "Explode & reassemble",
     "inspector.motion.scanLight": "Surface scan light",
     "inspector.motion.flowIndicator": "Flow indicator",
+    "inspector.motion.uvMotion": "UV motion",
     "inspector.motion.particle": "Particle emitter",
     "inspector.motion.cameraTransition": "Camera transition",
     "inspector.motion.dataMapping": "Real-time mapping",
@@ -2988,6 +3198,7 @@ export const NODE_MOTION_INSPECTOR_MESSAGES = {
     "inspector.motion.target-not-transformable": "The GLB target cannot be transformed independently.",
     "inspector.motion.material-unsupported": "This object has no compatible mesh material for the selected material transition.",
     "inspector.motion.mesh-unsupported": "This object has no mesh geometry available for this visual effect.",
+    "inspector.motion.uv-missing": "This object has no vertex UV coordinates for UV motion. Use Flow indicator instead.",
     "inspector.motion.path-missing": "The referenced path motion is missing. Add a path motion on this object or choose another path.",
     "inspector.motion.flow-missing": "The referenced flow indicator is missing. Add a flow indicator on this object or choose another one.",
     "inspector.motion.target-missing": "The referenced target object is currently unavailable. Restore it or choose another target.",
@@ -3023,6 +3234,8 @@ export const NODE_MOTION_INSPECTOR_MESSAGES = {
     "inspector.motion.invalidBandLength": "Enter a band length percentage greater than 0 and up to 100.",
     "inspector.motion.invalidScanSpeed": "Enter a finite scan speed greater than zero.",
     "inspector.motion.invalidFlowSpeed": "Enter a finite flow speed of zero or greater.",
+    "inspector.motion.invalidUvSpeed": "Enter a finite UV flow speed of zero or greater.",
+    "inspector.motion.invalidUvRepeat": "Enter a finite repeat value greater than zero.",
     "inspector.motion.invalidEmissionRange": "Enter a finite emission range of zero or greater.",
     "inspector.motion.invalidParticleCount": "Enter an integer particle count between 1 and 2000.",
     "inspector.motion.invalidParticleLifetime": "Enter a finite particle lifetime greater than zero.",
@@ -3077,6 +3290,16 @@ export const NODE_MOTION_INSPECTOR_MESSAGES = {
     "inspector.field.motion.flowDirection.label": "Flow direction",
     "inspector.field.motion.flowSpeed.label": "Flow speed (cycles/s)",
     "inspector.field.motion.flowMotion.label": "Target flow indicator",
+    "inspector.field.motion.uvSource.label": "Pattern source",
+    "inspector.field.motion.uvPreset.label": "Pattern preset",
+    "inspector.field.motion.uvAxis.label": "Flow axis",
+    "inspector.field.motion.uvDirection.label": "Flow direction",
+    "inspector.field.motion.uvSpeed.label": "Flow speed (cycles/s)",
+    "inspector.field.motion.uvRepeatAlong.label": "Repeat along flow",
+    "inspector.field.motion.uvRepeatAcross.label": "Repeat across flow",
+    "inspector.field.motion.uvColor.label": "Pattern color",
+    "inspector.field.motion.uvOpacity.label": "Opacity",
+    "inspector.field.motion.uvAction.label": "Playback action",
     "inspector.field.motion.particlePreset.label": "Particle type",
     "inspector.field.motion.particleAction.label": "Emission action",
     "inspector.field.motion.emissionRange.label": "Emission range (units)",
@@ -3116,6 +3339,7 @@ export const NODE_MOTION_INSPECTOR_MESSAGES = {
     "inspector.option.motion.kind.explode.label": "Explode & reassemble",
     "inspector.option.motion.kind.scan-light.label": "Surface scan light",
     "inspector.option.motion.kind.flow-indicator.label": "Flow indicator",
+    "inspector.option.motion.kind.uv-motion.label": "UV motion",
     "inspector.option.motion.kind.particle.label": "Particle emitter",
     "inspector.option.motion.kind.camera-transition.label": "Camera transition",
     "inspector.option.motion.kind.data-mapping.label": "Real-time mapping",
@@ -3133,6 +3357,17 @@ export const NODE_MOTION_INSPECTOR_MESSAGES = {
     "inspector.option.motion.flowDirection.forward.label": "Forward (+)",
     "inspector.option.motion.flowDirection.reverse.label": "Reverse (-)",
     "inspector.option.motion.flowMotion.auto.label": "First flow indicator on this object",
+    "inspector.option.motion.uvSource.preset.label": "Built-in pattern preset",
+    "inspector.option.motion.uvPreset.water.label": "Water ripples",
+    "inspector.option.motion.uvPreset.arrows.label": "Flow arrows",
+    "inspector.option.motion.uvPreset.stripes.label": "Glowing stripes",
+    "inspector.option.motion.uvAxis.u.label": "U",
+    "inspector.option.motion.uvAxis.v.label": "V",
+    "inspector.option.motion.uvDirection.forward.label": "Forward (+)",
+    "inspector.option.motion.uvDirection.reverse.label": "Reverse (-)",
+    "inspector.option.motion.uvAction.start.label": "Start flow",
+    "inspector.option.motion.uvAction.stop.label": "Stop flow",
+    "inspector.option.motion.uvAction.toggle.label": "Start / stop toggle",
     "inspector.option.motion.explodeAction.toggle.label": "Explode / reassemble toggle",
     "inspector.option.motion.explodeAction.explode.label": "Explode only",
     "inspector.option.motion.explodeAction.reassemble.label": "Reassemble only",
@@ -3207,7 +3442,11 @@ export const NODE_MOTION_INSPECTOR_MESSAGES = {
     "problem.motionExplodePart.unresolved.title": "Explode part could not be resolved",
     "problem.motionExplodePart.unresolved.detail": "Explode motion on node {nodeId} references part {partNodeId}, which could not be resolved in the loaded scene.",
     "problem.motionExplodePart.notTransformable.title": "Explode part cannot be transformed independently",
-    "problem.motionExplodePart.notTransformable.detail": "Explode motion on node {nodeId} references part {partNodeId}, which cannot be transformed independently."
+    "problem.motionExplodePart.notTransformable.detail": "Explode motion on node {nodeId} references part {partNodeId}, which cannot be transformed independently.",
+    "problem.motionUv.missingUv.title": "UV motion requires vertex UV coordinates",
+    "problem.motionUv.missingUv.detail": "UV motion on node {nodeId} was skipped because its mesh geometry has no vertex UV coordinates. Use Flow indicator instead.",
+    "problem.motionUv.noMesh.title": "UV motion requires mesh geometry",
+    "problem.motionUv.noMesh.detail": "UV motion on node {nodeId} was skipped because this object has no renderable mesh geometry."
   },
   "zh-CN": {
     "inspector.motion.tab": "动效",
@@ -3224,6 +3463,7 @@ export const NODE_MOTION_INSPECTOR_MESSAGES = {
     "inspector.motion.addExplode": "添加部件展开与复原",
     "inspector.motion.addScanLight": "添加表面扫光",
     "inspector.motion.addFlowIndicator": "添加流向指示",
+    "inspector.motion.addUvMotion": "添加 UV 动效",
     "inspector.motion.addParticle": "添加粒子发射",
     "inspector.motion.addCameraTransition": "添加相机切换",
     "inspector.motion.addDataMapping": "添加实时映射",
@@ -3240,6 +3480,7 @@ export const NODE_MOTION_INSPECTOR_MESSAGES = {
     "inspector.motion.explode": "部件展开与复原",
     "inspector.motion.scanLight": "表面扫光",
     "inspector.motion.flowIndicator": "流向指示",
+    "inspector.motion.uvMotion": "UV 动效",
     "inspector.motion.particle": "粒子发射",
     "inspector.motion.cameraTransition": "相机切换",
     "inspector.motion.dataMapping": "实时映射",
@@ -3275,6 +3516,7 @@ export const NODE_MOTION_INSPECTOR_MESSAGES = {
     "inspector.motion.target-not-transformable": "此 GLB 子节点无法独立变换。",
     "inspector.motion.material-unsupported": "该对象没有支持当前材质过渡的网格材质。",
     "inspector.motion.mesh-unsupported": "该对象没有可用于此视觉效果的网格几何。",
+    "inspector.motion.uv-missing": "该对象的网格缺少顶点 UV 坐标，无法播放 UV 动效，可改用流向指示。",
     "inspector.motion.path-missing": "引用的路径动效缺失，请先为该对象添加沿路径移动或重新选择路径。",
     "inspector.motion.flow-missing": "引用的流向指示缺失，请先为该对象添加流向指示或重新选择目标。",
     "inspector.motion.target-missing": "引用的目标对象暂时不可用，请恢复该对象或重新选择目标。",
@@ -3310,6 +3552,8 @@ export const NODE_MOTION_INSPECTOR_MESSAGES = {
     "inspector.motion.invalidBandLength": "请输入大于 0 且不超过 100 的光带长度百分比。",
     "inspector.motion.invalidScanSpeed": "请输入有限且大于零的扫光速度。",
     "inspector.motion.invalidFlowSpeed": "请输入有限且大于等于零的流动速度。",
+    "inspector.motion.invalidUvSpeed": "请输入有限且大于等于零的流速。",
+    "inspector.motion.invalidUvRepeat": "请输入有限且大于零的平铺数值。",
     "inspector.motion.invalidEmissionRange": "请输入有限且大于等于零的发射范围。",
     "inspector.motion.invalidParticleCount": "请输入 1 到 2000 之间的整数粒子数量。",
     "inspector.motion.invalidParticleLifetime": "请输入有限且大于零的粒子寿命。",
@@ -3364,6 +3608,16 @@ export const NODE_MOTION_INSPECTOR_MESSAGES = {
     "inspector.field.motion.flowDirection.label": "流动方向",
     "inspector.field.motion.flowSpeed.label": "流动速度 (周/秒)",
     "inspector.field.motion.flowMotion.label": "目标流向指示",
+    "inspector.field.motion.uvSource.label": "图案来源",
+    "inspector.field.motion.uvPreset.label": "内置图案",
+    "inspector.field.motion.uvAxis.label": "流向轴",
+    "inspector.field.motion.uvDirection.label": "流动方向",
+    "inspector.field.motion.uvSpeed.label": "流速 (周/秒)",
+    "inspector.field.motion.uvRepeatAlong.label": "流向平铺",
+    "inspector.field.motion.uvRepeatAcross.label": "横向平铺",
+    "inspector.field.motion.uvColor.label": "图案颜色",
+    "inspector.field.motion.uvOpacity.label": "不透明度",
+    "inspector.field.motion.uvAction.label": "控制动作",
     "inspector.field.motion.particlePreset.label": "粒子效果",
     "inspector.field.motion.particleAction.label": "发射控制",
     "inspector.field.motion.emissionRange.label": "发射范围 (单位)",
@@ -3403,6 +3657,7 @@ export const NODE_MOTION_INSPECTOR_MESSAGES = {
     "inspector.option.motion.kind.explode.label": "部件展开与复原",
     "inspector.option.motion.kind.scan-light.label": "表面扫光",
     "inspector.option.motion.kind.flow-indicator.label": "流向指示",
+    "inspector.option.motion.kind.uv-motion.label": "UV 动效",
     "inspector.option.motion.kind.particle.label": "粒子发射",
     "inspector.option.motion.kind.camera-transition.label": "相机切换",
     "inspector.option.motion.kind.data-mapping.label": "实时映射",
@@ -3420,6 +3675,17 @@ export const NODE_MOTION_INSPECTOR_MESSAGES = {
     "inspector.option.motion.flowDirection.forward.label": "正向 (+)",
     "inspector.option.motion.flowDirection.reverse.label": "反向 (-)",
     "inspector.option.motion.flowMotion.auto.label": "当前对象首个流向指示",
+    "inspector.option.motion.uvSource.preset.label": "内置图案预设",
+    "inspector.option.motion.uvPreset.water.label": "水流波纹",
+    "inspector.option.motion.uvPreset.arrows.label": "流向箭头",
+    "inspector.option.motion.uvPreset.stripes.label": "发光条纹",
+    "inspector.option.motion.uvAxis.u.label": "U",
+    "inspector.option.motion.uvAxis.v.label": "V",
+    "inspector.option.motion.uvDirection.forward.label": "正向 (+)",
+    "inspector.option.motion.uvDirection.reverse.label": "反向 (-)",
+    "inspector.option.motion.uvAction.start.label": "启动",
+    "inspector.option.motion.uvAction.stop.label": "停止",
+    "inspector.option.motion.uvAction.toggle.label": "切换",
     "inspector.option.motion.explodeAction.toggle.label": "展开与复原切换",
     "inspector.option.motion.explodeAction.explode.label": "仅展开",
     "inspector.option.motion.explodeAction.reassemble.label": "仅复原",
@@ -3494,6 +3760,10 @@ export const NODE_MOTION_INSPECTOR_MESSAGES = {
     "problem.motionExplodePart.unresolved.title": "展开部件无法解析",
     "problem.motionExplodePart.unresolved.detail": "节点 {nodeId} 的部件展开动效引用了部件 {partNodeId}，但当前场景无法解析该部件。",
     "problem.motionExplodePart.notTransformable.title": "展开部件无法独立变换",
-    "problem.motionExplodePart.notTransformable.detail": "节点 {nodeId} 的部件展开动效引用了部件 {partNodeId}，该部件无法独立变换。"
+    "problem.motionExplodePart.notTransformable.detail": "节点 {nodeId} 的部件展开动效引用了部件 {partNodeId}，该部件无法独立变换。",
+    "problem.motionUv.missingUv.title": "UV 动效缺少顶点 UV 坐标",
+    "problem.motionUv.missingUv.detail": "节点 {nodeId} 的网格缺少顶点 UV 坐标，UV 动效已安全跳过，可改用流向指示。",
+    "problem.motionUv.noMesh.title": "UV 动效缺少可渲染网格",
+    "problem.motionUv.noMesh.detail": "节点 {nodeId} 下没有可渲染的网格几何，UV 动效已安全跳过。"
   }
 } as const;

@@ -5,6 +5,7 @@ import {
   getNodeMotions,
   isCameraTransitionMotion,
   isExplodeMotion,
+  isNodeMotion,
   isNodeMotionCameraViewResolved,
   isNodeMotionExplodePartResolved,
   isNodeMotionFollowTargetResolved,
@@ -61,6 +62,9 @@ export function applySetNodeMotions(snapshot: SceneSnapshot, command: SetNodeMot
     )
   );
   for (const motion of command.motions) {
+    if (!isNodeMotion(motion)) {
+      throw new Error(`Invalid motion payload for node ${command.nodeId}.`);
+    }
     if (!supportsNodeMotionKind(node, motion.kind)) {
       throw new Error(`Node ${command.nodeId} does not support ${motion.kind} motions.`);
     }

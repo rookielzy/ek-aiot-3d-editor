@@ -572,6 +572,50 @@ export function createMotionExplodePartUnresolvedProblem(
   };
 }
 
+export function createMotionUvUnsupportedProblem(
+  nodeId: string,
+  objectId: string | undefined,
+  motionIndex: number,
+  reason: "no-mesh" | "missing-uv",
+  assetId?: string,
+  explicitTarget?: Problem["target"]
+): Problem {
+  const missingUv = reason === "missing-uv";
+  const code = missingUv ? "motion-uv-missing" : "motion-uv-no-mesh";
+  const path = missingUv ? "motionUv.missingUv" : "motionUv.noMesh";
+  const title = missingUv
+    ? "UV motion requires vertex UV coordinates"
+    : "UV motion requires mesh geometry";
+  const detail = missingUv
+    ? `UV motion on node ${nodeId} was skipped because its mesh geometry has no vertex UV coordinates. Use Flow indicator instead.`
+    : `UV motion on node ${nodeId} was skipped because this object has no renderable mesh geometry.`;
+  const detailTemplate = missingUv
+    ? "UV motion on node {nodeId} was skipped because its mesh geometry has no vertex UV coordinates. Use Flow indicator instead."
+    : "UV motion on node {nodeId} was skipped because this object has no renderable mesh geometry.";
+  return {
+    id: `motion-uv-unsupported:${nodeId}:${motionIndex}`,
+    severity: "warning",
+    code,
+    ...(objectId ? { objectId } : {}),
+    ...(assetId ? { assetId } : {}),
+    source: "runtime",
+    target: explicitTarget ?? (objectId ? { kind: "object", objectId } : { kind: "scene", sceneId: nodeId }),
+    recoverability: "user-action",
+    message: detail,
+    display: {
+      title,
+      titleDescriptor: problemDescriptor(path, "title", title, { nodeId, motionIndex, reason }),
+      detail,
+      detailDescriptor: problemDescriptor(path, "detail", detailTemplate, { nodeId, motionIndex, reason })
+    },
+    metadata: {
+      nodeId,
+      motionIndex,
+      reason
+    }
+  };
+}
+
 function formatRole(role: EnvironmentProjectionRole): string {
   return role === "background" ? "Background" : "Environment";
 }

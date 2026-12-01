@@ -1048,6 +1048,7 @@ export function applyTimelineSnapshotAtTime(
       !isTargetConstraintMotion(item.motion) &&
       item.motion.kind !== "scan-light" &&
       item.motion.kind !== "flow-indicator" &&
+      item.motion.kind !== "uv-motion" &&
       item.motion.kind !== "particle"
   );
   const constraintActions = startedNodeActions.filter((item) => isTargetConstraintMotion(item.motion));
