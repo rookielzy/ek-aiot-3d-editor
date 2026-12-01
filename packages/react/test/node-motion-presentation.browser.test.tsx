@@ -11,6 +11,7 @@ import {
   buildSaveDataQueryCommand,
   createDefaultDataQueryUpdatePolicy,
   createEditor,
+  getNodeAvailableMaterialSlots,
   getNodeMotions,
   ThreeGltfLoaderAdapter,
   type DataRequestExecutor,
@@ -3074,6 +3075,314 @@ describe("node motion click-open-door browser acceptance", () => {
       errorSpy.mockRestore();
     }
   }, 60000);
+
+  it("authors material-slot scoped UV motions with parallel Cold/Hot playback, overlap handoff, and GLB reimport remap recovery in React and Vue real WebGL viewports", async () => {
+    await page.viewport(1440, 900);
+    installStyles("ek-uv-material-slot-browser-test-styles", [
+      ReactWorkbenchStyles,
+      ReactInspectorStyles,
+      VueWorkbenchStyles,
+      VueInspectorStyles,
+      "html, body, #app { margin: 0; padding: 0; width: 100%; height: 100%; }"
+    ]);
+
+    const consoleErrors: string[] = [];
+    const errorSpy = vi.spyOn(console, "error").mockImplementation((...args) => {
+      consoleErrors.push(args.map(String).join(" "));
+    });
+
+    try {
+      const texturePng = await createStripedPngBytes();
+      const threeSlotPipeGlb = createMultiSlotPipeBrowserGlb(true);
+      const twoSlotPipeGlb = createMultiSlotPipeBrowserGlb(false);
+      const switchBoxGlb = createUvBoxMeshBrowserGlb("SwitchBox", [1.6, 1.6, 0.8]);
+
+      const authorEditor = createEditor();
+      expect(authorEditor.dispatch({
+        type: "register-asset",
+        asset: { id: "hot-tex", kind: "texture", label: "hot.png", source: texturePng }
+      }).ok, "register hot pipe texture asset").toBe(true);
+      expect((await authorEditor.importGlbAsset({
+        objectId: "dual-pipe",
+        name: "DualPipe",
+        expandImportedTargets: true,
+        loader: new ThreeGltfLoaderAdapter(),
+        asset: { id: "dual-pipe-glb", kind: "glb", label: "dual-pipe.glb", source: threeSlotPipeGlb }
+      })).ok, "import 3-slot DualPipe GLB").toBe(true);
+      expect((await authorEditor.importGlbAsset({
+        objectId: "switch-box",
+        name: "SwitchBox",
+        loader: new ThreeGltfLoaderAdapter(),
+        asset: { id: "switch-box-glb", kind: "glb", label: "switch-box.glb", source: switchBoxGlb }
+      })).ok, "import SwitchBox trigger GLB").toBe(true);
+
+      const slots = getNodeAvailableMaterialSlots(authorEditor.getSnapshot(), "dual-pipe");
+      const coldSlotKey = slots.find((slot) => slot.label === "ColdPipe")!.slotKey;
+      const hotSlotKey = slots.find((slot) => slot.label === "HotPipe")!.slotKey;
+
+      // Assign striped texture ONLY to HotPipe material slot; Flange & ColdPipe remain textureless.
+      expect(authorEditor.dispatch({
+        type: "set-material",
+        target: { kind: "material-slot", objectId: "dual-pipe", slotId: hotSlotKey },
+        material: {
+          textures: {
+            map: {
+              assetId: "hot-tex",
+              wrapS: "clamp-to-edge",
+              wrapT: "clamp-to-edge",
+              transform: { repeat: [2, 1], offset: [0.15, 0.2] }
+            }
+          }
+        }
+      }).ok, "assign texture to HotPipe slot").toBe(true);
+
+      // Put SwitchBox at origin for direct WebGL center-click raycasting; move DualPipe slightly above.
+      expect(authorEditor.dispatch({ type: "set-node-transform", nodeId: "switch-box", transform: { position: [0, 0, 0] } }).ok).toBe(true);
+      expect(authorEditor.dispatch({ type: "set-node-transform", nodeId: "dual-pipe", transform: { position: [0, 1.8, 0] } }).ok).toBe(true);
+
+      const findUvOverlays = (runtimeScene: { traverse(fn: (obj: Object3D) => void): void }, nodeId?: string): Mesh[] => {
+        const overlays: Mesh[] = [];
+        runtimeScene.traverse((obj) => {
+          if (
+            (obj as Mesh).isMesh &&
+            obj.userData.runtimeMotionEffect === "uv-motion" &&
+            (nodeId === undefined || obj.userData.nodeId === nodeId)
+          ) {
+            overlays.push(obj as Mesh);
+          }
+        });
+        return overlays;
+      };
+      const collectChildMeshes = (root: Object3D): Mesh[] => {
+        const meshes: Mesh[] = [];
+        root.traverse((obj) => {
+          if ((obj as Mesh).isMesh && !obj.userData?.runtimeOnly) {
+            meshes.push(obj as Mesh);
+          }
+        });
+        return meshes;
+      };
+
+      // 1. Author in React Workbench (en):
+      //    - Card 0: ColdPipe preset arrows (forward, scene-load)
+      //    - Card 1: HotPipe node-texture scrolling (reverse, scene-load)
+      //    - Card 2: All meshes preset stripes (click SwitchBox -> overlapping handoff)
+      const authorHost = await mountFrameworkHost("react", authorEditor, "en");
+      cleanup = authorHost.cleanup;
+      const authorRuntime = authorEditor.getRuntime()!;
+      await waitForCondition(() => {
+        const target = authorRuntime.getNodeTarget("dual-pipe");
+        if (!target) return false;
+        const meshes = collectChildMeshes(target);
+        return meshes.length === 3 && Boolean((meshes[2]?.material as MeshStandardMaterial | undefined)?.map);
+      }, "DualPipe 3 primitive meshes and HotPipe texture loaded");
+
+      await clickTreeItem(authorHost.host, "DualPipe");
+      await clickByText(authorHost.host, "Motion");
+      await clickByText(authorHost.host, "Add UV motion");
+      await clickByText(authorHost.host, "Add UV motion");
+      await waitForCondition(
+        () => getNodeMotions(authorEditor.getSnapshot().nodes["dual-pipe"]).length === 2,
+        "DualPipe 2 UV motions added"
+      );
+
+      const cardAt = (index: number) => authorHost.host.querySelector<HTMLElement>(`[data-motion-index='${index}']`)!;
+      await selectComboboxOption(cardAt(0), "Target scope", coldSlotKey);
+      await selectComboboxOption(cardAt(0), "Pattern preset", "arrows");
+      await selectComboboxOption(cardAt(1), "Target scope", hotSlotKey);
+      await selectComboboxOption(cardAt(1), "Pattern source", "texture");
+      await selectComboboxOption(cardAt(1), "Flow direction", "reverse");
+      await waitForCondition(() => {
+        const list = getNodeMotions(authorEditor.getSnapshot().nodes["dual-pipe"]);
+        return list[0]?.kind === "uv-motion" && list[0].materialSlotKey === coldSlotKey && list[0].preset === "arrows" &&
+          list[1]?.kind === "uv-motion" && list[1].materialSlotKey === hotSlotKey && list[1].source === "texture" && list[1].direction === "reverse";
+      }, "ColdPipe and HotPipe UV motions configured");
+      await waitForCondition(
+        () => authorRuntime.getNodeMotionPreviewState?.("dual-pipe") === "ready",
+        "DualPipe settled and ready for Preview all"
+      );
+
+      const authorMeshes = collectChildMeshes(authorRuntime.getNodeTarget("dual-pipe")!);
+      const [authorFlangeMesh, authorColdMesh, authorHotMesh] = authorMeshes as [Mesh, Mesh, Mesh];
+      const authorFlangeMat = authorFlangeMesh.material;
+      const authorColdMat = authorColdMesh.material;
+      const authorHotMat = authorHotMesh.material as MeshStandardMaterial;
+      const authorHotTex = authorHotMat.map!;
+
+      // Preview all runs ColdPipe preset overlay + HotPipe texture scroll in parallel while Flange stays static
+      await clickByText(authorHost.host, "Preview all");
+      await waitForCondition(
+        () => findUvOverlays(authorRuntime.scene, "dual-pipe").length === 1 && authorHotMesh.material !== authorHotMat,
+        "Preview all starts ColdPipe overlay and HotPipe texture scroll"
+      );
+      const previewOverlay = findUvOverlays(authorRuntime.scene, "dual-pipe")[0]!;
+      expect(previewOverlay.geometry).toBe(authorColdMesh.geometry);
+      const previewUniforms = (previewOverlay.material as { uniforms: Record<string, { value: number }> }).uniforms;
+      const previewHotMap = (authorHotMesh.material as MeshStandardMaterial).map!;
+      expect(previewHotMap.wrapS).toBe(RepeatWrapping);
+      const startPhase = previewUniforms.uPhase!.value;
+      const startOffset = previewHotMap.offset.x;
+      await waitForCondition(
+        () => previewUniforms.uPhase!.value !== startPhase && previewHotMap.offset.x !== startOffset,
+        "ColdPipe preset uPhase and HotPipe texture offset animate in parallel in real WebGL"
+      );
+      expect(authorFlangeMesh.material).toBe(authorFlangeMat);
+      expect(authorColdMesh.material).toBe(authorColdMat);
+      expect(authorHotTex.offset.x).toBeCloseTo(0.15, 5);
+      expect(authorHotTex.wrapS).toBe(ClampToEdgeWrapping);
+
+      await clickByText(authorHost.host, "Stop");
+      await waitForCondition(
+        () => findUvOverlays(authorRuntime.scene).length === 0 && authorHotMesh.material === authorHotMat,
+        "Stop cleans up Preview all cleanly"
+      );
+
+      // Add Card 2 (All meshes preset stripes, click SwitchBox) for overlapping presentation handoff
+      await clickByText(authorHost.host, "Add UV motion");
+      await waitForCondition(
+        () => getNodeMotions(authorEditor.getSnapshot().nodes["dual-pipe"]).length === 3,
+        "Card 2 added"
+      );
+      await selectComboboxOption(cardAt(2), "Pattern preset", "stripes");
+      await selectComboboxOption(cardAt(2), "Trigger", "click");
+      await selectComboboxOption(cardAt(2), "Trigger object", "switch-box");
+      await waitForCondition(() => {
+        const m = getNodeMotions(authorEditor.getSnapshot().nodes["dual-pipe"])[2];
+        return m?.kind === "uv-motion" && m.preset === "stripes" && m.trigger?.kind === "click" && m.trigger.targetNodeId === "switch-box";
+      }, "Card 2 configured");
+
+      // Export .ek3d and verify zero runtime leakage
+      const exported = authorEditor.exportProject();
+      expect(exported.ok, "export material-slot UV .ek3d").toBe(true);
+      expect(JSON.stringify(authorEditor.getSnapshot())).not.toContain("runtimeMotionEffect");
+      expect(JSON.stringify(authorEditor.getSnapshot())).not.toContain("uPhase");
+      const packageBytes = new Uint8Array(exported.packageBytes!);
+      authorHost.cleanup();
+      cleanup = null;
+      document.body.innerHTML = "";
+
+      // 2. Restore exact .ek3d in both React (en) and Vue (zh-CN) with real WebGL viewports
+      for (const [framework, locale] of [["react", "en"], ["vue", "zh-CN"]] as const) {
+        const reopened = createEditor();
+        expect(reopened.importProject(new Uint8Array(packageBytes)).ok, `${framework} import material-slot .ek3d`).toBe(true);
+        const mounted = await mountFrameworkHost(framework, reopened, locale);
+        cleanup = mounted.cleanup;
+        const runtime = reopened.getRuntime()!;
+        await waitForCondition(
+          () => runtime.getNodeMotionPreviewState?.("dual-pipe", 0) === "ready" &&
+            runtime.getNodeMotionPreviewState?.("dual-pipe", 1) === "ready" &&
+            runtime.getNodeMotionPreviewState?.("dual-pipe", 2) === "ready",
+          `${framework} all 3 DualPipe UV motions ready`
+        );
+
+        const meshes = collectChildMeshes(runtime.getNodeTarget("dual-pipe")!);
+        expect(meshes, `${framework} 3 primitive meshes`).toHaveLength(3);
+        const [flangeMesh, coldMesh, hotMesh] = meshes as [Mesh, Mesh, Mesh];
+        const origFlangeMat = flangeMesh.material;
+        const origColdMat = coldMesh.material;
+        const origHotMat = hotMesh.material as MeshStandardMaterial;
+        const origHotTex = origHotMat.map!;
+
+        const canvas = mounted.host.querySelector("canvas")!;
+        expect(canvas.getContext("webgl2") ?? canvas.getContext("webgl"), `${framework} WebGL context`).toBeTruthy();
+
+        await clickByText(mounted.host, locale === "en" ? "Presentation mode" : "展示模式");
+        await waitForCondition(() => Boolean(runtime.isPresentationMode?.()), `${framework} presentation mode active`);
+        await waitForCondition(() => canvas.getBoundingClientRect().width >= 1000, `${framework} presentation viewport expanded`);
+
+        runtime.applyCameraView({
+          id: "slot-view",
+          name: "Slot View",
+          projection: { kind: "perspective", fov: 50 },
+          position: [0, 0, 6],
+          target: [0, 0, 0],
+          near: 0.1,
+          far: 120
+        });
+        await waitFrames(2);
+
+        // On enter: ColdPipe preset (1 mesh) + HotPipe texture scroll run in parallel while Flange stays untouched
+        await waitForCondition(
+          () => findUvOverlays(runtime.scene, "dual-pipe").length === 1 && hotMesh.material !== origHotMat,
+          `${framework} ColdPipe preset and HotPipe texture auto-start in parallel`
+        );
+        const coldOverlay = findUvOverlays(runtime.scene, "dual-pipe")[0]!;
+        expect(coldOverlay.geometry).toBe(coldMesh.geometry);
+        const coldUniforms = (coldOverlay.material as { uniforms: Record<string, { value: number }> }).uniforms;
+        const presHotMap = (hotMesh.material as MeshStandardMaterial).map!;
+        const coldPhase0 = coldUniforms.uPhase!.value;
+        await waitForCondition(
+          () => coldUniforms.uPhase!.value !== coldPhase0 && Math.abs(presHotMap.offset.x - 0.15) > 0.03,
+          `${framework} ColdPipe overlay and HotPipe texture animate concurrently`
+        );
+        expect(flangeMesh.material).toBe(origFlangeMat);
+        expect(coldMesh.material).toBe(origColdMat);
+        expect(origHotTex.offset.x).toBeCloseTo(0.15, 5);
+
+        // Click SwitchBox at canvas center -> Card 2 (All meshes) takes over both ColdPipe & HotPipe cleanly
+        const rect = canvas.getBoundingClientRect();
+        await userEvent.click(canvas, { position: { x: Math.round(rect.width / 2), y: Math.round(rect.height / 2) } });
+        await waitForCondition(
+          () => findUvOverlays(runtime.scene, "dual-pipe").length === 3 && hotMesh.material === origHotMat,
+          `${framework} All-meshes UV motion takes over overlapping ColdPipe & HotPipe scopes`
+        );
+
+        // Exit presentation mode -> full restoration
+        await clickByText(mounted.host, locale === "en" ? "Exit presentation" : "退出展示");
+        await waitForCondition(() => !runtime.isPresentationMode?.(), `${framework} exited presentation mode`);
+        expect(findUvOverlays(runtime.scene), `${framework} 0 UV overlays after exit`).toHaveLength(0);
+        expect(flangeMesh.material).toBe(origFlangeMat);
+        expect(coldMesh.material).toBe(origColdMat);
+        expect(hotMesh.material).toBe(origHotMat);
+
+        // Reimport 2-slot GLB dropping HotPipe -> preserves saved slot, shows localized warning, recovers on repair
+        await clickTreeItem(mounted.host, "DualPipe");
+        await clickByText(mounted.host, locale === "en" ? "Motion" : "动效");
+        const dropped = await reopened.reimportGlbAsset({
+          assetId: "dual-pipe-glb",
+          ownerObjectId: "dual-pipe",
+          source: twoSlotPipeGlb,
+          loader: new ThreeGltfLoaderAdapter()
+        });
+        expect(dropped.ok, `${framework} reimport GLB dropping HotPipe`).toBe(true);
+        const expectedSlotWarning = locale === "en"
+          ? "The selected material slot could not be resolved in the current asset. Choose another scope or restore the asset."
+          : "所选材质槽在当前资产中无法解析，播放时已安全跳过。请切换作用范围或修复资产。";
+        await waitForCondition(
+          () => Boolean(mounted.host.textContent?.includes(expectedSlotWarning)) &&
+            runtime.getNodeMotionPreviewState?.("dual-pipe", 1) === "material-slot-unresolved" &&
+            runtime.getNodeMotionPreviewState?.("dual-pipe", 0) === "ready",
+          `${framework} shows localized unresolved material slot diagnostic while ColdPipe stays ready`
+        );
+        expect((getNodeMotions(reopened.getSnapshot().nodes["dual-pipe"])[1] as { materialSlotKey?: string }).materialSlotKey).toBe(hotSlotKey);
+
+        // Repair asset restoring 3-slot GLB -> warning clears and HotPipe recovers
+        const repaired = await reopened.reimportGlbAsset({
+          assetId: "dual-pipe-glb",
+          ownerObjectId: "dual-pipe",
+          source: threeSlotPipeGlb,
+          loader: new ThreeGltfLoaderAdapter()
+        });
+        expect(repaired.ok, `${framework} reimport repaired 3-slot GLB`).toBe(true);
+        await waitForCondition(
+          () => !mounted.host.textContent?.includes(expectedSlotWarning) &&
+            runtime.getNodeMotionPreviewState?.("dual-pipe", 1) === "ready",
+          `${framework} recovers after 3-slot GLB restore`
+        );
+
+        mounted.cleanup();
+        cleanup = null;
+        document.body.innerHTML = "";
+      }
+
+      const webglErrors = consoleErrors.filter((line) =>
+        /webgl|shader|gl_invalid|program/i.test(line)
+      );
+      expect(webglErrors, `Expected zero WebGL shader/program errors, got: ${webglErrors.join("\n")}`).toEqual([]);
+    } finally {
+      errorSpy.mockRestore();
+    }
+  }, 60000);
 });
 
 async function mountFrameworkHost(
@@ -3277,6 +3586,109 @@ function createUvBoxMeshBrowserGlb(name: string, size: readonly [number, number,
       { bufferView: 1, componentType: 5126, count: 8, type: "VEC2", min: [0, 0], max: [1, 1] },
       { bufferView: 2, componentType: 5123, count: 36, type: "SCALAR", min: [0], max: [7] }
     ]
+  };
+  const jsonBytes = new TextEncoder().encode(JSON.stringify(gltf));
+  const jsonPadded = Math.ceil(jsonBytes.byteLength / 4) * 4;
+  const totalLength = 12 + 8 + jsonPadded + 8 + binPadded;
+  const glb = new Uint8Array(new ArrayBuffer(totalLength));
+  const dv = new DataView(glb.buffer);
+  dv.setUint32(0, 0x46546c67, true);
+  dv.setUint32(4, 2, true);
+  dv.setUint32(8, totalLength, true);
+  dv.setUint32(12, jsonPadded, true);
+  dv.setUint32(16, 0x4e4f534a, true);
+  glb.set(jsonBytes, 20);
+  for (let i = jsonBytes.byteLength; i < jsonPadded; i += 1) glb[20 + i] = 0x20;
+  const binOffset = 20 + jsonPadded;
+  dv.setUint32(binOffset, binPadded, true);
+  dv.setUint32(binOffset + 4, 0x004e4942, true);
+  glb.set(new Uint8Array(binBuffer), binOffset + 8);
+  return glb;
+}
+
+function createMultiSlotPipeBrowserGlb(includeHot: boolean): Uint8Array<ArrayBuffer> {
+  const parts: {
+    name: string;
+    centerX: number;
+    size: readonly [number, number, number];
+    color: readonly [number, number, number, number];
+  }[] = [
+    { name: "Flange", centerX: -1.8, size: [0.6, 1.0, 1.0], color: [0.4, 0.45, 0.55, 1] },
+    { name: "ColdPipe", centerX: 0, size: [1.4, 0.8, 0.8], color: [0.5, 0.7, 0.85, 1] },
+    ...(includeHot
+      ? [{ name: "HotPipe", centerX: 1.8, size: [1.4, 0.8, 0.8] as const, color: [0.95, 0.5, 0.2, 1] as const }]
+      : [])
+  ];
+  const indices = new Uint16Array([
+    0, 2, 1, 0, 3, 2,
+    4, 5, 6, 4, 6, 7,
+    0, 1, 5, 0, 5, 4,
+    2, 3, 7, 2, 7, 6,
+    0, 4, 7, 0, 7, 3,
+    1, 2, 6, 1, 6, 5
+  ]);
+  const uvs = new Float32Array([
+    0, 0,  1, 0,  1, 1,  0, 1,
+    0, 0,  1, 0,  1, 1,  0, 1
+  ]);
+  const chunks: { bytes: Uint8Array; target: number }[] = [
+    { bytes: new Uint8Array(indices.buffer), target: 34963 },
+    { bytes: new Uint8Array(uvs.buffer), target: 34962 }
+  ];
+  const accessors: Record<string, unknown>[] = [
+    { bufferView: 0, componentType: 5123, count: 36, type: "SCALAR", min: [0], max: [7] },
+    { bufferView: 1, componentType: 5126, count: 8, type: "VEC2", min: [0, 0], max: [1, 1] }
+  ];
+  const primitives: Record<string, unknown>[] = [];
+  const materials: Record<string, unknown>[] = [];
+
+  for (let i = 0; i < parts.length; i += 1) {
+    const part = parts[i]!;
+    const hx = part.size[0] / 2;
+    const hy = part.size[1] / 2;
+    const hz = part.size[2] / 2;
+    const cx = part.centerX;
+    const positions = new Float32Array([
+      cx - hx, -hy, -hz,  cx + hx, -hy, -hz,  cx + hx,  hy, -hz,  cx - hx,  hy, -hz,
+      cx - hx, -hy,  hz,  cx + hx, -hy,  hz,  cx + hx,  hy,  hz,  cx - hx,  hy,  hz
+    ]);
+    const viewIndex = chunks.length;
+    chunks.push({ bytes: new Uint8Array(positions.buffer), target: 34962 });
+    const posAccessorIndex = accessors.length;
+    accessors.push({
+      bufferView: viewIndex,
+      componentType: 5126,
+      count: 8,
+      type: "VEC3",
+      min: [cx - hx, -hy, -hz],
+      max: [cx + hx, hy, hz]
+    });
+    primitives.push({ attributes: { POSITION: posAccessorIndex, TEXCOORD_0: 1 }, indices: 0, material: i });
+    materials.push({ name: part.name, pbrMetallicRoughness: { baseColorFactor: part.color } });
+  }
+
+  const bufferViews: Record<string, unknown>[] = [];
+  let offset = 0;
+  for (const chunk of chunks) {
+    offset = Math.ceil(offset / 4) * 4;
+    bufferViews.push({ buffer: 0, byteOffset: offset, byteLength: chunk.bytes.byteLength, target: chunk.target });
+    offset += chunk.bytes.byteLength;
+  }
+  const binPadded = Math.ceil(offset / 4) * 4;
+  const binBuffer = new ArrayBuffer(binPadded);
+  for (let i = 0; i < chunks.length; i += 1) {
+    new Uint8Array(binBuffer, bufferViews[i]!.byteOffset as number, chunks[i]!.bytes.byteLength).set(chunks[i]!.bytes);
+  }
+  const gltf = {
+    asset: { version: "2.0" },
+    scene: 0,
+    scenes: [{ nodes: [0] }],
+    nodes: [{ name: "DualPipeBody", mesh: 0 }],
+    meshes: [{ name: "DualPipeMesh", primitives }],
+    materials,
+    buffers: [{ byteLength: binPadded }],
+    bufferViews,
+    accessors
   };
   const jsonBytes = new TextEncoder().encode(JSON.stringify(gltf));
   const jsonPadded = Math.ceil(jsonBytes.byteLength / 4) * 4;

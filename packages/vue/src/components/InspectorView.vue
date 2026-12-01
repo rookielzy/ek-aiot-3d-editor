@@ -81,7 +81,7 @@
 
 <script setup lang="ts">
 import { computed, ref, toRaw, watch, watchEffect } from "vue";
-import { getNodeMotions, getSelectedNodeForMotion, type Editor, type EditorRuntime, type InspectorModel, type NodeMotionPreviewState, type SceneSnapshot } from "@ek-aiot/3d-editor-core";
+import { getNodeMotions, getSelectedNodeForMotion, supportsNodeUvMotion, type Editor, type EditorRuntime, type InspectorModel, type NodeMotionPreviewState, type SceneSnapshot } from "@ek-aiot/3d-editor-core";
 import type { ResolvedWorkbenchContext, WorkbenchCameraContext } from "../composables/use-workbench";
 import type { DataDisplayRealtimeContext } from "../composables/use-data-display-realtime";
 import { resolveDataDisplayMessage } from "../i18n/data-display-i18n";
@@ -163,7 +163,7 @@ const objectTabs = computed(() => {
     : [props.inspector.transform, props.inspector.material];
   return [
     ...sections.map((section) => ({ id: section.id, label: renderSectionTitle(resolvedI18n.value, section) })),
-    ...(motionNode.value && (motionList.value.length > 0 || motionState.value !== "target-not-transformable")
+    ...(motionNode.value && (motionList.value.length > 0 || motionState.value !== "target-not-transformable" || supportsNodeUvMotion(motionNode.value))
       ? [{ id: "motion", label: resolvedI18n.value.t("inspector.motion.tab") }] : []),
     ...(props.dataContext ? [{ id: "data", label: resolvedI18n.value.t("dataBinding.section.label") }] : [])
   ];

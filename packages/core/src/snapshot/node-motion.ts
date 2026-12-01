@@ -2,6 +2,7 @@ import { getGlbImportManifestFromMetadata } from "../assets/import-pipeline";
 import type { AuthoredCameraView, CameraViewId } from "../cameras/types";
 import { matchesDataComparison, normalizeDataColorHex } from "../data-sources/color-rules";
 import type { DataParameterValue } from "../data-sources/types";
+import type { ImportedGlbMaterialSlotDescriptor } from "../imported-targets/types";
 import { isPlainRecord } from "./json";
 import { isColorString, isFiniteNumber, isFiniteRange, isVector } from "./primitives";
 import type { SceneImportedGlbNode, SceneNode, SceneObjectNode, SceneSnapshot } from "./types";
@@ -213,6 +214,7 @@ export type NodeMotionPropertyChannel =
   | "scan-light"
   | "flow-indicator"
   | "uv-motion"
+  | `uv-motion:${string}`
   | "flow-speed"
   | "flow-color"
   | "particle"
@@ -392,6 +394,7 @@ export interface UvMotion {
   id?: string;
   kind: "uv-motion";
   source: NodeMotionUvSource;
+  materialSlotKey?: string;
   preset: NodeMotionUvPreset;
   textureSlot?: NodeMotionUvTextureSlot;
   axis: NodeMotionUvAxis;
@@ -403,6 +406,15 @@ export interface UvMotion {
   opacity: number;
   action?: NodeMotionUvAction;
   trigger?: NodeMotionTrigger;
+}
+
+export interface NodeMotionMaterialSlotOption {
+  readonly slotKey: string;
+  readonly label: string;
+  readonly nodeId: string;
+  readonly importKey: string;
+  readonly ownerObjectId: string;
+  readonly slot: ImportedGlbMaterialSlotDescriptor;
 }
 
 export interface ParticleMotion {
@@ -825,7 +837,7 @@ export function supportsNodeFlowIndicatorMotion(node: SceneNode | undefined): bo
   return isRenderableMotionNode(node);
 }
 
-export function supportsNodeUvMotion(node: SceneNode | undefined): boolean {
+export function supportsNodeUvMotion(node: SceneNode | undefined): node is SceneObjectNode | SceneImportedGlbNode {
   return isRenderableMotionNode(node);
 }
 
@@ -855,6 +867,100 @@ export function resolveNodeMotionUvTextureSlot(
   motion: Pick<UvMotion, "textureSlot">
 ): NodeMotionUvTextureSlot {
   return motion.textureSlot ?? "map";
+}
+
+export function getNodeAvailableMaterialSlots(
+  snapshot: Pick<SceneSnapshot, "nodes">,
+  nodeId: string
+): NodeMotionMaterialSlotOption[] {
+  const node = snapshot.nodes[nodeId];
+  if (!supportsNodeUvMotion(node)) return [];
+  if (node.kind === "imported" && node.remap?.status === "unresolved") return [];
+  const ownerObjectId = node.kind === "object" ? node.objectId : node.ownerObjectId;
+
+  const candidateNodes: SceneImportedGlbNode[] = [];
+  const visited = new Set<string>();
+  const visitSubtree = (currentId: string): void => {
+    if (visited.has(currentId)) return;
+    visited.add(currentId);
+    const current = snapshot.nodes[currentId];
+    if (!current) return;
+    if (currentId !== nodeId && current.kind === "object") return;
+    if (current.kind === "imported" && current.ownerObjectId === ownerObjectId) {
+      candidateNodes.push(current);
+    }
+    for (const childId of current.children) {
+      visitSubtree(childId);
+    }
+  };
+  visitSubtree(nodeId);
+
+  if (node.kind === "object") {
+    for (const candidate of Object.values(snapshot.nodes)) {
+      if (
+        candidate.kind === "imported" &&
+        candidate.ownerObjectId === ownerObjectId &&
+        !visited.has(candidate.id)
+      ) {
+        visited.add(candidate.id);
+        candidateNodes.push(candidate);
+      }
+    }
+  }
+
+  const slots: NodeMotionMaterialSlotOption[] = [];
+  const seenKeys = new Set<string>();
+  for (const candidate of candidateNodes) {
+    if (candidate.remap?.status === "unresolved") continue;
+    for (const slot of candidate.materialSlots ?? []) {
+      if (seenKeys.has(slot.slotKey)) continue;
+      seenKeys.add(slot.slotKey);
+      slots.push({
+        slotKey: slot.slotKey,
+        label: slot.label,
+        nodeId: candidate.id,
+        importKey: candidate.importKey,
+        ownerObjectId,
+        slot
+      });
+    }
+  }
+  return slots;
+}
+
+export function resolveNodeUvMaterialSlot(
+  snapshot: Pick<SceneSnapshot, "nodes">,
+  nodeId: string,
+  materialSlotKey: string | undefined
+): NodeMotionMaterialSlotOption | null {
+  if (!materialSlotKey || materialSlotKey.trim().length === 0) return null;
+  return getNodeAvailableMaterialSlots(snapshot, nodeId).find((entry) => entry.slotKey === materialSlotKey) ?? null;
+}
+
+export function isNodeMotionUvMaterialSlotResolvedInSnapshot(
+  snapshot: Pick<SceneSnapshot, "nodes">,
+  nodeId: string,
+  motion: Pick<UvMotion, "materialSlotKey">
+): boolean {
+  if (!motion.materialSlotKey) return true;
+  return resolveNodeUvMaterialSlot(snapshot, nodeId, motion.materialSlotKey) !== null;
+}
+
+export function isUvMotionPropertyChannel(
+  channel: NodeMotionPropertyChannel
+): channel is "uv-motion" | `uv-motion:${string}` {
+  return channel === "uv-motion" || channel.startsWith("uv-motion:");
+}
+
+export function doNodeMotionPropertyChannelsOverlap(
+  left: NodeMotionPropertyChannel,
+  right: NodeMotionPropertyChannel
+): boolean {
+  if (left === right) return true;
+  if (isUvMotionPropertyChannel(left) && isUvMotionPropertyChannel(right)) {
+    return left === "uv-motion" || right === "uv-motion";
+  }
+  return false;
 }
 
 export function isParticleMotion(motion: NodeMotion): motion is ParticleMotion {
@@ -1127,7 +1233,7 @@ export function getNodeMotionPropertyChannel(motion: NodeMotion): NodeMotionProp
     case "flow-indicator":
       return "flow-indicator";
     case "uv-motion":
-      return "uv-motion";
+      return motion.materialSlotKey ? `uv-motion:${motion.materialSlotKey}` : "uv-motion";
     case "particle":
       return "particle";
     case "camera-transition":
@@ -1602,17 +1708,56 @@ export function remapNodeMotionsTriggerTargets(
   return motions.map((motion) => remapNodeMotionTriggerTarget(motion, idMap));
 }
 
-export function remapNodeMotionFields(
+function mapNodeMotionFields(
   node: { motion?: NodeMotion; motions?: readonly NodeMotion[] },
-  idMap: Readonly<Record<string, string>>
+  mapper: (motion: NodeMotion) => NodeMotion
 ): {
   motion?: NodeMotion;
   motions?: NodeMotion[];
 } {
   return {
-    ...(node.motion ? { motion: remapNodeMotionTriggerTarget(node.motion, idMap) } : {}),
-    ...(node.motions ? { motions: remapNodeMotionsTriggerTargets(node.motions, idMap) } : {})
+    ...(node.motion ? { motion: mapper(node.motion) } : {}),
+    ...(node.motions ? { motions: node.motions.map(mapper) } : {})
   };
+}
+
+function remapUvMotionMaterialSlot(
+  motion: NodeMotion,
+  remapSlotKey: (slotKey: string) => string
+): NodeMotion {
+  if (motion.kind === "uv-motion" && motion.materialSlotKey !== undefined) {
+    const nextSlotKey = remapSlotKey(motion.materialSlotKey);
+    if (nextSlotKey !== motion.materialSlotKey) {
+      return { ...motion, materialSlotKey: nextSlotKey };
+    }
+  }
+  return motion;
+}
+
+export function remapNodeMotionFields(
+  node: { motion?: NodeMotion; motions?: readonly NodeMotion[] },
+  idMap: Readonly<Record<string, string>>,
+  remapSlotKey?: (slotKey: string) => string
+): {
+  motion?: NodeMotion;
+  motions?: NodeMotion[];
+} {
+  return mapNodeMotionFields(node, (motion) => {
+    const remapped = remapNodeMotionTriggerTarget(motion, idMap);
+    return remapSlotKey ? remapUvMotionMaterialSlot(remapped, remapSlotKey) : remapped;
+  });
+}
+
+export function remapNodeMotionMaterialSlotFields(
+  node: { motion?: NodeMotion; motions?: readonly NodeMotion[] },
+  remapSlotKey: (slotKey: string) => string
+): {
+  motion?: NodeMotion;
+  motions?: NodeMotion[];
+} {
+  return mapNodeMotionFields(node, (motion) =>
+    remapUvMotionMaterialSlot(cloneNodeMotion(motion), remapSlotKey)
+  );
 }
 
 export function isNodeMotionKind(value: unknown): value is NodeMotionKind {
@@ -1673,6 +1818,10 @@ export function isNodeMotionFlowSpeed(value: unknown): value is number {
 
 export function isNodeMotionUvSource(value: unknown): value is NodeMotionUvSource {
   return NODE_MOTION_UV_SOURCES.some((source) => source === value);
+}
+
+export function isNodeMotionUvMaterialSlotKey(value: unknown): value is string {
+  return typeof value === "string" && value.trim().length > 0;
 }
 
 export function isNodeMotionUvTextureSlot(value: unknown): value is NodeMotionUvTextureSlot {
@@ -2327,6 +2476,7 @@ export function isNodeMotion(value: unknown): value is NodeMotion {
   }
   if (value.kind === "uv-motion") {
     if ("action" in value && !isNodeMotionUvAction(value.action)) return false;
+    if ("materialSlotKey" in value && !isNodeMotionUvMaterialSlotKey(value.materialSlotKey)) return false;
     if ("textureSlot" in value && !isNodeMotionUvTextureSlot(value.textureSlot)) return false;
     return isNodeMotionUvSource(value.source) &&
       isNodeMotionUvPreset(value.preset) &&
@@ -2341,6 +2491,7 @@ export function isNodeMotion(value: unknown): value is NodeMotion {
         "id",
         "kind",
         "source",
+        "materialSlotKey",
         "preset",
         "textureSlot",
         "axis",
@@ -2640,6 +2791,7 @@ export function areNodeMotionsEqual(left: NodeMotion | undefined, right: NodeMot
   if (left.kind === "uv-motion") {
     return right.kind === "uv-motion" &&
       left.source === right.source &&
+      left.materialSlotKey === right.materialSlotKey &&
       left.preset === right.preset &&
       left.textureSlot === right.textureSlot &&
       left.axis === right.axis &&

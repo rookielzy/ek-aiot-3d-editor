@@ -86,14 +86,19 @@ import {
   DEFAULT_UV_MOTION,
   createDefaultUvMotion,
   createNodeMotionForNode,
+  doNodeMotionPropertyChannelsOverlap,
   evaluateNodeMotionDataCondition,
   evaluateNodeMotionDataMapping,
   evaluateUvMotionPhaseDelta,
+  getNodeAvailableMaterialSlots,
   getNodeMotionDataProblemKey,
   getNodeMotionPropertyChannel,
   getNodeMotions,
   inspectNodeMotionDataConfig,
+  isNodeMotionUvMaterialSlotMissing,
+  isNodeMotionUvMaterialSlotResolvedInSnapshot,
   isUvMotion,
+  isUvMotionPropertyChannel,
   NODE_MOTION_DATA_MAPPING_PROPERTIES,
   NODE_MOTION_DATA_OPERATORS,
   NODE_MOTION_EASINGS,
@@ -111,6 +116,7 @@ import {
   NODE_MOTION_UV_TEXTURE_SLOTS,
   resolveNodeMotionUvAction,
   resolveNodeMotionUvTextureSlot,
+  resolveNodeUvMaterialSlot,
   supportsNodeScaleMotion,
   supportsNodeUvMotion,
   wrapUvMotionPhase,
@@ -891,6 +897,7 @@ describe("core public API", () => {
     expect(materialTransition.property).toBe("color");
     expect(scaleMotion.kind).toBe("scale");
     const uvMotion: UvMotion = { ...DEFAULT_UV_MOTION };
+    const scopedUvMotion: UvMotion = { ...DEFAULT_UV_MOTION, materialSlotKey: importedSlot.slotKey };
     const textureUvMotion: UvMotion = createDefaultUvMotion("texture");
     const uvSource: NodeMotionUvSource = uvMotion.source;
     const uvPreset: NodeMotionUvPreset = uvMotion.preset;
@@ -898,6 +905,12 @@ describe("core public API", () => {
     const uvAxis: NodeMotionUvAxis = uvMotion.axis;
     const uvDirection: NodeMotionUvDirection = uvMotion.direction;
     const uvAction: NodeMotionUvAction = resolveNodeMotionUvAction(uvMotion);
+    expect(isUvMotionPropertyChannel(getNodeMotionPropertyChannel(scopedUvMotion))).toBe(true);
+    expect(doNodeMotionPropertyChannelsOverlap("uv-motion", getNodeMotionPropertyChannel(scopedUvMotion))).toBe(true);
+    expect(getNodeAvailableMaterialSlots(createEmptySnapshot("scene-a"), "missing")).toEqual([]);
+    expect(resolveNodeUvMaterialSlot(createEmptySnapshot("scene-a"), "missing", importedSlot.slotKey)).toBeNull();
+    expect(isNodeMotionUvMaterialSlotResolvedInSnapshot(createEmptySnapshot("scene-a"), "missing", scopedUvMotion)).toBe(false);
+    expect(isNodeMotionUvMaterialSlotMissing(createEmptySnapshot("scene-a"), "missing", scopedUvMotion)).toBe(true);
     expect(NODE_MOTION_UV_SOURCES).toContain(uvSource);
     expect(NODE_MOTION_UV_SOURCES).toContain("texture");
     expect(NODE_MOTION_UV_PRESETS).toContain(uvPreset);

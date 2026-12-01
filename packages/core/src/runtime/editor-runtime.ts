@@ -9,6 +9,7 @@ import type { SceneNode, SceneSnapshot } from "../snapshot/types";
 import { isDataDisplayAnchor } from "../snapshot/nodes";
 import {
   cloneNodeMotion,
+  doNodeMotionPropertyChannelsOverlap,
   evaluateBoundedMotionFrame,
   evaluatePathMotionSample,
   formatGlbClipRef,
@@ -236,7 +237,7 @@ export interface EditorRuntime {
 export type RuntimeProjectionSubscriber = () => void;
 export type NodeMotionExplodePartStatus = "loading" | "missing" | "unresolved" | "not-transformable" | "ready";
 export type NodeMotionPreviewState = "unavailable" | "loading" | "asset-unavailable" |
-  "target-unresolved" | "target-not-transformable" | "material-unsupported" | "mesh-unsupported" | "uv-missing" | "texture-missing" | "path-missing" | "flow-missing" | "target-missing" | "clip-missing" | "part-missing" | "camera-missing" | "ready" | "playing";
+  "target-unresolved" | "target-not-transformable" | "material-unsupported" | "mesh-unsupported" | "uv-missing" | "texture-missing" | "material-slot-unresolved" | "path-missing" | "flow-missing" | "target-missing" | "clip-missing" | "part-missing" | "camera-missing" | "ready" | "playing";
 
 export interface ActiveNodeMotionPreviewRef {
   nodeId: string;
@@ -651,8 +652,8 @@ export class ThreeEditorRuntime implements EditorRuntime {
     );
     const capabilities = this.#dataColors.set(assignments);
     this.#resyncMotionMaterialTracks();
-    this.#previewUvMotions.rebindTextureTracks();
-    this.#presentationUvMotions.rebindTextureTracks();
+    this.#previewUvMotions.rebindTextureTracks(this.#projectedSnapshot);
+    this.#presentationUvMotions.rebindTextureTracks(this.#projectedSnapshot);
     this.invalidateRender();
     return capabilities;
   }
@@ -814,7 +815,7 @@ export class ThreeEditorRuntime implements EditorRuntime {
         continue;
       }
       if (track.nodeId !== nodeId) continue;
-      if (!track.channels.some((channel) => claimedChannels.includes(channel))) continue;
+      if (!doChannelListsOverlap(track.channels, claimedChannels)) continue;
       affected.push(track);
       const canYieldRotationOnly =
         track.motion.kind === "path" &&
@@ -949,20 +950,24 @@ export class ThreeEditorRuntime implements EditorRuntime {
       for (let motionIndex = 0; motionIndex < motions.length; motionIndex += 1) {
         const motion = motions[motionIndex]!;
         if (!isUvMotion(motion)) continue;
-        const inspection = this.#previewUvMotions.inspectTarget(node.id, target.object, motion);
+        const inspection = this.#previewUvMotions.inspectTarget(node.id, target.object, motion, snapshot);
         if (
           inspection.status === "no-mesh" ||
           inspection.status === "missing-uv" ||
-          inspection.status === "missing-texture"
+          inspection.status === "missing-texture" ||
+          inspection.status === "material-slot-unresolved"
         ) {
           problems.push(createMotionUvUnsupportedProblem(
             node.id,
             ownerObjectId,
             motionIndex,
             inspection.status,
-            object?.asset.id,
-            problemTarget,
-            inspection.status === "missing-texture" ? resolveNodeMotionUvTextureSlot(motion) : undefined
+            {
+              assetId: object?.asset.id,
+              target: problemTarget,
+              ...(inspection.status === "missing-texture" ? { textureSlot: resolveNodeMotionUvTextureSlot(motion) } : {}),
+              ...(inspection.status === "material-slot-unresolved" ? { materialSlotKey: motion.materialSlotKey } : {})
+            }
           ));
         }
       }
@@ -1147,7 +1152,8 @@ export class ThreeEditorRuntime implements EditorRuntime {
         : "mesh-unsupported";
     }
     if (motion?.kind === "uv-motion") {
-      const inspection = this.#previewUvMotions.inspectTarget(nodeId, target.object, motion);
+      const inspection = this.#previewUvMotions.inspectTarget(nodeId, target.object, motion, this.#projectedSnapshot);
+      if (inspection.status === "material-slot-unresolved") return "material-slot-unresolved";
       if (inspection.status === "no-mesh") return "mesh-unsupported";
       if (inspection.status === "missing-uv") return "uv-missing";
       if (inspection.status === "missing-texture") return "texture-missing";
@@ -1433,10 +1439,15 @@ export class ThreeEditorRuntime implements EditorRuntime {
       if (
         motionIndex === undefined &&
         entry.motion.kind === "uv-motion" &&
-        resolveNodeMotionUvAction(entry.motion) === "stop" &&
-        channelTracks.has("uv-motion")
+        resolveNodeMotionUvAction(entry.motion) === "stop"
       ) {
-        continue;
+        const stopChannel = getNodeMotionPropertyChannel(entry.motion);
+        const hasOverlappingUv = [...channelTracks.values()].some((existingTrack) =>
+          doChannelListsOverlap(existingTrack.channels, [stopChannel])
+        );
+        if (hasOverlappingUv) {
+          continue;
+        }
       }
       let cameraTrack: ActiveCameraTransitionTrack | null = null;
       if (entry.motion.kind === "camera-transition") {
@@ -1466,6 +1477,7 @@ export class ThreeEditorRuntime implements EditorRuntime {
           scanLights: this.#previewScanLights,
           flowIndicators: this.#previewFlowIndicators,
           uvMotions: this.#previewUvMotions,
+          uvSnapshot: snapshot,
           particles: this.#previewParticles,
           particleStartPrewarmed: entry.motion.kind === "particle" && resolveNodeMotionParticleAction(entry.motion) === "stop",
           cameraTrack,
@@ -1509,7 +1521,7 @@ export class ThreeEditorRuntime implements EditorRuntime {
           }
           continue;
         }
-        if (existingTrack.channels.some((channel) => track.channels.includes(channel))) {
+        if (doChannelListsOverlap(existingTrack.channels, track.channels)) {
           if (existingTrack.scanLightTrack) {
             this.#previewScanLights.disposeTrack(existingTrack.scanLightTrack);
           }
@@ -2129,6 +2141,12 @@ export class ThreeEditorRuntime implements EditorRuntime {
     const channel = getNodeMotionPropertyChannel(motion);
     const trackKey = `${nodeId}\0${channel}`;
     const existing = this.#presentationTracks.get(trackKey);
+    const overlappingEntries = [...this.#presentationTracks.entries()].filter(
+      ([, track]) =>
+        track.nodeId === nodeId &&
+        track.uvTrack !== null &&
+        doChannelListsOverlap(track.channels, [channel])
+    );
     const setPaused = (track: RuntimeMotionTrack, paused: boolean): boolean => {
       if (!track.uvTrack || !this.#presentationUvMotions.setTrackPaused(track.uvTrack, paused)) {
         return false;
@@ -2138,15 +2156,21 @@ export class ThreeEditorRuntime implements EditorRuntime {
       this.invalidateRender();
       return true;
     };
-    const disposeExistingTrack = (): void => {
-      if (!existing?.uvTrack) return;
-      this.#presentationUvMotions.disposeTrack(existing.uvTrack);
-      this.#presentationTracks.delete(trackKey);
+    const disposeTrackEntry = (key: string, track: RuntimeMotionTrack): void => {
+      if (!track.uvTrack) return;
+      this.#presentationUvMotions.disposeTrack(track.uvTrack);
+      this.#presentationTracks.delete(key);
     };
 
     if (action === "stop") {
-      if (existing?.uvTrack && !setPaused(existing, true)) {
-        disposeExistingTrack();
+      let changed = false;
+      for (const [overlapKey, overlapTrack] of overlappingEntries) {
+        if (!setPaused(overlapTrack, true)) {
+          disposeTrackEntry(overlapKey, overlapTrack);
+          changed = true;
+        }
+      }
+      if (changed) {
         this.invalidateRender();
       }
       return true;
@@ -2155,7 +2179,7 @@ export class ThreeEditorRuntime implements EditorRuntime {
     if (action === "toggle" && existing?.uvTrack) {
       if (!this.#presentationUvMotions.isTrackPaused(existing.uvTrack)) {
         if (!setPaused(existing, true)) {
-          disposeExistingTrack();
+          disposeTrackEntry(trackKey, existing);
           this.invalidateRender();
         }
         return true;
@@ -2173,9 +2197,13 @@ export class ThreeEditorRuntime implements EditorRuntime {
     }
 
     let initialPhase = 0;
-    if (existing?.uvTrack) {
-      initialPhase = this.#presentationUvMotions.getHandoffPhase(existing.uvTrack, motion);
-      disposeExistingTrack();
+    const handoffSource = existing?.uvTrack
+      ?? (overlappingEntries.length === 1 ? overlappingEntries[0]![1].uvTrack : null);
+    if (handoffSource) {
+      initialPhase = this.#presentationUvMotions.getHandoffPhase(handoffSource, motion);
+    }
+    for (const [overlapKey, overlapTrack] of overlappingEntries) {
+      disposeTrackEntry(overlapKey, overlapTrack);
     }
 
     const base = this.#getOrCreatePresentationNodeBase(nodeId, object);
@@ -2188,6 +2216,7 @@ export class ThreeEditorRuntime implements EditorRuntime {
         materials: this.#presentationMaterials,
         uvMotions: this.#presentationUvMotions,
         uvInitialPhase: initialPhase,
+        uvSnapshot: this.#projectedSnapshot,
         objects: this.projector.objects,
         isChannelHandoff: false,
         node
@@ -3808,6 +3837,7 @@ interface CreateRuntimeMotionTrackOptions {
   flowIndicators?: NodeMotionFlowIndicatorController;
   uvMotions?: NodeMotionUvController;
   uvInitialPhase?: number;
+  uvSnapshot?: SceneSnapshot | null;
   particles?: NodeMotionParticleController;
   particleStartPrewarmed?: boolean;
   cameraTrack?: ActiveCameraTransitionTrack | null;
@@ -3982,7 +4012,10 @@ function createRuntimeMotionTrack(
       motionIndex,
       base.object,
       cloned,
-      options.uvInitialPhase !== undefined ? { initialPhase: options.uvInitialPhase } : undefined
+      {
+        ...(options.uvInitialPhase !== undefined ? { initialPhase: options.uvInitialPhase } : {}),
+        ...(options.uvSnapshot !== undefined ? { snapshot: options.uvSnapshot } : {})
+      }
     ) ?? null;
     if (!uvTrack) return null;
   } else if (cloned.kind === "particle") {
@@ -4313,4 +4346,13 @@ function applyNodeMotionFrame(
   track.base.currentAnimatedPosition.copy(fromPosition).lerp(track.targetPosition, progress);
   syncNodeMotionObjectPosition(track.base);
   return active;
+}
+
+function doChannelListsOverlap(
+  left: readonly NodeMotionPropertyChannel[],
+  right: readonly NodeMotionPropertyChannel[]
+): boolean {
+  return left.some((leftChannel) =>
+    right.some((rightChannel) => doNodeMotionPropertyChannelsOverlap(leftChannel, rightChannel))
+  );
 }

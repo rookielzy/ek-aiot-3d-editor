@@ -61,7 +61,7 @@ function applyPasteObjectClipboard(snapshot: SceneSnapshot, command: PasteObject
       parentId,
       children,
       transform: cloneTransform(sourceObject.transform),
-      ...remapNodeMotionFields(sourceObject, idMap),
+      ...remapNodeMotionFields(sourceObject, idMap, (slotKey) => remapImportedGlbOwnerKey(slotKey, sourceId, objectId)),
       ...(sourceObject.metadata ? { metadata: { ...sourceObject.metadata } } : {})
     };
   }
@@ -372,18 +372,24 @@ function cloneNodePayload(
   nodeIdMap: Record<string, string>
 ): SceneNode {
   switch (sourceNode.kind) {
-    case "object":
+    case "object": {
+      const targetObjectId = objectIdMap[sourceNode.objectId];
       return {
         id,
         kind: "object",
         name: sourceNode.name,
-        objectId: objectIdMap[sourceNode.objectId],
+        objectId: targetObjectId,
         parentId,
         children,
         transform: cloneTransform(sourceNode.transform),
-        ...remapNodeMotionFields(sourceNode, nodeIdMap),
+        ...remapNodeMotionFields(
+          sourceNode,
+          nodeIdMap,
+          (slotKey) => remapImportedGlbOwnerKey(slotKey, sourceNode.objectId, targetObjectId)
+        ),
         ...(sourceNode.metadata ? { metadata: { ...sourceNode.metadata } } : {})
       };
+    }
     case "group":
       return {
         id,
@@ -409,13 +415,14 @@ function cloneNodePayload(
       throw new Error("Camera nodes cannot be pasted from clipboard.");
     case "data-display":
       throw new Error("Data display nodes cannot be pasted from clipboard.");
-    case "imported":
+    case "imported": {
+      const targetOwnerObjectId = objectIdMap[sourceNode.ownerObjectId] ?? sourceNode.ownerObjectId;
       return remapImportedNodeOwnerKeys({
         id,
         kind: "imported",
         name: sourceNode.name,
         importKey: sourceNode.importKey,
-        ownerObjectId: objectIdMap[sourceNode.ownerObjectId] ?? sourceNode.ownerObjectId,
+        ownerObjectId: targetOwnerObjectId,
         parentId,
         children,
         source: {
@@ -423,7 +430,11 @@ function cloneNodePayload(
           ...(sourceNode.source.metadata ? { metadata: { ...sourceNode.source.metadata } } : {})
         },
         ...(sourceNode.transform ? { transform: cloneTransform(sourceNode.transform) } : {}),
-        ...remapNodeMotionFields(sourceNode, nodeIdMap),
+        ...remapNodeMotionFields(
+          sourceNode,
+          nodeIdMap,
+          (slotKey) => remapImportedGlbOwnerKey(slotKey, sourceNode.ownerObjectId, targetOwnerObjectId)
+        ),
         ...(sourceNode.materialSlots ? {
           materialSlots: sourceNode.materialSlots.map((slot) => ({
             ...slot,
@@ -440,6 +451,7 @@ function cloneNodePayload(
         } : {}),
         ...(sourceNode.metadata ? { metadata: { ...sourceNode.metadata } } : {})
       }, sourceNode.ownerObjectId);
+    }
     default:
       return assertNever(sourceNode);
   }

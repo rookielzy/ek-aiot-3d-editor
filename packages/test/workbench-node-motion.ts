@@ -1,9 +1,9 @@
 import { act, fireEvent, waitFor, within } from "@testing-library/react";
-import { AnimationClip, BoxGeometry, ClampToEdgeWrapping, Group, Mesh, MeshBasicMaterial, MeshStandardMaterial, Points, QuaternionKeyframeTrack, RepeatWrapping, Texture, Vector3, VectorKeyframeTrack } from "three";
+import { AnimationClip, BoxGeometry, ClampToEdgeWrapping, Group, Material, Mesh, MeshBasicMaterial, MeshStandardMaterial, Points, QuaternionKeyframeTrack, RepeatWrapping, ShaderMaterial, Texture, Vector3, VectorKeyframeTrack } from "three";
 import { expect } from "vitest";
 import {
-  AssetResolverBridge, attachGlbImportManifestMetadata, buildDataConfigProblems, buildSaveDataConnectionCommand, buildSaveDataObjectBindingCommand, buildSaveDataQueryCommand, createDefaultDataQueryUpdatePolicy, createEditor, createGlbImportManifest, getNodeMotions,
-  type DataRequestExecutor, type DataResponseDescriptor, type Editor, type GltfLoaderAdapter, type NodeMotion, type RendererLike, type SupportedLocale
+  AssetResolverBridge, attachGlbImportManifestMetadata, buildDataConfigProblems, buildSaveDataConnectionCommand, buildSaveDataObjectBindingCommand, buildSaveDataQueryCommand, createDefaultDataQueryUpdatePolicy, createEditor, createGlbImportManifest, getNodeAvailableMaterialSlots, getNodeMotions, planGlbImportRemap,
+  type DataRequestExecutor, type DataResponseDescriptor, type Editor, type GltfLoaderAdapter, type NodeMotion, type RendererLike, type SceneImportedGlbNode, type SupportedLocale
 } from "@ek-aiot/3d-editor-core";
 
 export async function verifyWorkbenchNodeMotion(
@@ -3838,6 +3838,475 @@ export async function verifyWorkbenchNodeTextureUvMotion(
   } finally {
     view.unmount();
     editor.dispose();
+    host.remove();
+  }
+}
+
+export async function verifyWorkbenchMaterialSlotUvMotion(
+  locale: SupportedLocale,
+  mountWorkbench: (props: {
+    editor: Editor;
+    resolver: AssetResolverBridge;
+    loader: GltfLoaderAdapter;
+    rendererFactory(container: HTMLElement): RendererLike;
+    defaultLocale: SupportedLocale;
+  }, host: HTMLElement) => { unmount(): void },
+  selectOption: (trigger: HTMLElement, value: string) => void | Promise<void>
+) {
+  window.localStorage?.removeItem?.("ek-aiot.workbench.locale");
+  const flangeImage = { width: 16, height: 16 } as unknown as HTMLImageElement;
+  const flangeMap = new Texture(flangeImage);
+  flangeMap.wrapS = ClampToEdgeWrapping;
+  flangeMap.wrapT = ClampToEdgeWrapping;
+  flangeMap.offset.set(0.2, 0.3);
+  const hotImage = { width: 16, height: 16 } as unknown as HTMLImageElement;
+  const hotMap = new Texture(hotImage);
+  hotMap.wrapS = ClampToEdgeWrapping;
+  hotMap.wrapT = ClampToEdgeWrapping;
+  hotMap.repeat.set(2, 1);
+  hotMap.offset.set(0.15, 0.25);
+
+  const flangeMat = new MeshStandardMaterial({ color: "#64748b", map: flangeMap });
+  const coldMat = new MeshStandardMaterial({ color: "#94a3b8" });
+  const hotMat = new MeshStandardMaterial({ color: "#f97316", map: hotMap });
+  const plainMat = new MeshStandardMaterial({ color: "#cbd5e1" });
+
+  const createThreeSlotBoxGeometry = () => {
+    const geometry = new BoxGeometry(3, 1, 1);
+    geometry.clearGroups();
+    geometry.addGroup(0, 12, 0);
+    geometry.addGroup(12, 12, 1);
+    geometry.addGroup(24, 12, 2);
+    return geometry;
+  };
+  const createTwoSlotBoxGeometry = () => {
+    const geometry = new BoxGeometry(3, 1, 1);
+    geometry.clearGroups();
+    geometry.addGroup(0, 18, 0);
+    geometry.addGroup(18, 18, 1);
+    return geometry;
+  };
+
+  const threeSlotManifest = createGlbImportManifest({
+    gltf: {
+      parser: {
+        json: {
+          nodes: [{ name: "PipeBody", mesh: 0 }],
+          meshes: [{
+            name: "DualPipeMesh",
+            primitives: [
+              { attributes: { POSITION: 0, TEXCOORD_0: 1 }, material: 0 },
+              { attributes: { POSITION: 0, TEXCOORD_0: 1 }, material: 1 },
+              { attributes: { POSITION: 0, TEXCOORD_0: 1 }, material: 2 }
+            ]
+          }],
+          materials: [{ name: "Flange" }, { name: "ColdPipe" }, { name: "HotPipe" }]
+        }
+      }
+    }
+  });
+  const missingHotManifest = createGlbImportManifest({
+    gltf: {
+      parser: {
+        json: {
+          nodes: [{ name: "PipeBody", mesh: 0 }],
+          meshes: [{
+            name: "DualPipeMesh",
+            primitives: [
+              { attributes: { POSITION: 0, TEXCOORD_0: 1 }, material: 0 },
+              { attributes: { POSITION: 0, TEXCOORD_0: 1 }, material: 1 }
+            ]
+          }],
+          materials: [{ name: "Flange" }, { name: "ColdPipe" }]
+        }
+      }
+    }
+  });
+
+  const editor = createEditor();
+  editor.dispatch({
+    type: "import-glb",
+    objectId: "dual-pipe",
+    name: "DualPipe",
+    expandImportedTargets: true,
+    asset: {
+      id: "dual-pipe-asset",
+      metadata: attachGlbImportManifestMetadata(undefined, threeSlotManifest)
+    }
+  });
+  editor.dispatch({
+    type: "import-glb",
+    objectId: "plain-box",
+    name: "PlainBox",
+    asset: { id: "plain-box-asset" }
+  });
+
+  const pipeBodyNode = Object.values(editor.getSnapshot().nodes).find((node) => node.name === "PipeBody")!;
+  const initialSlots = getNodeAvailableMaterialSlots(editor.getSnapshot(), pipeBodyNode.id);
+  const coldSlotKey = initialSlots.find((slot) => slot.label === "ColdPipe")!.slotKey;
+  const hotSlotKey = initialSlots.find((slot) => slot.label === "HotPipe")!.slotKey;
+
+  let assetVersion = 1;
+  let currentPipeMesh: Mesh = new Mesh(createThreeSlotBoxGeometry(), [flangeMat, coldMat, hotMat]);
+  currentPipeMesh.name = "PipeBody";
+  const plainMesh = new Mesh(new BoxGeometry(1, 1, 1), plainMat);
+  plainMesh.name = "PlainMesh";
+
+  const host = document.createElement("div");
+  document.body.append(host);
+  const view = mountWorkbench({
+    editor,
+    resolver: new AssetResolverBridge((asset) => ({ uri: `/${asset.id}-v${assetVersion}.glb` })),
+    loader: {
+      load: async (asset) => {
+        const model = new Group();
+        if (asset.uri.startsWith("/dual-pipe-asset-v")) {
+          currentPipeMesh = assetVersion === 2
+            ? new Mesh(createTwoSlotBoxGeometry(), [flangeMat, coldMat])
+            : new Mesh(createThreeSlotBoxGeometry(), [flangeMat, coldMat, hotMat]);
+          currentPipeMesh.name = "PipeBody";
+          model.add(currentPipeMesh);
+        } else {
+          model.add(plainMesh);
+        }
+        return model;
+      }
+    },
+    rendererFactory: (container) => {
+      container.getBoundingClientRect = () => new DOMRect(0, 0, 240, 240);
+      const canvas = container.ownerDocument.createElement("canvas");
+      canvas.setPointerCapture = () => {};
+      canvas.releasePointerCapture = () => {};
+      return {
+        domElement: canvas,
+        setSize() {}, render() {}, dispose() {}
+      };
+    },
+    defaultLocale: locale
+  }, host);
+
+  const labels = locale === "en"
+    ? {
+      inspector: "Scene inspector",
+      tab: "Motion",
+      problemsDrawer: "Problem details",
+      addUvMotion: "Add UV motion",
+      uvSource: "Pattern source",
+      uvMaterialSlot: "Target scope",
+      uvPreset: "Pattern preset",
+      uvDirection: "Flow direction",
+      uvSpeed: "Flow speed (cycles/s)",
+      trigger: "Trigger",
+      triggerTarget: "Trigger object",
+      allMeshesOption: "All meshes",
+      slotUnresolvedInline: "The selected material slot could not be resolved in the current asset. Choose another scope or restore the asset.",
+      slotUnresolvedProblemTitle: "UV motion material slot is unresolved",
+      preview: "Preview",
+      previewAll: "Preview all",
+      stop: "Stop",
+      enterPresentation: "Presentation mode",
+      exitPresentation: "Exit presentation"
+    }
+    : {
+      inspector: "场景检查器",
+      tab: "动效",
+      problemsDrawer: "问题详情",
+      addUvMotion: "添加 UV 动效",
+      uvSource: "图案来源",
+      uvMaterialSlot: "作用范围",
+      uvPreset: "内置图案",
+      uvDirection: "流动方向",
+      uvSpeed: "流速 (周/秒)",
+      trigger: "触发方式",
+      triggerTarget: "触发对象",
+      allMeshesOption: "全部网格",
+      slotUnresolvedInline: "所选材质槽在当前资产中无法解析，播放时已安全跳过。请切换作用范围或修复资产。",
+      slotUnresolvedProblemTitle: "UV 动效材质槽无法解析",
+      preview: "预览",
+      previewAll: "预览全部",
+      stop: "停止",
+      enterPresentation: "展示模式",
+      exitPresentation: "退出展示"
+    };
+
+  try {
+    const ui = within(host);
+    const getInspector = () => within(ui.getByRole("complementary", { name: labels.inspector, exact: true }));
+    const tree = within(ui.getByRole("tree"));
+    await waitFor(() => {
+      expect(editor.getRuntime()?.getNodeMotionPreviewState?.("dual-pipe")).toBe("ready");
+      expect(editor.getRuntime()?.getNodeTarget(pipeBodyNode.id)).toBeTruthy();
+    });
+    const runtime = editor.getRuntime()!;
+
+    const findUvOverlays = (targetNodeId?: string): Mesh[] => {
+      const overlays: Mesh[] = [];
+      runtime.scene.traverse((obj) => {
+        if ((obj as Mesh).isMesh && obj.userData.runtimeMotionEffect === "uv-motion") {
+          if (!targetNodeId || obj.userData.nodeId === targetNodeId) {
+            overlays.push(obj as Mesh);
+          }
+        }
+      });
+      return overlays;
+    };
+
+    // 1. Plain object without material slots hides the Target scope selector.
+    fireEvent.click(tree.getByRole("treeitem", { name: "PlainBox" }));
+    fireEvent.click(await getInspector().findByRole("tab", { name: labels.tab, exact: true }));
+    const plainPanel = await getInspector().findByRole("tabpanel", { name: labels.tab, exact: true });
+    fireEvent.click(within(plainPanel).getByRole("button", { name: labels.addUvMotion, exact: true }));
+    await waitFor(() => expect(getNodeMotions(editor.getSnapshot().nodes["plain-box"])).toHaveLength(1));
+    const plainCard = within(plainPanel.querySelector<HTMLElement>("[data-motion-index='0']")!);
+    expect(plainCard.queryByRole("combobox", { name: labels.uvMaterialSlot, exact: true })).toBeNull();
+    // Clean up PlainBox motion so it stays a clean trigger object.
+    act(() => {
+      expect(editor.dispatch({ type: "set-node-motions", nodeId: "plain-box", motions: [] }).ok).toBe(true);
+    });
+
+    // 2. Model root DualPipe exposes Target scope defaulting to All meshes.
+    fireEvent.click(tree.getByRole("treeitem", { name: "DualPipe" }));
+    const rootPanel = await getInspector().findByRole("tabpanel", { name: labels.tab, exact: true });
+    fireEvent.click(within(rootPanel).getByRole("button", { name: labels.addUvMotion, exact: true }));
+    await waitFor(() => expect(getNodeMotions(editor.getSnapshot().nodes["dual-pipe"])).toHaveLength(1));
+    const rootCard = within(rootPanel.querySelector<HTMLElement>("[data-motion-index='0']")!);
+    const rootScopeTrigger = rootCard.getByRole("combobox", { name: labels.uvMaterialSlot, exact: true });
+    expect(rootScopeTrigger.textContent).toContain(labels.allMeshesOption);
+    act(() => {
+      expect(editor.dispatch({ type: "set-node-motions", nodeId: "dual-pipe", motions: [] }).ok).toBe(true);
+    });
+
+    // 3. Imported GLB child PipeBody: author ColdPipe (preset) + HotPipe (node texture) in parallel.
+    fireEvent.click(tree.getByRole("treeitem", { name: "PipeBody" }));
+    await waitFor(() => expect(editor.getSnapshot().selection.nodeId).toBe(pipeBodyNode.id));
+    const motionPanel = await getInspector().findByRole("tabpanel", { name: labels.tab, exact: true });
+    const motion = within(motionPanel);
+
+    fireEvent.click(motion.getByRole("button", { name: labels.addUvMotion, exact: true }));
+    fireEvent.click(motion.getByRole("button", { name: labels.addUvMotion, exact: true }));
+    await waitFor(() => expect(getNodeMotions(editor.getSnapshot().nodes[pipeBodyNode.id])).toHaveLength(2));
+
+    const currentMotionPanel = () => getInspector().getByRole("tabpanel", { name: labels.tab, exact: true });
+    const cards = () => [...currentMotionPanel().querySelectorAll<HTMLElement>("[data-motion-index]")];
+    await waitFor(() => expect(cards()).toHaveLength(2));
+    const card0 = () => within(cards()[0]!);
+    const card1 = () => within(cards()[1]!);
+
+    // Card 0: ColdPipe preset arrows forward
+    expect(card0().getByRole("combobox", { name: labels.uvMaterialSlot, exact: true }).textContent).toContain(labels.allMeshesOption);
+    await selectOption(card0().getByRole("combobox", { name: labels.uvMaterialSlot, exact: true }), coldSlotKey);
+    await selectOption(card0().getByRole("combobox", { name: labels.uvPreset, exact: true }), "arrows");
+    await waitFor(() => expect(getNodeMotions(editor.getSnapshot().nodes[pipeBodyNode.id])[0]).toMatchObject({
+      kind: "uv-motion",
+      source: "preset",
+      materialSlotKey: coldSlotKey,
+      preset: "arrows",
+      trigger: { kind: "scene-load" }
+    }));
+
+    // Card 1: HotPipe node-texture scrolling reverse (switching source preserves materialSlotKey)
+    await selectOption(card1().getByRole("combobox", { name: labels.uvMaterialSlot, exact: true }), hotSlotKey);
+    await selectOption(card1().getByRole("combobox", { name: labels.uvSource, exact: true }), "texture");
+    await selectOption(card1().getByRole("combobox", { name: labels.uvDirection, exact: true }), "reverse");
+    const card1Speed = card1().getByRole<HTMLInputElement>("spinbutton", { name: labels.uvSpeed, exact: true });
+    fireEvent.input(card1Speed, { target: { value: "2" } });
+    fireEvent.keyDown(card1Speed, { key: "Enter" });
+    await waitFor(() => expect(getNodeMotions(editor.getSnapshot().nodes[pipeBodyNode.id])[1]).toMatchObject({
+      kind: "uv-motion",
+      source: "texture",
+      materialSlotKey: hotSlotKey,
+      textureSlot: "map",
+      direction: "reverse",
+      speed: 2,
+      trigger: { kind: "scene-load" }
+    }));
+
+    // Preview all runs ColdPipe preset + HotPipe texture simultaneously while Flange stays untouched!
+    const previewAllButton = () => motion.getByRole<HTMLButtonElement>("button", { name: labels.previewAll, exact: true });
+    await waitFor(() => expect(previewAllButton().disabled).toBe(false));
+    fireEvent.click(previewAllButton());
+    await waitFor(() => expect(findUvOverlays(pipeBodyNode.id)).toHaveLength(1));
+    await waitFor(() => {
+      const mats = currentPipeMesh.material as Material[];
+      expect(mats[2]).not.toBe(hotMat);
+    });
+    const previewOverlay = findUvOverlays(pipeBodyNode.id)[0]!;
+    expect(Array.isArray(previewOverlay.material)).toBe(true);
+    const previewOverlayMats = previewOverlay.material as Material[];
+    expect(previewOverlayMats[0]!.visible).toBe(false);
+    expect(previewOverlayMats[1]!.visible).toBe(true);
+    expect((previewOverlayMats[1] as ShaderMaterial).isShaderMaterial).toBe(true);
+    expect(previewOverlayMats[2]!.visible).toBe(false);
+
+    const previewMeshMats = currentPipeMesh.material as MeshStandardMaterial[];
+    expect(previewMeshMats[0]!.map).toBe(flangeMap);
+    expect(flangeMap.wrapS).toBe(ClampToEdgeWrapping);
+    expect(flangeMap.offset.x).toBe(0.2);
+    expect(previewMeshMats[1]!.map).toBeNull();
+    expect(previewMeshMats[2]!.map).not.toBe(hotMap);
+    const previewHotMap = previewMeshMats[2]!.map!;
+    expect(previewHotMap).not.toBe(hotMap);
+    expect(previewHotMap.wrapS).toBe(RepeatWrapping);
+    expect(hotMap.wrapS).toBe(ClampToEdgeWrapping);
+    expect(hotMap.offset.x).toBe(0.15);
+
+    // Stop restores all materials and cleans overlays completely.
+    fireEvent.click(motion.getByRole("button", { name: labels.stop, exact: true }));
+    await waitFor(() => expect(findUvOverlays()).toHaveLength(0));
+    expect(currentPipeMesh.material).toEqual([flangeMat, coldMat, hotMat]);
+
+    // 4. Add Card 2 (All meshes preset stripes, click trigger) and test Presentation parallel + overlap handoff!
+    fireEvent.click(motion.getByRole("button", { name: labels.addUvMotion, exact: true }));
+    await waitFor(() => expect(getNodeMotions(editor.getSnapshot().nodes[pipeBodyNode.id])).toHaveLength(3));
+    const card2 = () => within(cards()[2]!);
+    await selectOption(card2().getByRole("combobox", { name: labels.uvPreset, exact: true }), "stripes");
+    await selectOption(card2().getByRole("combobox", { name: labels.trigger, exact: true }), "click");
+    await selectOption(card2().getByRole("combobox", { name: labels.triggerTarget, exact: true }), "plain-box");
+    await waitFor(() => expect(getNodeMotions(editor.getSnapshot().nodes[pipeBodyNode.id])[2]).toMatchObject({
+      kind: "uv-motion",
+      preset: "stripes",
+      trigger: { kind: "click", targetNodeId: "plain-box" }
+    }));
+    expect((getNodeMotions(editor.getSnapshot().nodes[pipeBodyNode.id])[2] as { materialSlotKey?: string }).materialSlotKey).toBeUndefined();
+
+    fireEvent.click(ui.getByRole("button", { name: labels.enterPresentation, exact: true }));
+    await waitFor(() => expect(runtime.isPresentationMode?.()).toBe(true));
+
+    // On enter: ColdPipe (Card 0) + HotPipe (Card 1) run in parallel while Flange stays static.
+    await waitFor(() => expect(findUvOverlays(pipeBodyNode.id)).toHaveLength(1));
+    await waitFor(() => expect(((currentPipeMesh.material as MeshStandardMaterial[])[2])?.map).not.toBe(hotMap));
+    expect((currentPipeMesh.material as MeshStandardMaterial[])[0]!.map).toBe(flangeMap);
+    expect(flangeMap.offset.x).toBe(0.2);
+    const presHotMap = (currentPipeMesh.material as MeshStandardMaterial[])[2]!.map!;
+    await waitFor(() => expect(presHotMap.offset.x).not.toBeCloseTo(0.15, 4));
+    expect(hotMap.offset.x).toBe(0.15);
+
+    // Trigger Card 2 (All meshes) -> takes over conflicting scopes (evicts ColdPipe overlay & restores HotPipe material).
+    expect(runtime.triggerPresentationNode?.(pipeBodyNode.id, 2)).toBe(true);
+    await waitFor(() => {
+      const overlays = findUvOverlays(pipeBodyNode.id);
+      expect(overlays).toHaveLength(1);
+      expect(Array.isArray(overlays[0]!.material)).toBe(false);
+    });
+    expect(currentPipeMesh.material).toEqual([flangeMat, coldMat, hotMat]);
+
+    // Trigger Card 0 (ColdPipe) -> takes over conflicting All-meshes overlay with scoped ColdPipe overlay.
+    expect(runtime.triggerPresentationNode?.(pipeBodyNode.id, 0)).toBe(true);
+    await waitFor(() => {
+      const overlays = findUvOverlays(pipeBodyNode.id);
+      expect(overlays).toHaveLength(1);
+      expect(Array.isArray(overlays[0]!.material)).toBe(true);
+      const mats = overlays[0]!.material as Material[];
+      expect(mats[0]!.visible).toBe(false);
+      expect(mats[1]!.visible).toBe(true);
+      expect(mats[2]!.visible).toBe(false);
+    });
+
+    // Exit presentation mode -> restores clean edit materials & 0 overlays.
+    fireEvent.click(ui.getByRole("button", { name: labels.exitPresentation, exact: true }));
+    await waitFor(() => expect(runtime.isPresentationMode?.()).toBe(false));
+    expect(findUvOverlays()).toHaveLength(0);
+    expect(currentPipeMesh.material).toEqual([flangeMat, coldMat, hotMat]);
+
+    // Re-open Motion tab if the inspector remounted after exiting presentation mode.
+    await waitFor(() => expect(ui.getByRole("complementary", { name: labels.inspector, exact: true })).toBeTruthy());
+    fireEvent.click(await getInspector().findByRole("tab", { name: labels.tab, exact: true }));
+    await getInspector().findByRole("tabpanel", { name: labels.tab, exact: true });
+
+    // 5. Reimport GLB dropping HotPipe -> preserves saved selection, shows bilingual inline & Problems diagnostics, safe skip, .ek3d round-trip, and recovery!
+    assetVersion = 2;
+    const brokenRemap = planGlbImportRemap({
+      ownerObjectId: "dual-pipe",
+      currentTargets: Object.values(editor.getSnapshot().nodes).filter(
+        (node): node is SceneImportedGlbNode => node.kind === "imported" && node.ownerObjectId === "dual-pipe"
+      ),
+      replacementManifest: missingHotManifest
+    });
+    act(() => {
+      expect(editor.dispatch({
+        type: "reimport-glb",
+        ownerObjectId: "dual-pipe",
+        assetId: "dual-pipe-asset",
+        manifest: missingHotManifest,
+        remap: brokenRemap
+      }).ok).toBe(true);
+    });
+
+    // Card 1 retains saved hotSlotKey, displays localized inline warning, disables Card 1 Preview while Card 0 stays enabled.
+    await waitFor(() => expect(cards()[1]!.textContent).toContain(labels.slotUnresolvedInline));
+    expect((getNodeMotions(editor.getSnapshot().nodes[pipeBodyNode.id])[1] as { materialSlotKey?: string }).materialSlotKey).toBe(hotSlotKey);
+    expect(card1().getByRole("combobox", { name: labels.uvMaterialSlot, exact: true }).textContent).toContain(hotSlotKey);
+    expect((card1().getByRole("button", { name: labels.preview, exact: true }) as HTMLButtonElement).disabled).toBe(true);
+    expect((card0().getByRole("button", { name: labels.preview, exact: true }) as HTMLButtonElement).disabled).toBe(false);
+
+    // Problems drawer displays localized unresolved slot diagnostic.
+    fireEvent.click(ui.getByRole("button", { name: labels.problemsDrawer, exact: true }));
+    const problemsDrawer = await ui.findByRole("region", { name: labels.problemsDrawer, exact: true });
+    await waitFor(() => expect(problemsDrawer.textContent).toContain(labels.slotUnresolvedProblemTitle));
+
+    // .ek3d package export/import round-trip preserves saved unresolved materialSlotKey without runtime leakage.
+    const serialized = editor.serialize();
+    expect(JSON.stringify(serialized)).not.toContain("runtimeMotionEffect");
+    const packageSource = new Uint8Array([103, 108, 84, 70]);
+    const packager = createEditor();
+    packager.restore(serialized);
+    packager.registerAsset({ id: "dual-pipe-asset", kind: "glb", source: packageSource, metadata: editor.getSnapshot().assets["dual-pipe-asset"]?.metadata });
+    packager.registerAsset({ id: "plain-box-asset", kind: "glb", source: packageSource });
+    const exported = packager.exportProject();
+    expect(exported.ok).toBe(true);
+    const reopened = createEditor();
+    expect(reopened.importProject(exported.packageBytes!).ok).toBe(true);
+    expect(getNodeMotions(reopened.getSnapshot().nodes[pipeBodyNode.id])).toHaveLength(3);
+    expect((getNodeMotions(reopened.getSnapshot().nodes[pipeBodyNode.id])[1] as { materialSlotKey?: string }).materialSlotKey).toBe(hotSlotKey);
+    packager.dispose();
+    reopened.dispose();
+
+    // Presentation safely skips unresolved Card 1 while Card 0 still flows on ColdPipe.
+    fireEvent.click(ui.getByRole("button", { name: labels.enterPresentation, exact: true }));
+    await waitFor(() => expect(runtime.isPresentationMode?.()).toBe(true));
+    await waitFor(() => expect(findUvOverlays(pipeBodyNode.id)).toHaveLength(1));
+    expect(runtime.triggerPresentationNode?.(pipeBodyNode.id, 1)).toBe(false);
+    fireEvent.click(ui.getByRole("button", { name: labels.exitPresentation, exact: true }));
+    await waitFor(() => expect(runtime.isPresentationMode?.()).toBe(false));
+    await waitFor(() => expect(ui.getByRole("complementary", { name: labels.inspector, exact: true })).toBeTruthy());
+    fireEvent.click(await getInspector().findByRole("tab", { name: labels.tab, exact: true }));
+    await getInspector().findByRole("tabpanel", { name: labels.tab, exact: true });
+
+    // Repair asset restoring HotPipe -> warning clears & Card 1 Preview recovers!
+    assetVersion = 3;
+    const repairRemap = planGlbImportRemap({
+      ownerObjectId: "dual-pipe",
+      currentTargets: Object.values(editor.getSnapshot().nodes).filter(
+        (node): node is SceneImportedGlbNode => node.kind === "imported" && node.ownerObjectId === "dual-pipe"
+      ),
+      replacementManifest: threeSlotManifest
+    });
+    act(() => {
+      expect(editor.dispatch({
+        type: "reimport-glb",
+        ownerObjectId: "dual-pipe",
+        assetId: "dual-pipe-asset",
+        manifest: threeSlotManifest,
+        remap: repairRemap
+      }).ok).toBe(true);
+    });
+
+    await waitFor(() => expect(cards()[1]!.textContent).not.toContain(labels.slotUnresolvedInline));
+    await waitFor(() => expect((card1().getByRole("button", { name: labels.preview, exact: true }) as HTMLButtonElement).disabled).toBe(false));
+    if (!ui.queryByRole("region", { name: labels.problemsDrawer, exact: true })) {
+      fireEvent.click(ui.getByRole("button", { name: labels.problemsDrawer, exact: true }));
+    }
+    const repairedProblemsDrawer = await ui.findByRole("region", { name: labels.problemsDrawer, exact: true });
+    await waitFor(() => expect(repairedProblemsDrawer.textContent).not.toContain(labels.slotUnresolvedProblemTitle));
+  } finally {
+    view.unmount();
+    editor.dispose();
+    flangeMat.dispose();
+    coldMat.dispose();
+    hotMat.dispose();
+    plainMat.dispose();
+    flangeMap.dispose();
+    hotMap.dispose();
     host.remove();
   }
 }

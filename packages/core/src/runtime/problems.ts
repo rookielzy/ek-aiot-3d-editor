@@ -597,28 +597,45 @@ const UV_UNSUPPORTED_PROBLEM_SPECS = {
     path: "motionUv.missingTexture",
     title: "UV motion requires a target texture",
     detailTemplate: "UV motion on node {nodeId} was skipped because no mesh has a valid texture in {textureSlotLabel}. Assign a texture or switch to Built-in pattern preset."
+  },
+  "material-slot-unresolved": {
+    code: "motion-uv-material-slot-unresolved",
+    path: "motionUv.materialSlotUnresolved",
+    title: "UV motion material slot is unresolved",
+    detailTemplate: "UV motion on node {nodeId} references material slot {materialSlotKey}, which could not be resolved in the current asset."
   }
 } as const;
+
+export interface MotionUvUnsupportedProblemOptions {
+  assetId?: string;
+  target?: Problem["target"];
+  textureSlot?: NodeMotionUvTextureSlot;
+  materialSlotKey?: string;
+}
 
 export function createMotionUvUnsupportedProblem(
   nodeId: string,
   objectId: string | undefined,
   motionIndex: number,
-  reason: "no-mesh" | "missing-uv" | "missing-texture",
-  assetId?: string,
-  explicitTarget?: Problem["target"],
-  textureSlot?: NodeMotionUvTextureSlot
+  reason: "no-mesh" | "missing-uv" | "missing-texture" | "material-slot-unresolved",
+  options: MotionUvUnsupportedProblemOptions = {}
 ): Problem {
+  const { assetId, target: explicitTarget, textureSlot, materialSlotKey } = options;
   const resolvedSlot = textureSlot ?? "map";
+  const resolvedMaterialSlotKey = materialSlotKey ?? "(unknown)";
   const spec = UV_UNSUPPORTED_PROBLEM_SPECS[reason];
   const detailPath = reason === "missing-texture" ? `${spec.path}.${resolvedSlot}` : spec.path;
-  const detailFallback = spec.detailTemplate.replace("{textureSlotLabel}", UV_TEXTURE_SLOT_LABELS[resolvedSlot]);
-  const detail = detailFallback.replace("{nodeId}", nodeId);
+  const detailFallback = spec.detailTemplate
+    .replace("{textureSlotLabel}", UV_TEXTURE_SLOT_LABELS[resolvedSlot]);
+  const detail = detailFallback
+    .replace("{nodeId}", nodeId)
+    .replace("{materialSlotKey}", resolvedMaterialSlotKey);
   const descriptorValues = {
     nodeId,
     motionIndex,
     reason,
-    ...(reason === "missing-texture" ? { textureSlot: resolvedSlot } : {})
+    ...(reason === "missing-texture" ? { textureSlot: resolvedSlot } : {}),
+    ...(reason === "material-slot-unresolved" ? { materialSlotKey: resolvedMaterialSlotKey } : {})
   };
   return {
     id: `motion-uv-unsupported:${nodeId}:${motionIndex}`,

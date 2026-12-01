@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { BoxGeometry, ClampToEdgeWrapping, Color, Group, Mesh, MeshBasicMaterial, MeshStandardMaterial, Points, RepeatWrapping, Texture, Vector3 } from "three";
 import { GLTFLoader } from "three/examples/jsm/loaders/GLTFLoader.js";
-import { AssetResolverBridge, attachGlbImportManifestMetadata, buildDataConfigProblems, buildNodeMotionFields, buildSaveDataConnectionCommand, buildSaveDataObjectBindingCommand, buildSaveDataQueryCommand, buildWorkbenchModel, computeExplodePartOffset, computePathMotionLength, createDefaultDataQueryUpdatePolicy, createDefaultParticleMotion, createDefaultUvMotion, createEditor, createGlbImportManifest, createNodeClipboardPayload, createNodeMotionForNode, DEFAULT_CAMERA_TRANSITION_MOTION, DEFAULT_DATA_MAPPING_MOTION, DEFAULT_EXPLODE_MOTION, DEFAULT_FLOW_INDICATOR_MOTION, DEFAULT_FOLLOW_MOTION, DEFAULT_GLB_CLIP_MOTION, DEFAULT_LOOK_AT_MOTION, DEFAULT_PARTICLE_MOTION, DEFAULT_PATH_MOTION, DEFAULT_SCALE_MOTION, DEFAULT_SCAN_LIGHT_MOTION, DEFAULT_UV_MOTION, evaluateExplodeFrame, evaluateFlowIndicatorPhaseDelta, evaluateGlbClipFrame, evaluateNodeMotionDataCondition, evaluateNodeMotionDataMapping, evaluateNodeMotionFlowColorMapping, evaluatePathMotionSample, evaluateScanLightBandCenter, evaluateUvMotionPhaseDelta, getGlbAnimationClipsFromSnapshot, getNodeMotionPropertyChannel, getNodeMotionPropertyChannels, getNodeMotions, getTimelineActionNodeMotionCandidates, isCameraTransitionMotion, isNodeMotionCameraViewResolved, isNodeMotionClipMissing, isNodeMotionClipResolvedInSnapshot, isNodeMotionExplodePartResolved, isNodeMotionFlowMissing, isNodeMotionFollowTargetResolved, isNodeMotionTargetMissing, isNodeMotionTriggerTargetMissing, isUvMotion, NODE_MOTION_DATA_MAPPING_PROPERTIES, NODE_MOTION_DATA_OPERATORS, NODE_MOTION_EASINGS, NODE_MOTION_EXPLODE_ACTIONS, NODE_MOTION_FLOW_DIRECTIONS, NODE_MOTION_FLOW_SHAPES, NODE_MOTION_FOLLOW_AXES, NODE_MOTION_KINDS, NODE_MOTION_LOOK_AT_AXES, NODE_MOTION_PARTICLE_ACTIONS, NODE_MOTION_PARTICLE_MAX_COUNT, NODE_MOTION_PARTICLE_PRESETS, NODE_MOTION_PATH_FORWARD_AXES, NODE_MOTION_PATH_TIMING_MODES, NODE_MOTION_SCALE_ORIGINS, NODE_MOTION_SCAN_DIRECTIONS, NODE_MOTION_TRIGGER_KINDS, NODE_MOTION_UV_ACTIONS, NODE_MOTION_UV_AXES, NODE_MOTION_UV_DIRECTIONS, NODE_MOTION_UV_PRESETS, NODE_MOTION_UV_SOURCES, NODE_MOTION_UV_TEXTURE_SLOTS, resolveGlbAnimationClip, resolveNodeMotionCameraView, resolveNodeMotionFlowTarget, resolveNodeMotionParticleAction, resolveNodeMotionPathTarget, resolveNodeMotionTrigger, resolveNodeMotionUvAction, resolveNodeMotionUvTextureSlot, resolvePathMotionDurationSeconds, resolveTimelineNodeMotionAction, supportsNodeExplodeMotion, supportsNodeFlowIndicatorMotion, supportsNodeGlbClipMotion, supportsNodeParticleMotion, supportsNodeScaleMotion, supportsNodeScanLightMotion, supportsNodeUvMotion, updateNodeMotionField, validateSceneSnapshot, wrapUvMotionPhase, type CameraTransitionMotion, type DataMappingMotion, type DataRequestExecutor, type DataResponseDescriptor, type Editor, type ExplodeMotion, type FlowColorDataMappingMotion, type FlowIndicatorMotion, type FollowMotion, type GlbClipMotion, type LookAtMotion, type NodeMotion, type NodeMotionDataConditionTrigger, type NodeMotionUvTextureSlot, type ParticleMotion, type PathMotion, type ScaleMotion, type ScanLightMotion, type UvMotion } from "../index";
+import { AssetResolverBridge, attachGlbImportManifestMetadata, buildDataConfigProblems, buildNodeMotionFields, buildSaveDataConnectionCommand, buildSaveDataObjectBindingCommand, buildSaveDataQueryCommand, buildWorkbenchModel, computeExplodePartOffset, computePathMotionLength, createDefaultDataQueryUpdatePolicy, createDefaultParticleMotion, createDefaultUvMotion, createEditor, createGlbImportManifest, createNodeClipboardPayload, createNodeMotionForNode, DEFAULT_CAMERA_TRANSITION_MOTION, DEFAULT_DATA_MAPPING_MOTION, DEFAULT_EXPLODE_MOTION, DEFAULT_FLOW_INDICATOR_MOTION, DEFAULT_FOLLOW_MOTION, DEFAULT_GLB_CLIP_MOTION, DEFAULT_LOOK_AT_MOTION, DEFAULT_PARTICLE_MOTION, DEFAULT_PATH_MOTION, DEFAULT_SCALE_MOTION, DEFAULT_SCAN_LIGHT_MOTION, DEFAULT_UV_MOTION, doNodeMotionPropertyChannelsOverlap, evaluateExplodeFrame, evaluateFlowIndicatorPhaseDelta, evaluateGlbClipFrame, evaluateNodeMotionDataCondition, evaluateNodeMotionDataMapping, evaluateNodeMotionFlowColorMapping, evaluatePathMotionSample, evaluateScanLightBandCenter, evaluateUvMotionPhaseDelta, getGlbAnimationClipsFromSnapshot, getNodeAvailableMaterialSlots, getNodeMotionPropertyChannel, getNodeMotionPropertyChannels, getNodeMotions, getTimelineActionNodeMotionCandidates, isCameraTransitionMotion, isNodeMotionCameraViewResolved, isNodeMotionClipMissing, isNodeMotionClipResolvedInSnapshot, isNodeMotionExplodePartResolved, isNodeMotionFlowMissing, isNodeMotionFollowTargetResolved, isNodeMotionTargetMissing, isNodeMotionTriggerTargetMissing, isNodeMotionUvMaterialSlotMissing, isNodeMotionUvMaterialSlotResolvedInSnapshot, isUvMotion, NODE_MOTION_DATA_MAPPING_PROPERTIES, NODE_MOTION_DATA_OPERATORS, NODE_MOTION_EASINGS, NODE_MOTION_EXPLODE_ACTIONS, NODE_MOTION_FLOW_DIRECTIONS, NODE_MOTION_FLOW_SHAPES, NODE_MOTION_FOLLOW_AXES, NODE_MOTION_KINDS, NODE_MOTION_LOOK_AT_AXES, NODE_MOTION_PARTICLE_ACTIONS, NODE_MOTION_PARTICLE_MAX_COUNT, NODE_MOTION_PARTICLE_PRESETS, NODE_MOTION_PATH_FORWARD_AXES, NODE_MOTION_PATH_TIMING_MODES, NODE_MOTION_SCALE_ORIGINS, NODE_MOTION_SCAN_DIRECTIONS, NODE_MOTION_TRIGGER_KINDS, NODE_MOTION_UV_ACTIONS, NODE_MOTION_UV_AXES, NODE_MOTION_UV_DIRECTIONS, NODE_MOTION_UV_PRESETS, NODE_MOTION_UV_SOURCES, NODE_MOTION_UV_TEXTURE_SLOTS, planGlbImportRemap, resolveGlbAnimationClip, resolveNodeMotionCameraView, resolveNodeMotionFlowTarget, resolveNodeMotionParticleAction, resolveNodeMotionPathTarget, resolveNodeMotionTrigger, resolveNodeMotionUvAction, resolveNodeMotionUvTextureSlot, resolvePathMotionDurationSeconds, resolveTimelineNodeMotionAction, supportsNodeExplodeMotion, supportsNodeFlowIndicatorMotion, supportsNodeGlbClipMotion, supportsNodeParticleMotion, supportsNodeScaleMotion, supportsNodeScanLightMotion, supportsNodeUvMotion, updateNodeMotionField, validateSceneSnapshot, wrapUvMotionPhase, type CameraTransitionMotion, type DataMappingMotion, type DataRequestExecutor, type DataResponseDescriptor, type Editor, type ExplodeMotion, type FlowColorDataMappingMotion, type FlowIndicatorMotion, type FollowMotion, type GlbClipMotion, type LookAtMotion, type NodeMotion, type NodeMotionDataConditionTrigger, type NodeMotionUvTextureSlot, type ParticleMotion, type PathMotion, type ScaleMotion, type ScanLightMotion, type SceneImportedGlbNode, type UvMotion } from "../index";
 
 describe("node motion authoring", () => {
   it("commits, validates, copies, removes, and restores motion through Editor", () => {
@@ -9032,6 +9032,883 @@ describe("uv motions", () => {
       expect(runtime.getNodeMotionPreviewState?.("plain-pipe", 0)).toBe("ready");
       expect(runtime.getProblems().filter((p) => p.code === "motion-uv-texture-missing" && p.objectId === "plain-pipe")).toEqual([]);
       expect(runtime.startNodeMotionPreview?.("plain-pipe", 0)).toBe(true);
+      runtime.stopNodeMotionPreview?.();
+    } finally {
+      editor.dispose();
+    }
+  });
+
+  it("validates, scopes channels, exposes inspector slot options, remaps on copy/paste and GLB reimport, diagnoses unresolved slots, and round-trips .ek3d", () => {
+    const manifest = createGlbImportManifest({
+      gltf: {
+        parser: {
+          json: {
+            nodes: [
+              { name: "MainPipe", mesh: 0 },
+              { name: "AuxPipe", mesh: 1 }
+            ],
+            meshes: [
+              {
+                name: "MainPipeMesh",
+                primitives: [
+                  { attributes: { POSITION: 0, TEXCOORD_0: 1 }, material: 0 },
+                  { attributes: { POSITION: 0, TEXCOORD_0: 1 }, material: 1 }
+                ]
+              },
+              {
+                name: "AuxPipeMesh",
+                primitives: [
+                  { attributes: { POSITION: 0, TEXCOORD_0: 1 }, material: 2 }
+                ]
+              }
+            ],
+            materials: [{ name: "Flange" }, { name: "PipeBody" }, { name: "HotWater" }]
+          }
+        }
+      }
+    });
+
+    const editor = createEditor();
+    try {
+      const dummyGlb = createUvMeshBoxGlb("Pipe", [2, 1, 1]);
+      expect(editor.dispatch({
+        type: "import-glb",
+        objectId: "pipe",
+        name: "Pipe",
+        asset: { id: "pipe-asset", source: dummyGlb, metadata: attachGlbImportManifestMetadata(undefined, manifest) },
+        expandImportedTargets: true
+      }).ok).toBe(true);
+      expect(editor.dispatch({
+        type: "import-glb",
+        objectId: "plain",
+        name: "Plain",
+        asset: { id: "plain-asset", source: dummyGlb }
+      }).ok).toBe(true);
+
+      const snapshot = editor.getSnapshot();
+      const rootSlots = getNodeAvailableMaterialSlots(snapshot, "pipe");
+      expect(rootSlots.map((slot) => slot.label)).toEqual(["Flange", "PipeBody", "HotWater"]);
+
+      const mainPipeNode = Object.values(snapshot.nodes).find(
+        (node): node is SceneImportedGlbNode => node.kind === "imported" && node.name === "MainPipe"
+      )!;
+      const auxPipeNode = Object.values(snapshot.nodes).find(
+        (node): node is SceneImportedGlbNode => node.kind === "imported" && node.name === "AuxPipe"
+      )!;
+      expect(getNodeAvailableMaterialSlots(snapshot, mainPipeNode.id).map((slot) => slot.label)).toEqual(["Flange", "PipeBody"]);
+      expect(getNodeAvailableMaterialSlots(snapshot, auxPipeNode.id).map((slot) => slot.label)).toEqual(["HotWater"]);
+      expect(getNodeAvailableMaterialSlots(snapshot, "plain")).toEqual([]);
+
+      const flangeSlotKey = rootSlots[0]!.slotKey;
+      const pipeBodySlotKey = rootSlots[1]!.slotKey;
+      const hotWaterSlotKey = rootSlots[2]!.slotKey;
+
+      // Channel identity & overlap semantics
+      const allMeshesUv: UvMotion = { ...createDefaultUvMotion("preset"), id: "uv-all" };
+      const bodyUv: UvMotion = { ...createDefaultUvMotion("preset"), id: "uv-body", materialSlotKey: pipeBodySlotKey };
+      const flangeUv: UvMotion = { ...createDefaultUvMotion("texture"), id: "uv-flange", materialSlotKey: flangeSlotKey };
+
+      expect(getNodeMotionPropertyChannel(allMeshesUv)).toBe("uv-motion");
+      expect(getNodeMotionPropertyChannel(bodyUv)).toBe(`uv-motion:${pipeBodySlotKey}`);
+      expect(getNodeMotionPropertyChannel(flangeUv)).toBe(`uv-motion:${flangeSlotKey}`);
+
+      expect(doNodeMotionPropertyChannelsOverlap("uv-motion", "uv-motion")).toBe(true);
+      expect(doNodeMotionPropertyChannelsOverlap(`uv-motion:${pipeBodySlotKey}`, `uv-motion:${pipeBodySlotKey}`)).toBe(true);
+      expect(doNodeMotionPropertyChannelsOverlap(`uv-motion:${pipeBodySlotKey}`, `uv-motion:${flangeSlotKey}`)).toBe(false);
+      expect(doNodeMotionPropertyChannelsOverlap("uv-motion", `uv-motion:${pipeBodySlotKey}`)).toBe(true);
+      expect(doNodeMotionPropertyChannelsOverlap(`uv-motion:${pipeBodySlotKey}`, "uv-motion")).toBe(true);
+      expect(doNodeMotionPropertyChannelsOverlap(`uv-motion:${pipeBodySlotKey}`, "material.color")).toBe(false);
+
+      // Inspector shows scope field on root and child with slots, hides on plain object without slots
+      const plainFields = buildNodeMotionFields(allMeshesUv, "ready", { snapshot, nodeId: "plain" });
+      expect(plainFields.map((field) => field.id)).not.toContain("motion.uvMaterialSlot");
+
+      const rootFields = buildNodeMotionFields(allMeshesUv, "ready", { snapshot, nodeId: "pipe" });
+      const rootSlotField = rootFields.find((field) => field.id === "motion.uvMaterialSlot");
+      expect(rootSlotField?.value).toBe("");
+      expect(rootSlotField?.options?.map((o) => o.value)).toEqual(["", flangeSlotKey, pipeBodySlotKey, hotWaterSlotKey]);
+      expect(rootSlotField?.options?.[0]?.label).toBe("All meshes");
+
+      const childFields = buildNodeMotionFields(allMeshesUv, "ready", { snapshot, nodeId: mainPipeNode.id });
+      const childSlotField = childFields.find((field) => field.id === "motion.uvMaterialSlot");
+      expect(childSlotField?.options?.map((o) => o.value)).toEqual(["", flangeSlotKey, pipeBodySlotKey]);
+
+      // Duplicate material names on sibling primitives of the same mesh get unique disambiguated option labels
+      const duplicateLabelManifest = createGlbImportManifest({
+        gltf: {
+          parser: {
+            json: {
+              nodes: [{ name: "SplitWall", mesh: 0 }],
+              meshes: [{
+                name: "SplitWallMesh",
+                primitives: [
+                  { attributes: { POSITION: 0, TEXCOORD_0: 1 }, material: 0 },
+                  { attributes: { POSITION: 0, TEXCOORD_0: 1 }, material: 0 }
+                ]
+              }],
+              materials: [{ name: "SharedWall" }]
+            }
+          }
+        }
+      });
+      expect(editor.dispatch({
+        type: "import-glb",
+        objectId: "dup-wall",
+        name: "DupWall",
+        asset: { id: "dup-wall-asset", source: createUvMeshBoxGlb("SplitWall", [2, 1, 1]), metadata: attachGlbImportManifestMetadata(undefined, duplicateLabelManifest) },
+        expandImportedTargets: true
+      }).ok).toBe(true);
+      const dupSlotOptions = buildNodeMotionFields(allMeshesUv, "ready", { snapshot: editor.getSnapshot(), nodeId: "dup-wall" })
+        .find((field) => field.id === "motion.uvMaterialSlot")?.options ?? [];
+      expect(dupSlotOptions).toHaveLength(3);
+      expect(new Set(dupSlotOptions.map((option) => option.label)).size).toBe(3);
+      expect(dupSlotOptions[1]!.label).toContain("#1");
+      expect(dupSlotOptions[2]!.label).toContain("#2");
+
+      // Updating scope sets/clears materialSlotKey and preserves it when switching preset <-> texture
+      const scoped = updateNodeMotionField(allMeshesUv, "motion.uvMaterialSlot", pipeBodySlotKey, { snapshot, nodeId: "pipe" }) as UvMotion;
+      expect(scoped.materialSlotKey).toBe(pipeBodySlotKey);
+      const switchedTexture = updateNodeMotionField(scoped, "motion.uvSource", "texture", { snapshot, nodeId: "pipe" }) as UvMotion;
+      expect(switchedTexture.materialSlotKey).toBe(pipeBodySlotKey);
+      const cleared = updateNodeMotionField(switchedTexture, "motion.uvMaterialSlot", "", { snapshot, nodeId: "pipe" }) as UvMotion;
+      expect(cleared.materialSlotKey).toBeUndefined();
+
+      // Validation rejects empty/whitespace/non-string materialSlotKey
+      for (const bad of [
+        { ...bodyUv, materialSlotKey: "" },
+        { ...bodyUv, materialSlotKey: "   " },
+        { ...bodyUv, materialSlotKey: 123 }
+      ]) {
+        expect(editor.dispatch({ type: "set-node-motions", nodeId: "pipe", motions: [bad as NodeMotion] }).ok).toBe(false);
+      }
+
+      // Commit scoped UV motions on root and child; undo/redo & .ek3d round-trip
+      expect(editor.dispatch({ type: "set-node-motions", nodeId: "pipe", motions: [bodyUv, flangeUv] }).ok).toBe(true);
+      expect(editor.dispatch({ type: "set-node-motions", nodeId: mainPipeNode.id, motions: [bodyUv] }).ok).toBe(true);
+      expect(validateSceneSnapshot(editor.getSnapshot()).ok).toBe(true);
+      expect(isNodeMotionUvMaterialSlotResolvedInSnapshot(editor.getSnapshot(), "pipe", bodyUv)).toBe(true);
+      expect(isNodeMotionUvMaterialSlotResolvedInSnapshot(editor.getSnapshot(), auxPipeNode.id, bodyUv)).toBe(false);
+
+      expect(editor.undo().ok).toBe(true);
+      expect(getNodeMotions(editor.getSnapshot().nodes[mainPipeNode.id])).toEqual([]);
+      expect(editor.redo().ok).toBe(true);
+      expect(getNodeMotions(editor.getSnapshot().nodes[mainPipeNode.id])).toEqual([bodyUv]);
+
+      // Copy & paste remaps materialSlotKey owner prefix to pasted copy on both root and child
+      const clipboard = createNodeClipboardPayload(editor.getSnapshot(), ["pipe"]);
+      expect(editor.dispatch({ type: "paste-objects", payload: clipboard, objectIdMap: { pipe: "pipe-copy" } }).ok).toBe(true);
+      const pastedRootMotions = getNodeMotions(editor.getSnapshot().nodes["pipe-copy"]) as UvMotion[];
+      expect(pastedRootMotions).toHaveLength(2);
+      expect(pastedRootMotions[0]!.materialSlotKey).toBe(pipeBodySlotKey.replace("glb:pipe/", "glb:pipe-copy/"));
+      expect(pastedRootMotions[1]!.materialSlotKey).toBe(flangeSlotKey.replace("glb:pipe/", "glb:pipe-copy/"));
+      expect(isNodeMotionUvMaterialSlotResolvedInSnapshot(editor.getSnapshot(), "pipe-copy", pastedRootMotions[0]!)).toBe(true);
+      const pastedChild = Object.values(editor.getSnapshot().nodes).find(
+        (node): node is SceneImportedGlbNode => node.kind === "imported" && node.ownerObjectId === "pipe-copy" && node.name === "MainPipe"
+      )!;
+      expect((getNodeMotions(pastedChild)[0] as UvMotion).materialSlotKey).toBe(pipeBodySlotKey.replace("glb:pipe/", "glb:pipe-copy/"));
+
+      // GLB reimport remaps materialSlotKey when primitive path changes
+      const renamedManifest = {
+        ...manifest,
+        meshes: [
+          {
+            ...manifest.meshes[0]!,
+            primitives: [
+              manifest.meshes[0]!.primitives[0]!,
+              { ...manifest.meshes[0]!.primitives[1]!, path: "meshes/pipe-body/primitives/1" }
+            ]
+          },
+          manifest.meshes[1]!
+        ]
+      };
+      const renameRemap = planGlbImportRemap({
+        ownerObjectId: "pipe",
+        currentTargets: Object.values(editor.getSnapshot().nodes).filter(
+          (node): node is SceneImportedGlbNode => node.kind === "imported" && node.ownerObjectId === "pipe"
+        ),
+        replacementManifest: renamedManifest
+      });
+      expect(editor.dispatch({
+        type: "reimport-glb",
+        ownerObjectId: "pipe",
+        assetId: "pipe-asset",
+        manifest: renamedManifest,
+        remap: renameRemap
+      }).ok).toBe(true);
+
+      const remappedSlotKey = "glb:pipe/slot:meshes/pipe-body/primitives/1:material-1";
+      expect((getNodeMotions(editor.getSnapshot().nodes.pipe)[0] as UvMotion).materialSlotKey).toBe(remappedSlotKey);
+      expect((getNodeMotions(editor.getSnapshot().nodes[mainPipeNode.id])[0] as UvMotion).materialSlotKey).toBe(remappedSlotKey);
+      expect(isNodeMotionUvMaterialSlotResolvedInSnapshot(editor.getSnapshot(), "pipe", getNodeMotions(editor.getSnapshot().nodes.pipe)[0] as UvMotion)).toBe(true);
+
+      // GLB reimport where slot disappears preserves saved materialSlotKey, retains option in Inspector, and emits unresolved problem
+      const brokenManifest = createGlbImportManifest({
+        gltf: {
+          parser: {
+            json: {
+              nodes: [{ name: "MainPipe", mesh: 0 }],
+              meshes: [{
+                name: "MainPipeMesh",
+                primitives: [{ attributes: { POSITION: 0, TEXCOORD_0: 1 }, material: 0 }]
+              }],
+              materials: [{ name: "Flange" }]
+            }
+          }
+        }
+      });
+      const brokenRemap = planGlbImportRemap({
+        ownerObjectId: "pipe",
+        currentTargets: Object.values(editor.getSnapshot().nodes).filter(
+          (node): node is SceneImportedGlbNode => node.kind === "imported" && node.ownerObjectId === "pipe"
+        ),
+        replacementManifest: brokenManifest
+      });
+      expect(editor.dispatch({
+        type: "reimport-glb",
+        ownerObjectId: "pipe",
+        assetId: "pipe-asset",
+        manifest: brokenManifest,
+        remap: brokenRemap
+      }).ok).toBe(true);
+
+      const brokenSnapshot = editor.getSnapshot();
+      const brokenMotion = getNodeMotions(brokenSnapshot.nodes.pipe)[0] as UvMotion;
+      expect(brokenMotion.materialSlotKey).toBe(remappedSlotKey);
+      expect(isNodeMotionUvMaterialSlotResolvedInSnapshot(brokenSnapshot, "pipe", brokenMotion)).toBe(false);
+      expect(isNodeMotionUvMaterialSlotMissing(brokenSnapshot, "pipe", brokenMotion)).toBe(true);
+
+      const brokenSlotField = buildNodeMotionFields(brokenMotion, "material-slot-unresolved", {
+        snapshot: brokenSnapshot,
+        nodeId: "pipe"
+      }).find((field) => field.id === "motion.uvMaterialSlot");
+      expect(brokenSlotField?.value).toBe(remappedSlotKey);
+      expect(brokenSlotField?.options?.some((o) => o.value === remappedSlotKey)).toBe(true);
+
+      const brokenWorkbench = buildWorkbenchModel(brokenSnapshot);
+      expect(brokenWorkbench.problems.items.some(
+        (problem) => problem.code === "motion-uv-material-slot-unresolved" && problem.objectId === "pipe"
+      )).toBe(true);
+
+      // .ek3d round-trip preserves saved materialSlotKey cleanly (even while unresolved)
+      const exported = editor.exportProject();
+      expect(exported.ok).toBe(true);
+      const reopened = createEditor();
+      try {
+        expect(reopened.importProject(exported.packageBytes!).ok).toBe(true);
+        expect((getNodeMotions(reopened.getSnapshot().nodes.pipe)[0] as UvMotion).materialSlotKey).toBe(remappedSlotKey);
+      } finally {
+        reopened.dispose();
+      }
+
+      // Reimporting repaired asset restores the slot and clears the unresolved problem!
+      const repairRemap = planGlbImportRemap({
+        ownerObjectId: "pipe",
+        currentTargets: Object.values(editor.getSnapshot().nodes).filter(
+          (node): node is SceneImportedGlbNode => node.kind === "imported" && node.ownerObjectId === "pipe"
+        ),
+        replacementManifest: renamedManifest
+      });
+      expect(editor.dispatch({
+        type: "reimport-glb",
+        ownerObjectId: "pipe",
+        assetId: "pipe-asset",
+        manifest: renamedManifest,
+        remap: repairRemap
+      }).ok).toBe(true);
+
+      const repairedSnapshot = editor.getSnapshot();
+      const repairedMotion = getNodeMotions(repairedSnapshot.nodes.pipe)[0] as UvMotion;
+      expect(repairedMotion.materialSlotKey).toBe(remappedSlotKey);
+      expect(isNodeMotionUvMaterialSlotResolvedInSnapshot(repairedSnapshot, "pipe", repairedMotion)).toBe(true);
+      expect(isNodeMotionUvMaterialSlotMissing(repairedSnapshot, "pipe", repairedMotion)).toBe(false);
+      expect(buildWorkbenchModel(repairedSnapshot).problems.items.filter(
+        (problem) => problem.code === "motion-uv-material-slot-unresolved" && problem.objectId === "pipe"
+      )).toEqual([]);
+    } finally {
+      editor.dispose();
+    }
+  });
+
+  it("scopes preset overlays and node-texture UV scrolling to a single material slot on multi-material and multi-primitive meshes without affecting flange slots", async () => {
+    const img = { width: 16, height: 16 } as unknown as HTMLImageElement;
+    const flangeTex = new Texture(img);
+    flangeTex.wrapS = ClampToEdgeWrapping;
+    flangeTex.wrapT = ClampToEdgeWrapping;
+    flangeTex.repeat.set(1, 1);
+    flangeTex.offset.set(0.2, 0.3);
+
+    const bodyTex = new Texture(img);
+    bodyTex.wrapS = ClampToEdgeWrapping;
+    bodyTex.wrapT = ClampToEdgeWrapping;
+    bodyTex.repeat.set(2, 1);
+    bodyTex.offset.set(0.1, 0.0);
+
+    const flangeMat = new MeshStandardMaterial({ color: "#64748b", map: flangeTex });
+    const bodyMat = new MeshStandardMaterial({ color: "#94a3b8", map: bodyTex });
+    const texturelessFlangeMat = new MeshStandardMaterial({ color: "#475569" });
+    const mergedMesh = new Mesh(new BoxGeometry(3, 1, 1), [flangeMat, bodyMat]);
+    mergedMesh.name = "MergedPipeMesh";
+
+    const splitFlangeMat = new MeshStandardMaterial({ color: "#64748b", map: flangeTex });
+    const splitBodyMat = new MeshStandardMaterial({ color: "#94a3b8", map: bodyTex });
+    const splitFlangeMesh = new Mesh(new BoxGeometry(0.4, 1.2, 1.2), splitFlangeMat);
+    splitFlangeMesh.name = "FlangePrim";
+    const splitBodyMesh = new Mesh(new BoxGeometry(2.6, 0.8, 0.8), splitBodyMat);
+    splitBodyMesh.name = "BodyPrim";
+
+    const texturelessCheckMesh = new Mesh(new BoxGeometry(2, 1, 1), [texturelessFlangeMat, bodyMat]);
+    texturelessCheckMesh.name = "TexCheckMesh";
+
+    const twoSlotManifest = createGlbImportManifest({
+      gltf: {
+        parser: {
+          json: {
+            nodes: [{ name: "PipeNode", mesh: 0 }],
+            meshes: [{
+              name: "PipeMesh",
+              primitives: [
+                { attributes: { POSITION: 0, TEXCOORD_0: 1 }, material: 0 },
+                { attributes: { POSITION: 0, TEXCOORD_0: 1 }, material: 1 }
+              ]
+            }],
+            materials: [{ name: "Flange" }, { name: "PipeBody" }]
+          }
+        }
+      }
+    });
+
+    const editor = createEditor();
+    const frames = new Map<number, FrameRequestCallback>();
+    let handle = 0;
+    const runFrame = (ts: number) => {
+      for (const [id, cb] of [...frames]) {
+        frames.delete(id);
+        cb(ts);
+      }
+    };
+    try {
+      expect(editor.dispatch({
+        type: "import-glb",
+        objectId: "merged-pipe",
+        name: "MergedPipe",
+        asset: { id: "merged-asset", metadata: attachGlbImportManifestMetadata(undefined, twoSlotManifest) },
+        expandImportedTargets: true
+      }).ok).toBe(true);
+      expect(editor.dispatch({
+        type: "import-glb",
+        objectId: "split-pipe",
+        name: "SplitPipe",
+        asset: { id: "split-asset", metadata: attachGlbImportManifestMetadata(undefined, twoSlotManifest) },
+        expandImportedTargets: true
+      }).ok).toBe(true);
+      expect(editor.dispatch({
+        type: "import-glb",
+        objectId: "tex-check",
+        name: "TexCheck",
+        asset: { id: "tex-check-asset", metadata: attachGlbImportManifestMetadata(undefined, twoSlotManifest) },
+        expandImportedTargets: true
+      }).ok).toBe(true);
+
+      const mergedSlots = getNodeAvailableMaterialSlots(editor.getSnapshot(), "merged-pipe");
+      const mergedBodySlotKey = mergedSlots.find((slot) => slot.label === "PipeBody")!.slotKey;
+      const splitSlots = getNodeAvailableMaterialSlots(editor.getSnapshot(), "split-pipe");
+      const splitBodySlotKey = splitSlots.find((slot) => slot.label === "PipeBody")!.slotKey;
+      const texCheckSlots = getNodeAvailableMaterialSlots(editor.getSnapshot(), "tex-check");
+      const texCheckFlangeSlotKey = texCheckSlots.find((slot) => slot.label === "Flange")!.slotKey;
+
+      expect(editor.dispatch({
+        type: "set-node-motions",
+        nodeId: "merged-pipe",
+        motions: [
+          { ...createDefaultUvMotion("preset"), id: "uv-merged-preset", materialSlotKey: mergedBodySlotKey, preset: "arrows", color: "#38bdf8", speed: 1 },
+          { ...createDefaultUvMotion("texture"), id: "uv-merged-tex", materialSlotKey: mergedBodySlotKey, textureSlot: "map", axis: "u", direction: "forward", speed: 1, repeatAlong: 1.5, repeatAcross: 2 }
+        ]
+      }).ok).toBe(true);
+      expect(editor.dispatch({
+        type: "set-node-motions",
+        nodeId: "split-pipe",
+        motions: [
+          { ...createDefaultUvMotion("preset"), id: "uv-split-preset", materialSlotKey: splitBodySlotKey, preset: "water", speed: 1 },
+          { ...createDefaultUvMotion("texture"), id: "uv-split-tex", materialSlotKey: splitBodySlotKey, textureSlot: "map", speed: 1 }
+        ]
+      }).ok).toBe(true);
+      expect(editor.dispatch({
+        type: "set-node-motions",
+        nodeId: "tex-check",
+        motions: [
+          { ...createDefaultUvMotion("texture"), id: "uv-flange-missing-tex", materialSlotKey: texCheckFlangeSlotKey, textureSlot: "map" }
+        ]
+      }).ok).toBe(true);
+
+      const runtime = editor.mountRuntime({
+        container: document.createElement("div"),
+        resolver: new AssetResolverBridge((asset) => ({ uri: `/${asset.id}.glb` })),
+        loader: {
+          load: async (asset) => {
+            const root = new Group();
+            if (asset.uri === "/merged-asset.glb") {
+              root.add(mergedMesh);
+            } else if (asset.uri === "/split-asset.glb") {
+              const meshGroup = new Group();
+              meshGroup.name = "PipeNode";
+              meshGroup.add(splitFlangeMesh, splitBodyMesh);
+              root.add(meshGroup);
+            } else {
+              root.add(texturelessCheckMesh);
+            }
+            return root;
+          }
+        },
+        rendererFactory: (container) => ({ domElement: container.ownerDocument.createElement("canvas"), setSize() {}, render() {}, dispose() {} }),
+        scheduleFrame: (cb) => {
+          const next = ++handle;
+          frames.set(next, cb);
+          return next;
+        },
+        cancelFrame: (id) => { frames.delete(id); }
+      });
+      await runtime.project();
+
+      // 1. Single multi-material mesh: preset overlay masks Flange (index 0 invisible) and flows ONLY PipeBody (index 1 visible ShaderMaterial)
+      expect(editor.dispatch({ type: "select-node", nodeId: "merged-pipe" }).ok).toBe(true);
+      await runtime.project();
+      expect(runtime.getNodeMotionPreviewState?.("merged-pipe", 0)).toBe("ready");
+      expect(runtime.startNodeMotionPreview?.("merged-pipe", 0)).toBe(true);
+      const mergedOverlays: Mesh[] = [];
+      runtime.scene.traverse((obj) => {
+        if ((obj as Mesh).isMesh && obj.userData.runtimeMotionEffect === "uv-motion") {
+          mergedOverlays.push(obj as Mesh);
+        }
+      });
+      expect(mergedOverlays).toHaveLength(1);
+      expect(mergedOverlays[0]!.geometry).toBe(mergedMesh.geometry);
+      expect(Array.isArray(mergedOverlays[0]!.material)).toBe(true);
+      const overlayMats = mergedOverlays[0]!.material as MeshBasicMaterial[];
+      expect(overlayMats).toHaveLength(2);
+      expect(overlayMats[0]!.visible).toBe(false);
+      expect(overlayMats[1]!.visible).toBe(true);
+      expect((overlayMats[1] as unknown as { uniforms?: Record<string, { value: unknown }> }).uniforms?.uPhase).toBeDefined();
+      runFrame(0);
+      runFrame(250);
+      expect((overlayMats[1] as unknown as { uniforms: { uPhase: { value: number } } }).uniforms.uPhase.value).toBeCloseTo(0.25, 5);
+      runtime.stopNodeMotionPreview?.();
+      expect(runtime.scene.getObjectByName("runtime-uv-motion-effects")).toBeUndefined();
+
+      // 2. Single multi-material mesh: node-texture scrolling ONLY clones/scrolls PipeBody (index 1); Flange (index 0) texture stays completely untouched
+      expect(runtime.getNodeMotionPreviewState?.("merged-pipe", 1)).toBe("ready");
+      expect(runtime.startNodeMotionPreview?.("merged-pipe", 1)).toBe(true);
+      const clonedArray = mergedMesh.material as MeshStandardMaterial[];
+      expect(clonedArray[0]!.map).toBe(flangeTex);
+      expect(clonedArray[1]!.map).not.toBe(bodyTex);
+      expect(clonedArray[1]!.map!.source).toBe(bodyTex.source);
+      expect(clonedArray[1]!.map!.wrapS).toBe(RepeatWrapping);
+      expect(clonedArray[1]!.map!.repeat.x).toBeCloseTo(3, 5);
+      expect(clonedArray[1]!.map!.repeat.y).toBeCloseTo(2, 5);
+      runFrame(300);
+      runFrame(550); // phase +0.25 -> wrap(0.1 - 0.25) = 0.85
+      expect(clonedArray[1]!.map!.offset.x).toBeCloseTo(0.85, 5);
+      expect(flangeTex.offset.x).toBe(0.2);
+      expect(flangeTex.offset.y).toBe(0.3);
+      expect(flangeTex.wrapS).toBe(ClampToEdgeWrapping);
+      expect(bodyTex.offset.x).toBe(0.1);
+      runtime.stopNodeMotionPreview?.();
+      expect(mergedMesh.material).toEqual([flangeMat, bodyMat]);
+
+      // 3. Multi-primitive GLB: preset overlay & texture scrolling target ONLY BodyPrim, leaving FlangePrim untouched
+      expect(editor.dispatch({ type: "select-node", nodeId: "split-pipe" }).ok).toBe(true);
+      await runtime.project();
+      expect(runtime.startNodeMotionPreview?.("split-pipe", 0)).toBe(true);
+      const splitOverlays: Mesh[] = [];
+      runtime.scene.traverse((obj) => {
+        if ((obj as Mesh).isMesh && obj.userData.runtimeMotionEffect === "uv-motion") {
+          splitOverlays.push(obj as Mesh);
+        }
+      });
+      expect(splitOverlays).toHaveLength(1);
+      expect(splitOverlays[0]!.geometry).toBe(splitBodyMesh.geometry);
+      runtime.stopNodeMotionPreview?.();
+
+      expect(runtime.startNodeMotionPreview?.("split-pipe", 1)).toBe(true);
+      expect(splitFlangeMesh.material).toBe(splitFlangeMat);
+      expect(splitBodyMesh.material).not.toBe(splitBodyMat);
+      expect((splitBodyMesh.material as MeshStandardMaterial).map).not.toBe(bodyTex);
+      runtime.stopNodeMotionPreview?.();
+      expect(splitBodyMesh.material).toBe(splitBodyMat);
+
+      // 4. Targeting a textureless Flange slot reports texture-missing even though sibling PipeBody slot has a texture
+      expect(runtime.getNodeMotionPreviewState?.("tex-check", 0)).toBe("texture-missing");
+      expect(runtime.getProblems().some((p) => p.code === "motion-uv-texture-missing" && p.objectId === "tex-check")).toBe(true);
+    } finally {
+      editor.dispose();
+    }
+  });
+
+  it("runs independent UV motions on different material slots in parallel during Preview All and presentation, and enforces overlapping scope handoff", async () => {
+    const img = { width: 16, height: 16 } as unknown as HTMLImageElement;
+    const flangeTex = new Texture(img);
+    flangeTex.wrapS = ClampToEdgeWrapping;
+    flangeTex.offset.set(0.05, 0.05);
+    const coldTex = new Texture(img);
+    coldTex.wrapS = ClampToEdgeWrapping;
+    coldTex.offset.set(0.1, 0);
+    const hotTex = new Texture(img);
+    hotTex.wrapS = ClampToEdgeWrapping;
+    hotTex.offset.set(0.2, 0);
+
+    const flangeMat = new MeshStandardMaterial({ color: "#64748b", map: flangeTex });
+    const coldMat = new MeshStandardMaterial({ color: "#0ea5e9", map: coldTex });
+    const hotMat = new MeshStandardMaterial({ color: "#f97316", map: hotTex });
+    const authoredMaterials = [flangeMat, coldMat, hotMat];
+    const dualMesh = new Mesh(new BoxGeometry(4, 1, 1), authoredMaterials);
+    dualMesh.name = "DualPipeMesh";
+
+    const threeSlotManifest = createGlbImportManifest({
+      gltf: {
+        parser: {
+          json: {
+            nodes: [{ name: "DualPipe", mesh: 0 }],
+            meshes: [{
+              name: "DualPipeMesh",
+              primitives: [
+                { attributes: { POSITION: 0, TEXCOORD_0: 1 }, material: 0 },
+                { attributes: { POSITION: 0, TEXCOORD_0: 1 }, material: 1 },
+                { attributes: { POSITION: 0, TEXCOORD_0: 1 }, material: 2 }
+              ]
+            }],
+            materials: [{ name: "Flange" }, { name: "ColdPipe" }, { name: "HotPipe" }]
+          }
+        }
+      }
+    });
+
+    const editor = createEditor();
+    const frames = new Map<number, FrameRequestCallback>();
+    let handle = 0;
+    const runFrame = (ts: number) => {
+      for (const [id, cb] of [...frames]) {
+        frames.delete(id);
+        cb(ts);
+      }
+    };
+    try {
+      expect(editor.dispatch({
+        type: "import-glb",
+        objectId: "dual-pipe",
+        name: "DualPipe",
+        asset: { id: "dual-asset", metadata: attachGlbImportManifestMetadata(undefined, threeSlotManifest) },
+        expandImportedTargets: true
+      }).ok).toBe(true);
+
+      const slots = getNodeAvailableMaterialSlots(editor.getSnapshot(), "dual-pipe");
+      const coldSlotKey = slots.find((slot) => slot.label === "ColdPipe")!.slotKey;
+      const hotSlotKey = slots.find((slot) => slot.label === "HotPipe")!.slotKey;
+
+      const findUvOverlays = () => {
+        const list: Mesh[] = [];
+        runtime.scene.traverse((obj) => {
+          if ((obj as Mesh).isMesh && obj.userData.runtimeMotionEffect === "uv-motion") {
+            list.push(obj as Mesh);
+          }
+        });
+        return list;
+      };
+
+      // A. Preview All with two distinct preset slots (Cold forward blue + Hot reverse red)
+      expect(editor.dispatch({
+        type: "set-node-motions",
+        nodeId: "dual-pipe",
+        motions: [
+          { ...createDefaultUvMotion("preset"), id: "uv-cold", materialSlotKey: coldSlotKey, preset: "water", color: "#38bdf8", direction: "forward", speed: 1 },
+          { ...createDefaultUvMotion("preset"), id: "uv-hot", materialSlotKey: hotSlotKey, preset: "arrows", color: "#ef4444", direction: "reverse", speed: 2 }
+        ]
+      }).ok).toBe(true);
+      expect(editor.dispatch({ type: "select-node", nodeId: "dual-pipe" }).ok).toBe(true);
+
+      const runtime = editor.mountRuntime({
+        container: document.createElement("div"),
+        resolver: new AssetResolverBridge((asset) => ({ uri: `/${asset.id}.glb` })),
+        loader: {
+          load: async () => {
+            const root = new Group();
+            root.add(dualMesh);
+            return root;
+          }
+        },
+        rendererFactory: (container) => ({ domElement: container.ownerDocument.createElement("canvas"), setSize() {}, render() {}, dispose() {} }),
+        scheduleFrame: (cb) => {
+          const next = ++handle;
+          frames.set(next, cb);
+          return next;
+        },
+        cancelFrame: (id) => { frames.delete(id); }
+      });
+      await runtime.project();
+
+      expect(runtime.startNodeMotionPreview?.("dual-pipe")).toBe(true);
+      const previewOverlays = findUvOverlays();
+      expect(previewOverlays).toHaveLength(2);
+      const coldOverlay = previewOverlays.find((m) => m.userData.materialSlotKey === coldSlotKey)!;
+      const hotOverlay = previewOverlays.find((m) => m.userData.materialSlotKey === hotSlotKey)!;
+      const coldMats = coldOverlay.material as MeshBasicMaterial[];
+      const hotMats = hotOverlay.material as MeshBasicMaterial[];
+      expect(coldMats[0]!.visible).toBe(false);
+      expect(coldMats[1]!.visible).toBe(true);
+      expect(coldMats[2]!.visible).toBe(false);
+      expect(hotMats[0]!.visible).toBe(false);
+      expect(hotMats[1]!.visible).toBe(false);
+      expect(hotMats[2]!.visible).toBe(true);
+
+      runFrame(0);
+      runFrame(250);
+      const coldUniforms = (coldMats[1] as unknown as { uniforms: { uPhase: { value: number }; uColor: { value: Color } } }).uniforms;
+      const hotUniforms = (hotMats[2] as unknown as { uniforms: { uPhase: { value: number }; uColor: { value: Color } } }).uniforms;
+      expect(coldUniforms.uColor.value.getHexString()).toBe("38bdf8");
+      expect(hotUniforms.uColor.value.getHexString()).toBe("ef4444");
+      expect(coldUniforms.uPhase.value).toBeCloseTo(0.25, 5);
+      expect(hotUniforms.uPhase.value).toBeCloseTo(0.5, 5); // wrap(-0.5) = 0.5
+      runtime.stopNodeMotionPreview?.();
+      expect(findUvOverlays()).toHaveLength(0);
+
+      // B. Preview All with two distinct texture slots (Cold forward + Hot reverse, Flange untouched)
+      expect(editor.dispatch({
+        type: "set-node-motions",
+        nodeId: "dual-pipe",
+        motions: [
+          { ...createDefaultUvMotion("texture"), id: "uv-cold-tex", materialSlotKey: coldSlotKey, textureSlot: "map", direction: "forward", speed: 1 },
+          { ...createDefaultUvMotion("texture"), id: "uv-hot-tex", materialSlotKey: hotSlotKey, textureSlot: "map", direction: "reverse", speed: 2 }
+        ]
+      }).ok).toBe(true);
+      await runtime.project();
+      expect(runtime.startNodeMotionPreview?.("dual-pipe")).toBe(true);
+      const texPreviewMats = dualMesh.material as MeshStandardMaterial[];
+      expect(texPreviewMats[0]!.map).toBe(flangeTex);
+      expect(texPreviewMats[1]!.map).not.toBe(coldTex);
+      expect(texPreviewMats[2]!.map).not.toBe(hotTex);
+      runFrame(300);
+      runFrame(500); // dt=0.2s -> cold phase +0.2 -> offset wrap(0.1 - 0.2)=0.9; hot phase -0.4 -> offset wrap(0.2 - (-0.4))=0.6
+      expect(texPreviewMats[1]!.map!.offset.x).toBeCloseTo(0.9, 5);
+      expect(texPreviewMats[2]!.map!.offset.x).toBeCloseTo(0.6, 5);
+      expect(flangeTex.offset.x).toBe(0.05);
+      runtime.stopNodeMotionPreview?.();
+      expect(dualMesh.material).toBe(authoredMaterials);
+
+      // C. Presentation mode: parallel Cold preset + Hot texture, then same-slot takeover, single-slot stop, all-meshes takeover, single-slot takeover from all-meshes, and all-meshes stop
+      expect(editor.dispatch({
+        type: "set-node-motions",
+        nodeId: "dual-pipe",
+        motions: [
+          { ...createDefaultUvMotion("preset"), id: "uv-cold-start", materialSlotKey: coldSlotKey, color: "#38bdf8", direction: "forward", speed: 1, action: "start", trigger: { kind: "scene-load" } },
+          { ...createDefaultUvMotion("texture"), id: "uv-hot-start", materialSlotKey: hotSlotKey, textureSlot: "map", direction: "reverse", speed: 1, action: "start", trigger: { kind: "scene-load" } },
+          { ...createDefaultUvMotion("preset"), id: "uv-cold-takeover", materialSlotKey: coldSlotKey, color: "#22c55e", direction: "reverse", speed: 1.5, action: "start", trigger: { kind: "click" } },
+          { ...createDefaultUvMotion("texture"), id: "uv-hot-stop", materialSlotKey: hotSlotKey, textureSlot: "map", action: "stop", trigger: { kind: "click" } },
+          { ...createDefaultUvMotion("preset"), id: "uv-all-takeover", color: "#a855f7", direction: "forward", speed: 1, action: "start", trigger: { kind: "click" } },
+          { ...createDefaultUvMotion("preset"), id: "uv-cold-from-all", materialSlotKey: coldSlotKey, color: "#f59e0b", direction: "forward", speed: 1, action: "start", trigger: { kind: "click" } },
+          { ...createDefaultUvMotion("preset"), id: "uv-all-stop", action: "stop", trigger: { kind: "click" } },
+          { ...createDefaultUvMotion("preset"), id: "uv-cold-toggle", materialSlotKey: coldSlotKey, color: "#06b6d4", direction: "forward", speed: 1, action: "toggle", trigger: { kind: "click" } }
+        ]
+      }).ok).toBe(true);
+      await runtime.project();
+
+      runtime.setPresentationMode?.(true);
+      await new Promise((resolve) => setTimeout(resolve, 20));
+      // Cold blue preset + Hot reverse texture both active in parallel; Flange untouched
+      expect(findUvOverlays()).toHaveLength(1);
+      expect(findUvOverlays()[0]!.userData.materialSlotKey).toBe(coldSlotKey);
+      const presMats = dualMesh.material as MeshStandardMaterial[];
+      expect(presMats[0]!.map).toBe(flangeTex);
+      expect(presMats[1]!.map).toBe(coldTex);
+      expect(presMats[2]!.map).not.toBe(hotTex);
+      runFrame(1000);
+      runFrame(1200); // dt=0.2 -> hot offset wrap(0.2 - (-0.2)) = 0.4
+      expect(presMats[2]!.map!.offset.x).toBeCloseTo(0.4, 5);
+
+      // Same-slot takeover on ColdPipe: replaces blue overlay with green overlay; HotPipe texture keeps running!
+      expect(runtime.triggerPresentationNode?.("dual-pipe", 2)).toBe(true);
+      const afterColdTakeover = findUvOverlays();
+      expect(afterColdTakeover).toHaveLength(1);
+      const greenUniforms = ((afterColdTakeover[0]!.material as MeshBasicMaterial[])[1] as unknown as { uniforms: { uColor: { value: Color } } }).uniforms;
+      expect(greenUniforms.uColor.value.getHexString()).toBe("22c55e");
+      runFrame(1400); // dt=0.2 -> hot offset advances to 0.6
+      expect(presMats[2]!.map!.offset.x).toBeCloseTo(0.6, 5);
+
+      // Single-slot stop on HotPipe: pauses HotPipe at 0.6 while ColdPipe green overlay keeps running!
+      expect(runtime.triggerPresentationNode?.("dual-pipe", 3)).toBe(true);
+      runFrame(1700);
+      expect(presMats[2]!.map!.offset.x).toBeCloseTo(0.6, 5);
+      expect(findUvOverlays()).toHaveLength(1);
+
+      // All-meshes takeover: evicts BOTH ColdPipe overlay and HotPipe texture (restoring authored materials!), installs single whole-mesh purple overlay
+      expect(runtime.triggerPresentationNode?.("dual-pipe", 4)).toBe(true);
+      expect(dualMesh.material).toBe(authoredMaterials);
+      const afterAllTakeover = findUvOverlays();
+      expect(afterAllTakeover).toHaveLength(1);
+      expect(afterAllTakeover[0]!.userData.materialSlotKey).toBeUndefined();
+      expect(Array.isArray(afterAllTakeover[0]!.material)).toBe(false);
+      expect((afterAllTakeover[0]!.material as unknown as { uniforms: { uColor: { value: Color } } }).uniforms.uColor.value.getHexString()).toBe("a855f7");
+
+      // Single-slot takeover from all-meshes: evicts whole-mesh purple overlay, activates amber overlay ONLY on ColdPipe (index 1)
+      expect(runtime.triggerPresentationNode?.("dual-pipe", 5)).toBe(true);
+      const afterSlotFromAll = findUvOverlays();
+      expect(afterSlotFromAll).toHaveLength(1);
+      expect(afterSlotFromAll[0]!.userData.materialSlotKey).toBe(coldSlotKey);
+      const amberMats = afterSlotFromAll[0]!.material as MeshBasicMaterial[];
+      expect(amberMats[0]!.visible).toBe(false);
+      expect(amberMats[1]!.visible).toBe(true);
+      expect(amberMats[2]!.visible).toBe(false);
+      expect((amberMats[1] as unknown as { uniforms: { uColor: { value: Color } } }).uniforms.uColor.value.getHexString()).toBe("f59e0b");
+
+      // Same-slot toggle stops an active same-slot start motion on the first click, then starts on the second click
+      expect(runtime.triggerPresentationNode?.("dual-pipe", 7)).toBe(true);
+      expect(findUvOverlays()).toHaveLength(0);
+      expect(runtime.triggerPresentationNode?.("dual-pipe", 7)).toBe(true);
+      expect(findUvOverlays()).toHaveLength(1);
+      expect(findUvOverlays()[0]!.userData.materialSlotKey).toBe(coldSlotKey);
+
+      // All-meshes stop cleans up the active slot overlay
+      expect(runtime.triggerPresentationNode?.("dual-pipe", 6)).toBe(true);
+      expect(findUvOverlays()).toHaveLength(0);
+
+      runtime.setPresentationMode?.(false);
+      expect(dualMesh.material).toBe(authoredMaterials);
+      expect(findUvOverlays()).toHaveLength(0);
+    } finally {
+      editor.dispose();
+    }
+  });
+
+  it("reports runtime material-slot-unresolved diagnostics and safely skips playback after GLB reimport drops a slot, then recovers when repaired", async () => {
+    const twoSlotManifest = createGlbImportManifest({
+      gltf: {
+        parser: {
+          json: {
+            nodes: [{ name: "PipeNode", mesh: 0 }],
+            meshes: [{
+              name: "PipeMesh",
+              primitives: [
+                { attributes: { POSITION: 0, TEXCOORD_0: 1 }, material: 0 },
+                { attributes: { POSITION: 0, TEXCOORD_0: 1 }, material: 1 }
+              ]
+            }],
+            materials: [{ name: "Flange" }, { name: "PipeBody" }]
+          }
+        }
+      }
+    });
+    const brokenManifest = createGlbImportManifest({
+      gltf: {
+        parser: {
+          json: {
+            nodes: [{ name: "PipeNode", mesh: 0 }],
+            meshes: [{
+              name: "PipeMesh",
+              primitives: [
+                { attributes: { POSITION: 0, TEXCOORD_0: 1 }, material: 0 }
+              ]
+            }],
+            materials: [{ name: "Flange" }]
+          }
+        }
+      }
+    });
+
+    let assetVersion = 1;
+    const editor = createEditor();
+    try {
+      expect(editor.dispatch({
+        type: "import-glb",
+        objectId: "pipe",
+        name: "Pipe",
+        asset: { id: "pipe-asset", metadata: attachGlbImportManifestMetadata(undefined, twoSlotManifest) },
+        expandImportedTargets: true
+      }).ok).toBe(true);
+
+      const bodySlotKey = getNodeAvailableMaterialSlots(editor.getSnapshot(), "pipe").find((slot) => slot.label === "PipeBody")!.slotKey;
+      expect(editor.dispatch({
+        type: "set-node-motions",
+        nodeId: "pipe",
+        motions: [
+          { ...createDefaultUvMotion("preset"), id: "uv-body", materialSlotKey: bodySlotKey, action: "start", trigger: { kind: "scene-load" } }
+        ]
+      }).ok).toBe(true);
+      expect(editor.dispatch({ type: "select-node", nodeId: "pipe" }).ok).toBe(true);
+
+      const runtime = editor.mountRuntime({
+        container: document.createElement("div"),
+        resolver: new AssetResolverBridge((asset) => ({ uri: `/${asset.id}-v${assetVersion}.glb` })),
+        loader: {
+          load: async () => {
+            const root = new Group();
+            const mats = assetVersion === 2
+              ? [new MeshStandardMaterial({ color: "#64748b" })]
+              : [new MeshStandardMaterial({ color: "#64748b" }), new MeshStandardMaterial({ color: "#94a3b8" })];
+            const mesh = new Mesh(new BoxGeometry(2, 1, 1), mats.length === 1 ? mats[0]! : mats);
+            mesh.name = "PipeNode";
+            root.add(mesh);
+            return root;
+          }
+        },
+        rendererFactory: (container) => ({ domElement: container.ownerDocument.createElement("canvas"), setSize() {}, render() {}, dispose() {} })
+      });
+      await runtime.project();
+
+      expect(runtime.getNodeMotionPreviewState?.("pipe", 0)).toBe("ready");
+      expect(runtime.getProblems().filter((p) => p.code === "motion-uv-material-slot-unresolved")).toEqual([]);
+
+      // Reimport broken GLB missing PipeBody slot
+      assetVersion = 2;
+      const brokenRemap = planGlbImportRemap({
+        ownerObjectId: "pipe",
+        currentTargets: Object.values(editor.getSnapshot().nodes).filter(
+          (node): node is SceneImportedGlbNode => node.kind === "imported" && node.ownerObjectId === "pipe"
+        ),
+        replacementManifest: brokenManifest
+      });
+      expect(editor.dispatch({
+        type: "reimport-glb",
+        ownerObjectId: "pipe",
+        assetId: "pipe-asset",
+        manifest: brokenManifest,
+        remap: brokenRemap
+      }).ok).toBe(true);
+      await runtime.project();
+
+      expect(runtime.getNodeMotionPreviewState?.("pipe", 0)).toBe("material-slot-unresolved");
+      expect(runtime.getProblems().find((p) => p.code === "motion-uv-material-slot-unresolved" && p.objectId === "pipe")).toMatchObject({
+        severity: "warning",
+        code: "motion-uv-material-slot-unresolved",
+        objectId: "pipe",
+        display: {
+          titleDescriptor: { key: "problem.motionUv.materialSlotUnresolved.title" },
+          detailDescriptor: { key: "problem.motionUv.materialSlotUnresolved.detail" }
+        },
+        metadata: { materialSlotKey: bodySlotKey }
+      });
+      expect(runtime.startNodeMotionPreview?.("pipe", 0)).toBe(false);
+      expect(() => runtime.setPresentationMode?.(true)).not.toThrow();
+      expect(runtime.triggerPresentationNode?.("pipe", 0)).toBe(false);
+      runtime.setPresentationMode?.(false);
+
+      // Reimport repaired GLB restoring PipeBody slot
+      assetVersion = 3;
+      const repairRemap = planGlbImportRemap({
+        ownerObjectId: "pipe",
+        currentTargets: Object.values(editor.getSnapshot().nodes).filter(
+          (node): node is SceneImportedGlbNode => node.kind === "imported" && node.ownerObjectId === "pipe"
+        ),
+        replacementManifest: twoSlotManifest
+      });
+      expect(editor.dispatch({
+        type: "reimport-glb",
+        ownerObjectId: "pipe",
+        assetId: "pipe-asset",
+        manifest: twoSlotManifest,
+        remap: repairRemap
+      }).ok).toBe(true);
+      await runtime.project();
+
+      expect(runtime.getNodeMotionPreviewState?.("pipe", 0)).toBe("ready");
+      expect(runtime.getProblems().filter((p) => p.code === "motion-uv-material-slot-unresolved")).toEqual([]);
+      expect(runtime.startNodeMotionPreview?.("pipe", 0)).toBe(true);
       runtime.stopNodeMotionPreview?.();
     } finally {
       editor.dispose();

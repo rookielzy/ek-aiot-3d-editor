@@ -15,6 +15,7 @@ import {
   verifyWorkbenchPresentationRoundtrip,
   verifyWorkbenchScaleMotion,
   verifyWorkbenchScanLightAndFlow,
+  verifyWorkbenchMaterialSlotUvMotion,
   verifyWorkbenchNodeTextureUvMotion,
   verifyWorkbenchUvMotion
 } from "../../test/workbench-node-motion";
@@ -148,6 +149,15 @@ it("authors preset UV motion, previews/toggles flow alongside material transitio
 
 it("authors node-texture UV motion with shared-texture isolation, pause/resume, and missing-texture diagnostics in the Vue Workbench", async () => {
   await verifyWorkbenchNodeTextureUvMotion(
+    "zh-CN",
+    (props, host) =>
+      mount(EditorWorkbench, { attachTo: host, props: { ...props, editor: markRaw(props.editor), resolver: markRaw(props.resolver) } }),
+    (trigger, value) => selectInspectorOption(new DOMWrapper(trigger), value)
+  );
+}, 20_000);
+
+it("authors material-slot scoped UV motions with parallel multi-slot playback, overlap handoff, and remap diagnostics in the Vue Workbench", async () => {
+  await verifyWorkbenchMaterialSlotUvMotion(
     "zh-CN",
     (props, host) =>
       mount(EditorWorkbench, { attachTo: host, props: { ...props, editor: markRaw(props.editor), resolver: markRaw(props.resolver) } }),

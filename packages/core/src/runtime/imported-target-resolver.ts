@@ -1,4 +1,4 @@
-import type { Camera, Object3D } from "three";
+import type { Camera, Mesh, Object3D } from "three";
 import type { GlbImportManifest } from "../assets/import-pipeline";
 import type { ImportedGlbSourceDescriptor } from "../imported-targets/types";
 import { cloneTransform } from "../snapshot/transforms";
@@ -203,7 +203,21 @@ function resolvePrimitiveCandidates(
         if (primitiveIndex === undefined) {
           return instance.primitives[0];
         }
-        return instance.primitives[primitiveIndex];
+        const ownerMesh = instance.object as Mesh;
+        if (ownerMesh.isMesh && Array.isArray(ownerMesh.material) && primitiveIndex >= 0 && primitiveIndex < ownerMesh.material.length) {
+          return ownerMesh;
+        }
+        const direct = instance.primitives[primitiveIndex];
+        if (direct) {
+          return direct;
+        }
+        if (instance.primitives.length === 1) {
+          const single = instance.primitives[0] as Mesh | undefined;
+          if (single?.isMesh && Array.isArray(single.material) && primitiveIndex >= 0 && primitiveIndex < single.material.length) {
+            return single;
+          }
+        }
+        return undefined;
       })
       .filter((object): object is Object3D => Boolean(object)));
   }

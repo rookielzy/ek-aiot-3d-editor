@@ -12,6 +12,7 @@ import {
   formatGlbClipRef,
   getCompatibleLookAtForwardAxes,
   getGlbAnimationClipsFromSnapshot,
+  getNodeAvailableMaterialSlots,
   getNodeMotions,
   hasGlbImportManifestInSnapshot,
   isCompatibleLookAtForwardAxis,
@@ -67,6 +68,7 @@ import {
   isNodeMotionUvAction,
   isNodeMotionUvAxis,
   isNodeMotionUvDirection,
+  isNodeMotionUvMaterialSlotResolvedInSnapshot,
   isNodeMotionUvPreset,
   isNodeMotionUvRepeat,
   isNodeMotionUvSource,
@@ -144,6 +146,7 @@ import {
   type NodeMotionKind,
   type NodeMotionLookAtAxis,
   type NodeMotionMaterialProperty,
+  type NodeMotionMaterialSlotOption,
   type NodeMotionParticleAction,
   type NodeMotionParticlePreset,
   type NodeMotionPathForwardAxis,
@@ -212,6 +215,7 @@ export type NodeMotionFieldId =
   | "motion.flowSpeed"
   | "motion.flowMotion"
   | "motion.uvSource"
+  | "motion.uvMaterialSlot"
   | "motion.uvPreset"
   | "motion.uvTextureSlot"
   | "motion.uvAxis"
@@ -1051,6 +1055,11 @@ export function buildNodeMotionFields(
   }
   if (motion.kind === "uv-motion") {
     const isPreset = motion.source === "preset";
+    const availableSlots = options?.snapshot && options.nodeId
+      ? getNodeAvailableMaterialSlots(options.snapshot, options.nodeId)
+      : [];
+    const currentSlotKey = motion.materialSlotKey ?? "";
+    const showMaterialSlot = availableSlots.length > 0 || currentSlotKey !== "";
     return [
       kindField,
       {
@@ -1063,6 +1072,18 @@ export function buildNodeMotionFields(
         ),
         id: "motion.uvSource" as const
       },
+      ...(showMaterialSlot
+        ? [{
+          ...selectField(
+            "motion.uvMaterialSlot",
+            "Target scope",
+            currentSlotKey,
+            buildUvMaterialSlotOptions(options?.snapshot, availableSlots, currentSlotKey),
+            locked
+          ),
+          id: "motion.uvMaterialSlot" as const
+        }]
+        : []),
       ...(isPreset
         ? [{
           ...selectField(
@@ -1614,6 +1635,16 @@ export function updateNodeMotionField(
       delete next.textureSlot;
       return next;
     }
+    if (field === "motion.uvMaterialSlot") {
+      const trimmed = input.trim();
+      if (trimmed === "") {
+        if (motion.materialSlotKey === undefined) return motion;
+        const next: UvMotion = { ...motion };
+        delete next.materialSlotKey;
+        return next;
+      }
+      return motion.materialSlotKey === trimmed ? motion : { ...motion, materialSlotKey: trimmed };
+    }
     if (field === "motion.uvPreset") {
       return motion.source === "preset" && isNodeMotionUvPreset(input)
         ? { ...motion, preset: input }
@@ -2011,6 +2042,17 @@ export function isNodeMotionCameraViewMissing(
   return !isNodeMotionCameraViewResolved(snapshot, motion.cameraViewId);
 }
 
+export function isNodeMotionUvMaterialSlotMissing(
+  snapshot: SceneSnapshot,
+  nodeId: string,
+  motion: NodeMotion | undefined
+): boolean {
+  if (!motion || motion.kind !== "uv-motion" || !motion.materialSlotKey) {
+    return false;
+  }
+  return !isNodeMotionUvMaterialSlotResolvedInSnapshot(snapshot, nodeId, motion);
+}
+
 export function isNodeMotionClipMissing(
   snapshot: SceneSnapshot,
   nodeId: string,
@@ -2096,6 +2138,7 @@ export function getNodeMotionPreviewStatusKey(
     partsMissing?: boolean;
     flowMissing?: boolean;
     cameraMissing?: boolean;
+    uvMaterialSlotMissing?: boolean;
   }
 ): `inspector.motion.${Exclude<NodeMotionPreviewState, "ready" | "playing">}` | null {
   if (playing || itemState === "ready" || itemState === "playing") return null;
@@ -2105,6 +2148,7 @@ export function getNodeMotionPreviewStatusKey(
   if (itemState === "clip-missing" && inlineWarnings.clipMissing) return null;
   if (itemState === "part-missing" && inlineWarnings.partsMissing) return null;
   if (itemState === "camera-missing" && inlineWarnings.cameraMissing) return null;
+  if (itemState === "material-slot-unresolved" && inlineWarnings.uvMaterialSlotMissing) return null;
   return `inspector.motion.${itemState}`;
 }
 
@@ -2123,6 +2167,70 @@ function patchNodeMotionPlayback<T extends BoundedNodeMotion | GlbClipMotion | E
     return motion;
   }
   return { ...motion, playback: next };
+}
+
+function buildUvMaterialSlotOptions(
+  snapshot: SceneSnapshot | undefined,
+  availableSlots: readonly NodeMotionMaterialSlotOption[],
+  currentSlotKey: string
+) {
+  const options: {
+    value: string;
+    label: string;
+    labelDescriptor?: ReturnType<typeof createDisplayMessageDescriptor>;
+  }[] = [
+    {
+      value: "",
+      label: "All meshes",
+      labelDescriptor: createDisplayMessageDescriptor({
+        namespace: "inspector",
+        path: "option.motion.uvMaterialSlot.all",
+        field: "label",
+        fallback: "All meshes"
+      })
+    }
+  ];
+  const labelCounts = new Map<string, number>();
+  for (const entry of availableSlots) {
+    labelCounts.set(entry.label, (labelCounts.get(entry.label) ?? 0) + 1);
+  }
+  const firstPass = availableSlots.map((entry) => {
+    if ((labelCounts.get(entry.label) ?? 0) <= 1) {
+      return { entry, label: entry.label };
+    }
+    const node = snapshot?.nodes[entry.nodeId];
+    const parent = node?.parentId ? snapshot?.nodes[node.parentId] : undefined;
+    const disambiguator = parent && parent.kind === "imported" ? parent.name : entry.nodeId;
+    return { entry, label: `${entry.label} (${disambiguator})` };
+  });
+  const firstPassCounts = new Map<string, number>();
+  for (const item of firstPass) {
+    firstPassCounts.set(item.label, (firstPassCounts.get(item.label) ?? 0) + 1);
+  }
+  for (const { entry, label } of firstPass) {
+    if ((firstPassCounts.get(label) ?? 0) > 1) {
+      const suffix = entry.slot.source.primitiveIndex !== undefined
+        ? `#${entry.slot.source.primitiveIndex + 1}`
+        : entry.slotKey;
+      options.push({ value: entry.slotKey, label: `${label} ${suffix}` });
+    } else {
+      options.push({ value: entry.slotKey, label });
+    }
+  }
+  if (currentSlotKey !== "" && !availableSlots.some((entry) => entry.slotKey === currentSlotKey)) {
+    options.push({
+      value: currentSlotKey,
+      label: `Unresolved slot (${currentSlotKey})`,
+      labelDescriptor: createDisplayMessageDescriptor({
+        namespace: "inspector",
+        path: "option.motion.uvMaterialSlot.unresolved",
+        field: "label",
+        fallback: "Unresolved slot ({slot})",
+        values: { slot: currentSlotKey }
+      })
+    });
+  }
+  return options;
 }
 
 function buildGlbClipOptions(
@@ -3268,6 +3376,7 @@ export const NODE_MOTION_INSPECTOR_MESSAGES = {
     "inspector.motion.mesh-unsupported": "This object has no mesh geometry available for this visual effect.",
     "inspector.motion.uv-missing": "This object has no vertex UV coordinates for UV motion. Use Flow indicator instead.",
     "inspector.motion.texture-missing": "This object has no valid texture in the selected texture slot for UV motion. Assign a texture in the Material panel or switch to Built-in pattern preset.",
+    "inspector.motion.material-slot-unresolved": "The selected material slot could not be resolved in the current asset. Choose another scope or restore the asset.",
     "inspector.motion.path-missing": "The referenced path motion is missing. Add a path motion on this object or choose another path.",
     "inspector.motion.flow-missing": "The referenced flow indicator is missing. Add a flow indicator on this object or choose another one.",
     "inspector.motion.target-missing": "The referenced target object is currently unavailable. Restore it or choose another target.",
@@ -3360,6 +3469,7 @@ export const NODE_MOTION_INSPECTOR_MESSAGES = {
     "inspector.field.motion.flowSpeed.label": "Flow speed (cycles/s)",
     "inspector.field.motion.flowMotion.label": "Target flow indicator",
     "inspector.field.motion.uvSource.label": "Pattern source",
+    "inspector.field.motion.uvMaterialSlot.label": "Target scope",
     "inspector.field.motion.uvPreset.label": "Pattern preset",
     "inspector.field.motion.uvTextureSlot.label": "Texture slot",
     "inspector.field.motion.uvAxis.label": "Flow axis",
@@ -3429,6 +3539,8 @@ export const NODE_MOTION_INSPECTOR_MESSAGES = {
     "inspector.option.motion.flowMotion.auto.label": "First flow indicator on this object",
     "inspector.option.motion.uvSource.preset.label": "Built-in pattern preset",
     "inspector.option.motion.uvSource.texture.label": "Node texture",
+    "inspector.option.motion.uvMaterialSlot.all.label": "All meshes",
+    "inspector.option.motion.uvMaterialSlot.unresolved.label": "Unresolved slot ({slot})",
     "inspector.option.motion.uvTextureSlot.map.label": "Base color map",
     "inspector.option.motion.uvTextureSlot.emissiveMap.label": "Emissive map",
     "inspector.option.motion.uvTextureSlot.alphaMap.label": "Alpha map",
@@ -3524,7 +3636,9 @@ export const NODE_MOTION_INSPECTOR_MESSAGES = {
     "problem.motionUv.missingTexture.emissiveMap.detail": "UV motion on node {nodeId} was skipped because no mesh has a valid texture in Emissive map. Assign a texture or switch to Built-in pattern preset.",
     "problem.motionUv.missingTexture.alphaMap.detail": "UV motion on node {nodeId} was skipped because no mesh has a valid texture in Alpha map. Assign a texture or switch to Built-in pattern preset.",
     "problem.motionUv.noMesh.title": "UV motion requires mesh geometry",
-    "problem.motionUv.noMesh.detail": "UV motion on node {nodeId} was skipped because this object has no renderable mesh geometry."
+    "problem.motionUv.noMesh.detail": "UV motion on node {nodeId} was skipped because this object has no renderable mesh geometry.",
+    "problem.motionUv.materialSlotUnresolved.title": "UV motion material slot is unresolved",
+    "problem.motionUv.materialSlotUnresolved.detail": "UV motion on node {nodeId} references material slot {materialSlotKey}, which could not be resolved in the current asset."
   },
   "zh-CN": {
     "inspector.motion.tab": "动效",
@@ -3596,6 +3710,7 @@ export const NODE_MOTION_INSPECTOR_MESSAGES = {
     "inspector.motion.mesh-unsupported": "该对象没有可用于此视觉效果的网格几何。",
     "inspector.motion.uv-missing": "该对象的网格缺少顶点 UV 坐标，无法播放 UV 动效，可改用流向指示。",
     "inspector.motion.texture-missing": "该对象在所选贴图槽上没有有效贴图，无法滚动自身贴图。请在材质面板挂载贴图或改用内置图案预设。",
+    "inspector.motion.material-slot-unresolved": "所选材质槽在当前资产中无法解析，播放时已安全跳过。请切换作用范围或修复资产。",
     "inspector.motion.path-missing": "引用的路径动效缺失，请先为该对象添加沿路径移动或重新选择路径。",
     "inspector.motion.flow-missing": "引用的流向指示缺失，请先为该对象添加流向指示或重新选择目标。",
     "inspector.motion.target-missing": "引用的目标对象暂时不可用，请恢复该对象或重新选择目标。",
@@ -3688,6 +3803,7 @@ export const NODE_MOTION_INSPECTOR_MESSAGES = {
     "inspector.field.motion.flowSpeed.label": "流动速度 (周/秒)",
     "inspector.field.motion.flowMotion.label": "目标流向指示",
     "inspector.field.motion.uvSource.label": "图案来源",
+    "inspector.field.motion.uvMaterialSlot.label": "作用范围",
     "inspector.field.motion.uvPreset.label": "内置图案",
     "inspector.field.motion.uvTextureSlot.label": "目标贴图槽",
     "inspector.field.motion.uvAxis.label": "流向轴",
@@ -3757,6 +3873,8 @@ export const NODE_MOTION_INSPECTOR_MESSAGES = {
     "inspector.option.motion.flowMotion.auto.label": "当前对象首个流向指示",
     "inspector.option.motion.uvSource.preset.label": "内置图案预设",
     "inspector.option.motion.uvSource.texture.label": "节点自身贴图",
+    "inspector.option.motion.uvMaterialSlot.all.label": "全部网格",
+    "inspector.option.motion.uvMaterialSlot.unresolved.label": "未解析材质槽 ({slot})",
     "inspector.option.motion.uvTextureSlot.map.label": "基础色贴图",
     "inspector.option.motion.uvTextureSlot.emissiveMap.label": "自发光贴图",
     "inspector.option.motion.uvTextureSlot.alphaMap.label": "透明贴图",
@@ -3852,6 +3970,8 @@ export const NODE_MOTION_INSPECTOR_MESSAGES = {
     "problem.motionUv.missingTexture.emissiveMap.detail": "节点 {nodeId} 的网格在自发光贴图槽上没有有效贴图，UV 动效已安全跳过，请先挂载贴图或改用内置图案预设。",
     "problem.motionUv.missingTexture.alphaMap.detail": "节点 {nodeId} 的网格在透明贴图槽上没有有效贴图，UV 动效已安全跳过，请先挂载贴图或改用内置图案预设。",
     "problem.motionUv.noMesh.title": "UV 动效缺少可渲染网格",
-    "problem.motionUv.noMesh.detail": "节点 {nodeId} 下没有可渲染的网格几何，UV 动效已安全跳过。"
+    "problem.motionUv.noMesh.detail": "节点 {nodeId} 下没有可渲染的网格几何，UV 动效已安全跳过。",
+    "problem.motionUv.materialSlotUnresolved.title": "UV 动效材质槽无法解析",
+    "problem.motionUv.materialSlotUnresolved.detail": "节点 {nodeId} 的 UV 动效引用了材质槽 {materialSlotKey}，但在当前资产中无法解析，播放时已安全跳过。"
   }
 } as const;

@@ -14,6 +14,7 @@ import {
   verifyWorkbenchPresentationRoundtrip,
   verifyWorkbenchScaleMotion,
   verifyWorkbenchScanLightAndFlow,
+  verifyWorkbenchMaterialSlotUvMotion,
   verifyWorkbenchNodeTextureUvMotion,
   verifyWorkbenchUvMotion
 } from "../../test/workbench-node-motion";
@@ -133,6 +134,14 @@ it("authors preset UV motion, previews/toggles flow alongside material transitio
 
 it("authors node-texture UV motion with shared-texture isolation, pause/resume, and missing-texture diagnostics in the React Workbench", async () => {
   await verifyWorkbenchNodeTextureUvMotion(
+    "en",
+    (props, host) => render(<EditorWorkbench {...props} />, { container: host }),
+    (trigger, value) => selectInspectorOption(trigger, value)
+  );
+}, 20_000);
+
+it("authors material-slot scoped UV motions with parallel multi-slot playback, overlap handoff, and remap diagnostics in the React Workbench", async () => {
+  await verifyWorkbenchMaterialSlotUvMotion(
     "en",
     (props, host) => render(<EditorWorkbench {...props} />, { container: host }),
     (trigger, value) => selectInspectorOption(trigger, value)

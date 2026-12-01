@@ -5,7 +5,7 @@ import type { ImportedGlbTargetDescriptor } from "../imported-targets/types";
 import { createMaterialAssignmentId } from "../materials/defaults";
 import type { MaterialAssignment } from "../materials/types";
 import { findObjectNodeId } from "../snapshot/nodes";
-import { cloneNodeMotionFields } from "../snapshot/node-motion";
+import { cloneNodeMotionFields, remapNodeMotionMaterialSlotFields } from "../snapshot/node-motion";
 import { cloneTransform } from "../snapshot/transforms";
 import type { SceneImportedGlbNode, SceneSnapshot } from "../snapshot/types";
 import { syncPayloadsFromNodes } from "./node-state";
@@ -172,6 +172,26 @@ export function applyReimportGlb(snapshot: SceneSnapshot, command: ReimportGlbCo
         .map((node) => node.id)
     ]
   };
+
+  const slotKeyRemaps = new Map(command.remap.slotRemaps.map((slot) => [slot.previousSlotKey, slot.nextSlotKey]));
+  const remapSlotKey = (slotKey: string) => slotKeyRemaps.get(slotKey) ?? slotKey;
+  if (slotKeyRemaps.size > 0) {
+    const ownerEntry = nodes[ownerNode.id];
+    if (ownerEntry && ownerEntry.kind === "object") {
+      nodes[ownerNode.id] = {
+        ...ownerEntry,
+        ...remapNodeMotionMaterialSlotFields(ownerEntry, remapSlotKey)
+      };
+    }
+    for (const [nodeId, node] of Object.entries(nodes)) {
+      if (node.kind === "imported" && node.ownerObjectId === command.ownerObjectId) {
+        nodes[nodeId] = {
+          ...node,
+          ...remapNodeMotionMaterialSlotFields(node, remapSlotKey)
+        };
+      }
+    }
+  }
 
   const nextAsset = {
     ...snapshot.assets[command.assetId],

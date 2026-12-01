@@ -134,6 +134,57 @@ describe("runtime imported target resolver", () => {
     ]);
   });
 
+  it("resolves multi-material mesh primitive targets to the owner mesh even when it has child meshes", () => {
+    const root = new Group();
+    const multiMatMesh = new Mesh(new BoxGeometry(), [new MeshBasicMaterial(), new MeshBasicMaterial()]);
+    multiMatMesh.name = "PipeBody";
+    const childBracket = new Mesh(new BoxGeometry(), new MeshBasicMaterial());
+    childBracket.name = "Bracket";
+    multiMatMesh.add(childBracket);
+    root.add(multiMatMesh);
+    const manifest = createGlbImportManifest({
+      gltf: {
+        parser: {
+          json: {
+            nodes: [
+              { name: "PipeBody", mesh: 0, children: [1] },
+              { name: "Bracket", mesh: 1 }
+            ],
+            meshes: [
+              {
+                name: "PipeBodyMesh",
+                primitives: [
+                  { attributes: { POSITION: 0 }, material: 0 },
+                  { attributes: { POSITION: 0 }, material: 1 }
+                ]
+              },
+              {
+                name: "BracketMesh",
+                primitives: [{ attributes: { POSITION: 0 }, material: 0 }]
+              }
+            ],
+            materials: [{ name: "Flange" }, { name: "FlowWall" }]
+          }
+        }
+      }
+    });
+
+    const matches = resolveImportedGlbTargets({
+      ownerObjectId: "object-a",
+      ownerRoot: root,
+      manifest,
+      importedNodes: [
+        createImportedNode("primitive-0", "primitive", "meshes/0/primitives/0", { meshIndex: 0, primitiveIndex: 0 }),
+        createImportedNode("primitive-1", "primitive", "meshes/0/primitives/1", { meshIndex: 0, primitiveIndex: 1 }),
+        createImportedNode("bracket-prim", "primitive", "meshes/1/primitives/0", { meshIndex: 1, primitiveIndex: 0 })
+      ]
+    });
+
+    expect(matches.find((match) => match.node.id === "primitive-0")?.object).toBe(multiMatMesh);
+    expect(matches.find((match) => match.node.id === "primitive-1")?.object).toBe(multiMatMesh);
+    expect(matches.find((match) => match.node.id === "bracket-prim")?.object).toBe(childBracket);
+  });
+
   it("reports ambiguous matches when one glTF mesh is instanced by multiple runtime nodes", () => {
     const root = new Group();
     const firstInstance = new Mesh(new BoxGeometry(), new MeshBasicMaterial());

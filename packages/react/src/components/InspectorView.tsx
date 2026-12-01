@@ -1,5 +1,5 @@
 import { useEffect, useState, useSyncExternalStore } from "react";
-import { getNodeMotions, getSelectedNodeForMotion, type Editor, type EditorRuntime, type InspectorModel, type NodeMotionPreviewState, type SceneSnapshot } from "@ek-aiot/3d-editor-core";
+import { getNodeMotions, getSelectedNodeForMotion, supportsNodeUvMotion, type Editor, type EditorRuntime, type InspectorModel, type NodeMotionPreviewState, type SceneSnapshot } from "@ek-aiot/3d-editor-core";
 import type { ResolvedWorkbenchContext, WorkbenchCameraContext } from "../hooks/use-workbench";
 import { resolveDataDisplayMessage } from "../i18n/data-display-i18n";
 import { CameraInspector } from "./CameraInspector";
@@ -84,7 +84,7 @@ export function InspectorView({ editor, snapshot, inspector, setActiveLightId, s
         content: <MaterialInspector key={selection.nodeId} editor={editor} snapshot={snapshot} section={inspector.material} locked={dataContext?.dataState.preview.enabled || motionState === "playing" || timelinePreviewActive} i18n={i18n} />
       }
     ];
-  if (motionNode && (motionList.length > 0 || motionState !== "target-not-transformable")) {
+  if (motionNode && (motionList.length > 0 || motionState !== "target-not-transformable" || supportsNodeUvMotion(motionNode))) {
     objectTabs.push({
       id: "motion",
       label: i18n.t("inspector.motion.tab"),
