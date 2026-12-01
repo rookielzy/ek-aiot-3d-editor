@@ -59,12 +59,14 @@ import type { NodeMotionDataMappingAssignment } from "./node-motion-data";
 import {
   applyTimelineSnapshotAtTime,
   createActiveTimelineSession,
+  disposeTimelineSessionActions,
   resolveTimelinePlayback,
   stepActiveTimelineSession,
-  timelineChannelKey,
+  yieldTimelineSessionCamera,
   yieldTimelineSessionChannels,
   type ActiveTimelineSession,
   type RuntimeTimelinePreviewState,
+  type TimelineActionActivationClaim,
   type TimelineRuntimeNodeBase
 } from "./timeline-runtime";
 import {
@@ -1530,7 +1532,7 @@ export class ThreeEditorRuntime implements EditorRuntime {
     if (!timeline) return false;
     if (this.#motionPreview) this.stopNodeMotionPreview();
 
-    const durationSeconds = getTimelineEffectiveDurationSeconds(timeline);
+    const durationSeconds = getTimelineEffectiveDurationSeconds(timeline, this.#projectedSnapshot);
     let session = this.#timelinePreview;
     if (session && session.timeline.id !== timelineId) {
       this.#restoreTimelinePreviewState(session);
@@ -1543,7 +1545,8 @@ export class ThreeEditorRuntime implements EditorRuntime {
         : 0;
 
     if (!session) {
-      session = createActiveTimelineSession(timeline, targetTime, playing);
+      session = createActiveTimelineSession(timeline, targetTime, playing, this.#projectedSnapshot);
+      session.cameraBase = captureRuntimeCameraBrowseState(this.camera, this.#controls);
       this.#timelinePreview = session;
       this.setTransformEnabled(this.#transformEnabled, this.#allowDataDisplays);
     } else {
@@ -1551,6 +1554,7 @@ export class ThreeEditorRuntime implements EditorRuntime {
       session.durationSeconds = durationSeconds;
       session.timeSeconds = targetTime;
       session.elapsedSeconds = targetTime;
+      session.postEndElapsedSeconds = 0;
       session.playing = playing;
       session.lastFrameMs = null;
     }
@@ -1590,6 +1594,11 @@ export class ThreeEditorRuntime implements EditorRuntime {
   }
 
   #restoreTimelinePreviewState(session: ActiveTimelineSession): void {
+    disposeTimelineSessionActions(session, this.#timelinePreviewApplyOptions(session), true);
+    this.#previewGlbClips.restoreAll();
+    this.#previewScanLights.restoreAll();
+    this.#previewFlowIndicators.restoreAll();
+    this.#previewParticles.restoreAll();
     for (const base of session.nodeBases.values()) {
       base.object.position.copy(base.basePosition);
       base.object.quaternion.copy(base.baseQuaternion);
@@ -1607,12 +1616,21 @@ export class ThreeEditorRuntime implements EditorRuntime {
     const object = this.getNodeTarget(nodeId);
     if (!object) return null;
     const editMappingBase = this.#editDataMappingBases.get(nodeId);
+    const glbOriginal = this.#previewGlbClips.getOriginalState(object);
+    const basePosition = (editMappingBase?.basePosition ?? glbOriginal?.position ?? object.position).clone();
+    const baseQuaternion = (editMappingBase?.baseQuaternion ?? glbOriginal?.quaternion ?? object.quaternion).clone();
+    const baseScale = (editMappingBase?.baseScale ?? glbOriginal?.scale ?? object.scale).clone();
     const base: TimelineRuntimeNodeBase = {
       nodeId,
       object,
-      basePosition: (editMappingBase?.basePosition ?? object.position).clone(),
-      baseQuaternion: (editMappingBase?.baseQuaternion ?? object.quaternion).clone(),
-      baseScale: (editMappingBase?.baseScale ?? object.scale).clone()
+      basePosition,
+      baseQuaternion,
+      baseScale,
+      currentAnimatedPosition: basePosition.clone(),
+      currentAxisRotation: null,
+      currentScaleFactor: 1,
+      currentScaleLocalPivot: new Vector3(0, 0, 0),
+      currentScaleLocalOffset: new Vector3(0, 0, 0)
     };
     session.nodeBases.set(nodeId, base);
     return base;
@@ -1635,24 +1653,87 @@ export class ThreeEditorRuntime implements EditorRuntime {
     return false;
   }
 
-  #timelinePreviewApplyOptions(session: ActiveTimelineSession) {
+  #isTimelineGlbBindingBlocked(
+    _targetObject: Object3D,
+    linkedNodeIds: readonly string[],
+    channel: "position" | "rotation" | "scale"
+  ): boolean {
+    return linkedNodeIds.some((linkedId) => this.#hasDataMappingForChannel(linkedId, channel));
+  }
+
+  #handlePresentationTimelineActionActivated(timelineId: string, claim: TimelineActionActivationClaim): void {
+    if (claim.claimsCamera) {
+      this.#presentationCameraBase ??= captureRuntimeCameraBrowseState(this.camera, this.#controls);
+      this.#presentationCameraTransitioned = true;
+      this.#presentationTracks.delete(PRESENTATION_CAMERA_TRACK_KEY);
+      for (const [otherId, otherSession] of this.#presentationTimelines) {
+        if (otherId !== timelineId) {
+          yieldTimelineSessionCamera(otherSession);
+        }
+      }
+    }
+    for (const [nodeId, channels] of claim.channelsByNode) {
+      this.#yieldOrEvictPresentationTracks(nodeId, channels);
+      this.#yieldPresentationTimelines(nodeId, channels, timelineId);
+    }
+    if (claim.glbClipTargets.length > 0) {
+      const targetKeys = new Set(
+        claim.glbClipTargets.map((target) => glbClipBindingKey(target.targetObject, target.channel))
+      );
+      for (const [otherKey, otherTrack] of [...this.#presentationTracks]) {
+        if (otherTrack.motion.kind === "glb-clip" && otherTrack.glbClipTrack) {
+          const { remaining } = this.#presentationGlbClips.yieldChannels(
+            otherTrack.glbClipTrack,
+            (binding) => targetKeys.has(glbClipBindingKey(binding.targetObject, binding.channel))
+          );
+          if (!remaining) {
+            this.#presentationGlbClips.disposeTrack(otherTrack.glbClipTrack);
+            this.#presentationTracks.delete(otherKey);
+          }
+        }
+      }
+    }
+  }
+
+  #buildTimelineApplyOptions(session: ActiveTimelineSession, mode: "preview" | "presentation") {
+    const isPreview = mode === "preview";
     return {
-      materials: this.#timelinePreviewMaterials,
-      resolveNodeBase: (nodeId: string) => this.#resolveTimelinePreviewBase(session, nodeId),
+      snapshot: this.#projectedSnapshot,
+      objects: this.projector.objects,
+      materials: isPreview ? this.#timelinePreviewMaterials : this.#presentationMaterials,
+      glbClips: isPreview ? this.#previewGlbClips : this.#presentationGlbClips,
+      scanLights: isPreview ? this.#previewScanLights : this.#presentationScanLights,
+      flowIndicators: isPreview ? this.#previewFlowIndicators : this.#presentationFlowIndicators,
+      particles: isPreview ? this.#previewParticles : this.#presentationParticles,
+      camera: this.camera,
+      controls: this.#controls,
+      applyCameraWithGuard: <T>(fn: () => T) => this.#applyCameraWithGuard(fn),
+      resolveNodeBase: isPreview
+        ? (nodeId: string) => this.#resolveTimelinePreviewBase(session, nodeId)
+        : (nodeId: string) => this.#resolvePresentationTimelineBase(nodeId),
       isChannelBlocked: (nodeId: string, channel: NodeMotionPropertyChannel) => this.#isTimelineChannelBlocked(nodeId, channel),
+      isGlbBindingBlocked: (targetObject: Object3D, linkedNodeIds: readonly string[], channel: "position" | "rotation" | "scale") =>
+        this.#isTimelineGlbBindingBlocked(targetObject, linkedNodeIds, channel),
+      resolveGlbClip: (nodeId: string, motion: GlbClipMotion) => this.#resolveRuntimeGlbClip(nodeId, motion),
+      getFlowOverrides: (nodeId: string, motionIndex: number) => this.#flowDataOverrides.get(`${nodeId}\0${motionIndex}`),
+      ...(isPreview
+        ? {}
+        : {
+          onActionActivated: (claim: TimelineActionActivationClaim) =>
+            this.#handlePresentationTimelineActionActivated(session.timeline.id, claim)
+        }),
+      session,
       yieldedChannels: session.yieldedChannels,
-      resetUncontrolledTrackedChannels: true
+      resetUncontrolledTrackedChannels: isPreview
     };
   }
 
+  #timelinePreviewApplyOptions(session: ActiveTimelineSession) {
+    return this.#buildTimelineApplyOptions(session, "preview");
+  }
+
   #presentationTimelineApplyOptions(session: ActiveTimelineSession) {
-    return {
-      materials: this.#presentationMaterials,
-      resolveNodeBase: (nodeId: string) => this.#resolvePresentationTimelineBase(nodeId),
-      isChannelBlocked: (nodeId: string, channel: NodeMotionPropertyChannel) => this.#isTimelineChannelBlocked(nodeId, channel),
-      yieldedChannels: session.yieldedChannels,
-      resetUncontrolledTrackedChannels: false
-    };
+    return this.#buildTimelineApplyOptions(session, "presentation");
   }
 
   #yieldPresentationTimelines(
@@ -1661,9 +1742,18 @@ export class ThreeEditorRuntime implements EditorRuntime {
     excludeTimelineId?: string
   ): boolean {
     let yieldedAny = false;
+    const context = {
+      snapshot: this.#projectedSnapshot,
+      glbClips: this.#presentationGlbClips,
+      scanLights: this.#presentationScanLights,
+      flowIndicators: this.#presentationFlowIndicators,
+      particles: this.#presentationParticles,
+      resolveNodeObject: (id: string) => this.getNodeTarget(id),
+      resolveGlbClip: (id: string, motion: GlbClipMotion) => this.#resolveRuntimeGlbClip(id, motion)
+    };
     for (const [timelineId, session] of [...this.#presentationTimelines]) {
       if (timelineId === excludeTimelineId) continue;
-      const result = yieldTimelineSessionChannels(session, nodeId, claimedChannels);
+      const result = yieldTimelineSessionChannels(session, nodeId, claimedChannels, context);
       if (result.yieldedAny) {
         yieldedAny = true;
         if (!result.remaining) {
@@ -1678,6 +1768,12 @@ export class ThreeEditorRuntime implements EditorRuntime {
     if (this.#disposed || !this.#presentationMode || !this.#projectedSnapshot) return false;
     const timeline = getTimelineById(this.#projectedSnapshot, timelineId);
     if (!timeline) return false;
+
+    const existing = this.#presentationTimelines.get(timeline.id);
+    if (existing) {
+      disposeTimelineSessionActions(existing, this.#presentationTimelineApplyOptions(existing), false);
+      this.#presentationTimelines.delete(timeline.id);
+    }
 
     const claimedByNode = new Map<string, NodeMotionPropertyChannel[]>();
     for (const track of timeline.tracks) {
@@ -1694,7 +1790,7 @@ export class ThreeEditorRuntime implements EditorRuntime {
       this.#yieldPresentationTimelines(nodeId, channels, timeline.id);
     }
 
-    const session = createActiveTimelineSession(timeline, 0, true);
+    const session = createActiveTimelineSession(timeline, 0, true, this.#projectedSnapshot);
     this.#presentationTimelines.set(timeline.id, session);
     if ((timeline.playback?.delaySeconds ?? 0) <= 0) {
       applyTimelineSnapshotAtTime(
@@ -2017,6 +2113,9 @@ export class ThreeEditorRuntime implements EditorRuntime {
 
   #cancelActiveCameraTransitions(): void {
     this.#presentationTracks.delete(PRESENTATION_CAMERA_TRACK_KEY);
+    for (const session of this.#presentationTimelines.values()) {
+      yieldTimelineSessionCamera(session);
+    }
     if (this.#motionPreview) {
       for (const track of this.#motionPreview.tracks) {
         if (track.motion.kind === "camera-transition") {
@@ -2042,6 +2141,9 @@ export class ThreeEditorRuntime implements EditorRuntime {
     const fromCamera = captureRuntimeCameraBrowseState(this.camera, this.#controls, targetView.target);
     this.#presentationCameraBase ??= fromCamera;
     this.#presentationCameraTransitioned = true;
+    for (const session of this.#presentationTimelines.values()) {
+      yieldTimelineSessionCamera(session);
+    }
     const cameraTrack = createActiveCameraTransitionTrack(
       cloneNodeMotion(motion) as CameraTransitionMotion,
       fromCamera,

@@ -35,6 +35,28 @@
               :on-commit="handleDurationCommit"
             />
           </label>
+          <label class="ek-timeline__inline-field">
+            <span>{{ t("reactWorkbench.timeline.trigger.label") }}</span>
+            <InspectorSelect
+              :aria-label="t('reactWorkbench.timeline.trigger.label')"
+              :value="triggerMode"
+              :i18n="i18n"
+              :options="[
+                { value: 'none', label: t('reactWorkbench.timeline.trigger.none') },
+                { value: 'scene-load', label: t('reactWorkbench.timeline.trigger.sceneLoad') },
+                { value: 'click', label: t('reactWorkbench.timeline.trigger.click') }
+              ]"
+              :on-commit="handleTriggerModeChange"
+            />
+          </label>
+          <InspectorSelect
+            v-if="triggerMode === 'click' && candidates.length > 0"
+            :aria-label="t('reactWorkbench.timeline.trigger.target')"
+            :value="triggerTargetNodeId"
+            :i18n="i18n"
+            :options="candidates.map((candidate) => ({ value: candidate.id, label: candidate.name }))"
+            :on-commit="handleTriggerTargetChange"
+          />
         </div>
 
         <div class="ek-timeline__scrubber">
@@ -91,10 +113,89 @@
         </button>
       </div>
 
+      <div class="ek-timeline__action-adder">
+        <InspectorSelect
+          :aria-label="t('reactWorkbench.timeline.action.motion')"
+          :value="resolvedMotionKey"
+          :disabled="motionCandidates.length === 0"
+          :i18n="i18n"
+          :options="motionCandidateOptions"
+          :on-commit="selectDraftMotion"
+        />
+        <button
+          type="button"
+          class="ek-workbench__command-button"
+          :disabled="!resolvedMotionKey"
+          @click="handleAddMotionAction"
+        >
+          {{ t("reactWorkbench.timeline.action.addMotion") }}
+        </button>
+        <InspectorSelect
+          :aria-label="t('reactWorkbench.timeline.action.camera')"
+          :value="resolvedCameraViewId"
+          :disabled="cameraCandidates.length === 0"
+          :i18n="i18n"
+          :options="cameraCandidates.map((view) => ({ value: view.id, label: view.name }))"
+          :on-commit="selectDraftCamera"
+        />
+        <button
+          type="button"
+          class="ek-workbench__command-button"
+          :disabled="!resolvedCameraViewId"
+          @click="handleAddCameraAction"
+        >
+          {{ t("reactWorkbench.timeline.action.addCamera") }}
+        </button>
+      </div>
+
       <div class="ek-timeline__tracks">
-        <p v-if="activeTimeline.tracks.length === 0" class="ek-timeline__tracks-empty">
+        <p v-if="activeTimeline.tracks.length === 0 && actions.length === 0" class="ek-timeline__tracks-empty">
           {{ t("reactWorkbench.timeline.track.empty") }}
         </p>
+        <div
+          v-for="action in actions"
+          :key="action.id"
+          class="ek-timeline__track-row"
+          :data-missing="describeAction(action).missing || undefined"
+        >
+          <div class="ek-timeline__track-meta">
+            <span class="ek-timeline__track-name">{{ describeAction(action).targetLabel }}</span>
+            <span class="ek-timeline__track-prop">{{ describeAction(action).kindLabel }}</span>
+            <span class="ek-timeline__track-val">{{ formatActionSpan(action) }}</span>
+          </div>
+          <div class="ek-timeline__track-controls">
+            <button
+              type="button"
+              class="ek-workbench__command-button"
+              :aria-label="`${t('reactWorkbench.timeline.action.remove')} ${describeAction(action).targetLabel} ${describeAction(action).kindLabel}`"
+              @click="handleRemoveAction(action.id)"
+            >
+              {{ t("reactWorkbench.timeline.action.remove") }}
+            </button>
+          </div>
+          <div class="ek-timeline__lane">
+            <span
+              class="ek-timeline__playhead-line"
+              :style="{ left: `${effectiveDuration > 0 ? (clampedPlayhead / effectiveDuration) * 100 : 0}%` }"
+            />
+            <button
+              type="button"
+              :class="[
+                'ek-timeline__action-bar',
+                {
+                  'ek-timeline__action-bar--camera': action.kind === 'camera-transition',
+                  'ek-timeline__action-bar--selected': selectedActionId === action.id
+                }
+              ]"
+              :style="actionBarStyle(action)"
+              :aria-label="t('reactWorkbench.timeline.action.bar', { label: `${describeAction(action).targetLabel} ${describeAction(action).kindLabel}`, time: action.startTimeSeconds })"
+              :aria-pressed="selectedActionId === action.id"
+              @click="handleSelectAction(action)"
+            >
+              {{ describeAction(action).kindLabel }}
+            </button>
+          </div>
+        </div>
         <div
           v-for="track in activeTimeline.tracks"
           :key="track.id"
@@ -136,6 +237,60 @@
             />
           </div>
         </div>
+      </div>
+
+      <div v-if="activeAction" class="ek-timeline__keyframe-editor">
+        <span class="ek-timeline__keyframe-label">
+          {{ `${describeAction(activeAction).targetLabel} · ${describeAction(activeAction).kindLabel}` }}
+        </span>
+        <label class="ek-timeline__inline-field">
+          <span>{{ t("reactWorkbench.timeline.action.start") }}</span>
+          <InspectorNumberInput
+            :key="`${activeAction.id}:start`"
+            :aria-label="t('reactWorkbench.timeline.action.start')"
+            :value="activeAction.startTimeSeconds"
+            min="0"
+            step="0.1"
+            :on-commit="handleCommitActionStart"
+          />
+        </label>
+        <template v-if="activeAction.kind === 'camera-transition'">
+          <label class="ek-timeline__inline-field">
+            <span>{{ t("reactWorkbench.timeline.action.duration") }}</span>
+            <InspectorNumberInput
+              :key="`${activeAction.id}:duration`"
+              :aria-label="t('reactWorkbench.timeline.action.duration')"
+              :value="activeAction.durationSeconds"
+              min="0.1"
+              step="0.1"
+              :on-commit="handleCommitActionDuration"
+            />
+          </label>
+          <label class="ek-timeline__inline-field">
+            <span>{{ t("reactWorkbench.timeline.action.easing") }}</span>
+            <InspectorSelect
+              :aria-label="t('reactWorkbench.timeline.action.easing')"
+              :value="activeAction.easing"
+              :i18n="i18n"
+              :options="NODE_MOTION_EASINGS.map((easing) => ({ value: easing, label: t(`inspector.option.motion.easing.${easing}.label`) }))"
+              :on-commit="handleCommitActionEasing"
+            />
+          </label>
+        </template>
+        <label v-else-if="activeAction.durationSeconds !== undefined" class="ek-timeline__inline-field">
+          <span>{{ t("reactWorkbench.timeline.action.duration") }}</span>
+          <InspectorNumberInput
+            :key="`${activeAction.id}:duration`"
+            :aria-label="t('reactWorkbench.timeline.action.duration')"
+            :value="activeAction.durationSeconds"
+            min="0.1"
+            step="0.1"
+            :on-commit="handleCommitActionDuration"
+          />
+        </label>
+        <button type="button" class="ek-workbench__command-button" @click="handleRemoveAction(activeAction.id)">
+          {{ t("reactWorkbench.timeline.action.delete") }}
+        </button>
       </div>
 
       <div v-if="activeTrack && activeKeyframe" class="ek-timeline__keyframe-editor">
@@ -213,29 +368,44 @@
 import { computed, onBeforeUnmount, ref, toRaw, useId, watchEffect } from "vue";
 import {
   addOrUpdateTimelineKeyframeAtTime,
+  addTimelineCameraTransitionAction,
+  addTimelineNodeMotionAction,
   addTimelinePropertyTrack,
   createDefaultSceneTimeline,
   evaluateTimelineAtTime,
+  formatTimelineActionMotionRef,
   formatTimelineEvaluatedValue,
   getAvailableTimelinePropertiesForNode,
   getSceneTimelines,
+  getTimelineActionNodeMotionCandidates,
+  getTimelineActions,
+  getTimelineCameraViewCandidates,
   getTimelineEffectiveDurationSeconds,
   getTimelineTrackNodeCandidates,
   NODE_MOTION_EASINGS,
   removeSceneTimeline,
+  removeTimelineAction,
   removeTimelineKeyframe,
   removeTimelineTrack,
+  resolveTimelineActionNaturalDurationSeconds,
+  resolveTimelineCameraActionView,
+  resolveTimelineNodeMotionAction,
+  updateTimelineActionDuration,
+  updateTimelineActionStartTime,
+  updateTimelineCameraActionEasing,
   updateTimelineDuration,
   updateTimelineKeyframeColor,
   updateTimelineKeyframeEasing,
   updateTimelineKeyframeOpacity,
   updateTimelineKeyframeTime,
   updateTimelineKeyframeVectorAxis,
+  updateTimelineTrigger,
   type Editor,
   type EditorRuntime,
   type RuntimeTimelinePreviewState,
   type SceneSnapshot,
   type SceneTimeline,
+  type TimelineAction,
   type TimelineKeyframeProperty
 } from "@ek-aiot/3d-editor-core";
 import InspectorNumberInput from "./InspectorNumberInput.vue";
@@ -267,8 +437,11 @@ const activeTimeline = computed(() => timelines.value.find((entry) => entry.id =
 const previewState = ref<RuntimeTimelinePreviewState | null>(null);
 const playheadSeconds = ref(0);
 const selectedKeyframe = ref<{ trackId: string; keyframeId: string } | null>(null);
+const selectedActionId = ref<string | null>(null);
 const draftNodeId = ref("");
 const draftProperty = ref<TimelineKeyframeProperty>("position");
+const draftMotionKey = ref("");
+const draftCameraViewId = ref("");
 const invalidKey = ref<TimelineMessageKey | null>(null);
 
 watchEffect((onCleanup) => {
@@ -312,12 +485,39 @@ const resolvedProperty = computed<TimelineKeyframeProperty | "">(() => (
     : (availableProperties.value[0] ?? "")
 ));
 
-const effectiveDuration = computed(() => activeTimeline.value ? getTimelineEffectiveDurationSeconds(activeTimeline.value) : 5);
+const motionCandidates = computed(() => getTimelineActionNodeMotionCandidates(props.snapshot));
+const resolvedMotionKey = computed(() => {
+  if (draftMotionKey.value && motionCandidates.value.some((candidate) => candidate.key === draftMotionKey.value)) {
+    return draftMotionKey.value;
+  }
+  return motionCandidates.value[0]?.key ?? "";
+});
+const motionCandidateOptions = computed(() => motionCandidates.value.map((candidate) => {
+  const kindLabel = t(`inspector.option.motion.kind.${candidate.motionKind}.label` as TimelineMessageKey);
+  const clipSuffix = candidate.motion.kind === "glb-clip" && candidate.motion.clipName
+    ? ` (${candidate.motion.clipName})`
+    : "";
+  return {
+    value: candidate.key,
+    label: `${candidate.nodeName} · ${kindLabel}${clipSuffix}`
+  };
+}));
+
+const cameraCandidates = computed(() => getTimelineCameraViewCandidates(props.snapshot));
+const resolvedCameraViewId = computed(() => {
+  if (draftCameraViewId.value && cameraCandidates.value.some((candidate) => candidate.id === draftCameraViewId.value)) {
+    return draftCameraViewId.value;
+  }
+  return cameraCandidates.value[0]?.id ?? "";
+});
+
+const effectiveDuration = computed(() => activeTimeline.value ? getTimelineEffectiveDurationSeconds(activeTimeline.value, props.snapshot) : 5);
 const clampedPlayhead = computed(() => Math.min(Math.max(playheadSeconds.value, 0), effectiveDuration.value));
 const evaluatedMap = computed(() => (
   activeTimeline.value ? evaluateTimelineAtTime(activeTimeline.value, clampedPlayhead.value) : new Map()
 ));
 
+const actions = computed(() => activeTimeline.value ? getTimelineActions(activeTimeline.value) : []);
 const activeTrack = computed(() => (
   activeTimeline.value && selectedKeyframe.value
     ? activeTimeline.value.tracks.find((track) => track.id === selectedKeyframe.value!.trackId) ?? null
@@ -327,6 +527,18 @@ const activeKeyframe = computed(() => (
   activeTrack.value && selectedKeyframe.value
     ? activeTrack.value.keyframes.find((kf) => kf.id === selectedKeyframe.value!.keyframeId) ?? null
     : null
+));
+const activeAction = computed(() => (
+  activeTimeline.value && selectedActionId.value
+    ? actions.value.find((entry) => entry.id === selectedActionId.value) ?? null
+    : null
+));
+
+const triggerMode = computed(() => activeTimeline.value?.trigger?.kind ?? "none");
+const triggerTargetNodeId = computed(() => (
+  activeTimeline.value?.trigger?.kind === "click"
+    ? (activeTimeline.value.trigger.targetNodeId ?? candidates.value[0]?.id ?? "")
+    : ""
 ));
 
 const isPreviewActive = computed(() => Boolean(previewState.value && activeTimeline.value && previewState.value.timelineId === activeTimeline.value.id));
@@ -344,6 +556,7 @@ function selectTimeline(value: string): boolean {
   props.runtime?.stopTimelinePreview?.();
   selectedTimelineId.value = value;
   selectedKeyframe.value = null;
+  selectedActionId.value = null;
   playheadSeconds.value = 0;
   return true;
 }
@@ -358,12 +571,23 @@ function selectDraftProperty(value: string): boolean {
   return true;
 }
 
+function selectDraftMotion(value: string): boolean {
+  draftMotionKey.value = value;
+  return true;
+}
+
+function selectDraftCamera(value: string): boolean {
+  draftCameraViewId.value = value;
+  return true;
+}
+
 function handleCreateTimeline(): void {
   const latest = getSceneTimelines(rawEditor.getSnapshot());
   const created = createDefaultSceneTimeline(latest);
   if (saveTimelines([...latest, created])) {
     selectedTimelineId.value = created.id;
     selectedKeyframe.value = null;
+    selectedActionId.value = null;
     playheadSeconds.value = 0;
   }
 }
@@ -376,6 +600,7 @@ function handleDeleteTimeline(): void {
   if (saveTimelines(next)) {
     selectedTimelineId.value = next[0]?.id ?? null;
     selectedKeyframe.value = null;
+    selectedActionId.value = null;
     playheadSeconds.value = 0;
   }
 }
@@ -389,6 +614,35 @@ function handleDurationCommit(rawValue: string): boolean {
     return false;
   }
   return saveTimelines(next);
+}
+
+function handleTriggerModeChange(mode: string): boolean {
+  if (!activeTimeline.value) return false;
+  const latest = getSceneTimelines(rawEditor.getSnapshot());
+  if (mode === "none") {
+    const next = updateTimelineTrigger(latest, activeTimeline.value.id, undefined);
+    return next ? saveTimelines(next) : false;
+  }
+  if (mode === "scene-load") {
+    const next = updateTimelineTrigger(latest, activeTimeline.value.id, { kind: "scene-load" });
+    return next ? saveTimelines(next) : false;
+  }
+  const targetNodeId = activeTimeline.value.trigger?.kind === "click" && activeTimeline.value.trigger.targetNodeId
+    ? activeTimeline.value.trigger.targetNodeId
+    : (candidates.value[0]?.id ?? undefined);
+  const next = updateTimelineTrigger(
+    latest,
+    activeTimeline.value.id,
+    targetNodeId ? { kind: "click", targetNodeId } : { kind: "click" }
+  );
+  return next ? saveTimelines(next) : false;
+}
+
+function handleTriggerTargetChange(targetNodeId: string): boolean {
+  if (!activeTimeline.value) return false;
+  const latest = getSceneTimelines(rawEditor.getSnapshot());
+  const next = updateTimelineTrigger(latest, activeTimeline.value.id, { kind: "click", targetNodeId });
+  return next ? saveTimelines(next) : false;
 }
 
 function handleScrub(nextTime: number): void {
@@ -449,13 +703,104 @@ function handleAddKeyframe(trackId: string): void {
   );
   if (!added) return;
   if (saveTimelines(added.timelines)) {
+    selectedActionId.value = null;
     selectedKeyframe.value = { trackId, keyframeId: added.keyframeId };
   }
 }
 
 function handleSelectMarker(trackId: string, keyframeId: string, timeSeconds: number): void {
+  selectedActionId.value = null;
   selectedKeyframe.value = { trackId, keyframeId };
   handleScrub(timeSeconds);
+}
+
+function handleAddMotionAction(): void {
+  if (!activeTimeline.value || !resolvedMotionKey.value) return;
+  const candidate = motionCandidates.value.find((entry) => entry.key === resolvedMotionKey.value);
+  if (!candidate) return;
+  const latestSnap = rawEditor.getSnapshot();
+  const latest = getSceneTimelines(latestSnap);
+  const added = addTimelineNodeMotionAction(
+    latest,
+    activeTimeline.value.id,
+    latestSnap,
+    candidate.nodeId,
+    candidate.motionId ?? candidate.motionIndex,
+    clampedPlayhead.value
+  );
+  if (!added) return;
+  if (saveTimelines(added.timelines)) {
+    selectedKeyframe.value = null;
+    selectedActionId.value = added.actionId;
+  }
+}
+
+function handleAddCameraAction(): void {
+  if (!activeTimeline.value || !resolvedCameraViewId.value) return;
+  const latestSnap = rawEditor.getSnapshot();
+  const latest = getSceneTimelines(latestSnap);
+  const added = addTimelineCameraTransitionAction(
+    latest,
+    activeTimeline.value.id,
+    latestSnap,
+    resolvedCameraViewId.value,
+    clampedPlayhead.value
+  );
+  if (!added) return;
+  if (saveTimelines(added.timelines)) {
+    selectedKeyframe.value = null;
+    selectedActionId.value = added.actionId;
+  }
+}
+
+function handleRemoveAction(actionId: string): void {
+  if (!activeTimeline.value) return;
+  const latest = getSceneTimelines(rawEditor.getSnapshot());
+  const next = removeTimelineAction(latest, activeTimeline.value.id, actionId);
+  if (saveTimelines(next) && selectedActionId.value === actionId) {
+    selectedActionId.value = null;
+  }
+}
+
+function handleSelectAction(action: TimelineAction): void {
+  selectedKeyframe.value = null;
+  selectedActionId.value = action.id;
+  handleScrub(action.startTimeSeconds);
+}
+
+function handleCommitActionStart(rawValue: string): boolean {
+  if (!activeTimeline.value || !activeAction.value) return false;
+  const latestSnap = rawEditor.getSnapshot();
+  const latest = getSceneTimelines(latestSnap);
+  const next = updateTimelineActionStartTime(latest, activeTimeline.value.id, activeAction.value.id, rawValue, latestSnap);
+  if (!next) {
+    invalidKey.value = "reactWorkbench.timeline.invalid.actionStart";
+    return false;
+  }
+  const ok = saveTimelines(next);
+  if (ok) {
+    const parsed = Number(rawValue);
+    if (Number.isFinite(parsed)) playheadSeconds.value = parsed;
+  }
+  return ok;
+}
+
+function handleCommitActionDuration(rawValue: string): boolean {
+  if (!activeTimeline.value || !activeAction.value) return false;
+  const latest = getSceneTimelines(rawEditor.getSnapshot());
+  const next = updateTimelineActionDuration(latest, activeTimeline.value.id, activeAction.value.id, rawValue);
+  if (!next) {
+    invalidKey.value = "reactWorkbench.timeline.invalid.actionDuration";
+    return false;
+  }
+  return saveTimelines(next);
+}
+
+function handleCommitActionEasing(easing: string): boolean {
+  if (!activeTimeline.value || !activeAction.value || activeAction.value.kind !== "camera-transition") return false;
+  const latest = getSceneTimelines(rawEditor.getSnapshot());
+  const next = updateTimelineCameraActionEasing(latest, activeTimeline.value.id, activeAction.value.id, easing);
+  return next ? saveTimelines(next) : false;
 }
 
 function handleCommitKeyframeTime(rawValue: string): boolean {
@@ -538,6 +883,55 @@ function propertyLabel(property: TimelineKeyframeProperty): string {
 function nodeDisplayName(nodeId: string): string {
   const node = props.snapshot.nodes[nodeId];
   return node ? (node.name || node.id) : t("reactWorkbench.timeline.track.missingNode", { nodeId });
+}
+
+function describeAction(action: TimelineAction): { targetLabel: string; kindLabel: string; missing: boolean } {
+  if (action.kind === "camera-transition") {
+    const view = resolveTimelineCameraActionView(props.snapshot, action);
+    return {
+      targetLabel: view ? (view.name || view.id) : t("reactWorkbench.timeline.action.missingCamera", { cameraViewId: action.cameraViewId }),
+      kindLabel: t("reactWorkbench.timeline.action.cameraKind"),
+      missing: !view
+    };
+  }
+  const resolved = resolveTimelineNodeMotionAction(props.snapshot, action);
+  if (!resolved) {
+    return {
+      targetLabel: nodeDisplayName(action.nodeId),
+      kindLabel: t("reactWorkbench.timeline.action.missingMotion", { motionRef: formatTimelineActionMotionRef(action) }),
+      missing: true
+    };
+  }
+  const kindKey = `inspector.option.motion.kind.${resolved.motion.kind}.label` as TimelineMessageKey;
+  const baseKindLabel = t(kindKey);
+  const clipSuffix = resolved.motion.kind === "glb-clip" && resolved.motion.clipName
+    ? ` (${resolved.motion.clipName})`
+    : "";
+  return {
+    targetLabel: nodeDisplayName(action.nodeId),
+    kindLabel: `${baseKindLabel}${clipSuffix}`,
+    missing: false
+  };
+}
+
+function formatActionSpan(action: TimelineAction): string {
+  const span = action.durationSeconds ?? resolveTimelineActionNaturalDurationSeconds(action, props.snapshot);
+  if (span !== null) {
+    return `${action.startTimeSeconds.toFixed(2)}s–${(action.startTimeSeconds + span).toFixed(2)}s`;
+  }
+  return `${action.startTimeSeconds.toFixed(2)}s+`;
+}
+
+function actionBarStyle(action: TimelineAction): { left: string; width: string } {
+  const duration = Math.max(effectiveDuration.value, 1e-6);
+  const leftPercent = Math.min(Math.max((action.startTimeSeconds / duration) * 100, 0), 100);
+  const span = action.durationSeconds ?? resolveTimelineActionNaturalDurationSeconds(action, props.snapshot);
+  const endTime = span !== null ? Math.min(action.startTimeSeconds + span, duration) : duration;
+  const widthPercent = Math.max(((endTime - action.startTimeSeconds) / duration) * 100, 4);
+  return {
+    left: `${leftPercent}%`,
+    width: `${Math.min(widthPercent, 100 - leftPercent)}%`
+  };
 }
 
 function isMarkerSelected(trackId: string, keyframeId: string): boolean {

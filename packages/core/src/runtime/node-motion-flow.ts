@@ -251,6 +251,17 @@ export class NodeMotionFlowIndicatorController {
     track.mesh.matrixWorldNeedsUpdate = true;
   }
 
+  setTrackElapsedSeconds(track: ActiveFlowIndicatorTrack, elapsedSeconds: number): void {
+    const safeElapsed = Number.isFinite(elapsedSeconds) && elapsedSeconds > 0 ? elapsedSeconds : 0;
+    track.phase = evaluateFlowIndicatorPhaseDelta(safeElapsed, track.effectiveSpeed, track.motion.direction);
+    track.material.uniforms.uPhase!.value = track.phase;
+    track.material.uniforms.uArrowDir!.value = resolveArrowDirection(track.effectiveSpeed, track.motion.direction);
+    track.root.updateWorldMatrix(true, true);
+    track.mesh.visible = isHierarchyVisible(track.root);
+    track.mesh.matrix.multiplyMatrices(track.root.matrixWorld, track.localMatrix);
+    track.mesh.matrixWorldNeedsUpdate = true;
+  }
+
   disposeTrack(track: ActiveFlowIndicatorTrack): void {
     if (!this.#tracks.delete(track)) return;
     track.mesh.removeFromParent();

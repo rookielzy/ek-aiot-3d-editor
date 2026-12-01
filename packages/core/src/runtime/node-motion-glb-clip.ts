@@ -351,6 +351,26 @@ export class NodeMotionGlbClipController {
     return { active: frame.active, updatedObjects, ownedBindings };
   }
 
+  restoreTrackTargets(track: ActiveGlbClipTrack): Set<Object3D> {
+    const updatedObjects = new Set<Object3D>();
+    for (const binding of track.bindings) {
+      if (track.yieldedKeys.has(glbClipBindingKey(binding.targetObject, binding.channel))) continue;
+      const saved = this.#originalStates.get(binding.targetObject);
+      if (!saved) continue;
+      if (binding.channel === "position") {
+        binding.targetObject.position.copy(saved.position);
+      } else if (binding.channel === "rotation") {
+        binding.targetObject.quaternion.copy(saved.quaternion);
+      } else if (binding.channel === "scale") {
+        binding.targetObject.scale.copy(saved.scale);
+      } else if (binding.channel === "morph") {
+        restoreMorphInfluences(binding.targetObject, saved.morphTargetInfluences);
+      }
+      updatedObjects.add(binding.targetObject);
+    }
+    return updatedObjects;
+  }
+
   disposeTrack(track: ActiveGlbClipTrack): void {
     if (!track.mixer) return;
     // Three.js uncacheRoot restores each PropertyMixer's original state; snapshot

@@ -5,6 +5,7 @@ import {
   AssetResolverBridge,
   createEditor,
   getSceneTimelines,
+  getTimelineActions,
   type Editor,
   type GltfLoaderAdapter,
   type RendererLike,
@@ -313,5 +314,246 @@ export async function verifyWorkbenchTimelineKeyframes(
     editor.dispose();
     doorMaterial.dispose();
     lampMaterial.dispose();
+  }
+}
+
+export async function verifyWorkbenchTimelineActionSequencing(
+  locale: SupportedLocale,
+  mountWorkbench: (props: {
+    editor: Editor;
+    resolver: AssetResolverBridge;
+    loader: GltfLoaderAdapter;
+    rendererFactory(container: HTMLElement): RendererLike;
+    defaultLocale: SupportedLocale;
+  }, host: HTMLElement) => { unmount(): void },
+  selectOption: (trigger: HTMLElement, value: string) => void | Promise<void>
+) {
+  window.localStorage?.removeItem?.("ek-aiot.workbench.locale");
+  const editor = createEditor();
+  editor.dispatch({
+    type: "import-glb",
+    objectId: "door",
+    name: "Door",
+    asset: { id: "door-asset", source: { bytes: new Uint8Array([1, 2, 3, 4]) } }
+  });
+  editor.dispatch({
+    type: "import-glb",
+    objectId: "conveyor",
+    name: "Conveyor",
+    asset: { id: "conveyor-asset", source: { bytes: new Uint8Array([5, 6, 7, 8]) } }
+  });
+  editor.dispatch({
+    type: "create-camera-view",
+    view: {
+      id: "cam-workstation",
+      name: "Workstation",
+      projection: { kind: "perspective", fov: 40 },
+      position: [10, 6, 10],
+      target: [0, 1, 0],
+      near: 0.1,
+      far: 200
+    }
+  });
+  editor.dispatch({
+    type: "set-node-motion",
+    nodeId: "door",
+    motion: {
+      id: "door-open",
+      kind: "fixed-rotation",
+      axis: "y",
+      degrees: 90,
+      durationSeconds: 1,
+      easing: "linear"
+    }
+  });
+  editor.dispatch({
+    type: "set-node-motion",
+    nodeId: "conveyor",
+    motion: {
+      id: "conveyor-flow",
+      kind: "flow-indicator",
+      shape: "linear-plane",
+      axis: "x",
+      direction: "forward",
+      color: "#22c55e",
+      speed: 2,
+      trigger: { kind: "click" }
+    }
+  });
+
+  const makeLoader = (): GltfLoaderAdapter => {
+    let index = 0;
+    return {
+      load: async () => {
+        const group = new Group();
+        const isDoor = index % 2 === 0;
+        index += 1;
+        group.add(new Mesh(
+          new BoxGeometry(isDoor ? 1 : 4, isDoor ? 2 : 0.4, isDoor ? 0.2 : 1),
+          new MeshStandardMaterial({ color: isDoor ? "#cbd5e1" : "#475569" })
+        ));
+        return group;
+      }
+    };
+  };
+
+  const createFakeRenderer = (container: HTMLElement): RendererLike => {
+    container.getBoundingClientRect = () => new DOMRect(0, 0, 240, 240);
+    const canvas = container.ownerDocument.createElement("canvas");
+    canvas.setPointerCapture = () => {};
+    canvas.releasePointerCapture = () => {};
+    return {
+      domElement: canvas,
+      setSize() {},
+      render() {},
+      dispose() {}
+    };
+  };
+
+  const labels = locale === "en"
+    ? {
+      toggleTimeline: "Timeline",
+      panel: "Timeline",
+      createTimeline: "Create timeline",
+      actionCamera: "Action camera",
+      addCameraAction: "Add camera action",
+      actionMotion: "Action motion",
+      addMotionAction: "Add motion action",
+      actionStart: "Action start (s)",
+      playhead: "Playhead",
+      stopPreview: "Stop preview",
+      enterPresentation: "Presentation mode",
+      exitPresentation: "Exit presentation",
+      playTimeline: "Play: Timeline 1"
+    }
+    : {
+      toggleTimeline: "时间轴",
+      panel: "时间轴",
+      createTimeline: "新建时间轴",
+      actionCamera: "动作视角",
+      addCameraAction: "添加相机动作",
+      actionMotion: "动作动效",
+      addMotionAction: "添加动效动作",
+      actionStart: "开始时刻 (秒)",
+      playhead: "播放头",
+      stopPreview: "停止预览",
+      enterPresentation: "展示模式",
+      exitPresentation: "退出展示",
+      playTimeline: "播放：Timeline 1"
+    };
+
+  const findFlowMesh = (targetEditor: Editor) => {
+    let found: Mesh | null = null;
+    targetEditor.getRuntime()?.scene.traverse((obj) => {
+      if (obj instanceof Mesh && obj.userData?.runtimeMotionEffect === "flow-indicator") {
+        found = obj;
+      }
+    });
+    return found;
+  };
+
+  const host = document.createElement("div");
+  document.body.append(host);
+  const view = mountWorkbench({
+    editor,
+    resolver: new AssetResolverBridge((asset) => ({ uri: `/${asset.id}.glb` })),
+    loader: makeLoader(),
+    rendererFactory: createFakeRenderer,
+    defaultLocale: locale
+  }, host);
+
+  try {
+    await waitFor(() => expect(editor.getRuntime()?.getNodeTarget("door")).toBeTruthy());
+    await waitFor(() => expect(editor.getRuntime()?.getNodeTarget("conveyor")).toBeTruthy());
+
+    const ui = within(host);
+    fireEvent.click(ui.getByRole("button", { name: labels.toggleTimeline, exact: true }));
+    const panelEl = await ui.findByRole("region", { name: labels.panel, exact: true });
+    const timeline = within(panelEl);
+
+    fireEvent.click(timeline.getByRole("button", { name: labels.createTimeline, exact: true }));
+    await waitFor(() => expect(getSceneTimelines(editor.getSnapshot())).toHaveLength(1));
+
+    // Schedule Camera Transition at t=0
+    await selectOption(timeline.getByRole<HTMLElement>("combobox", { name: labels.actionCamera, exact: true }), "cam-workstation");
+    fireEvent.click(timeline.getByRole("button", { name: labels.addCameraAction, exact: true }));
+    await waitFor(() => expect(getTimelineActions(getSceneTimelines(editor.getSnapshot())[0])).toHaveLength(1));
+
+    // Schedule Door Open at t=1 (add at 0 then adjust start time via input)
+    await selectOption(timeline.getByRole<HTMLElement>("combobox", { name: labels.actionMotion, exact: true }), "door\0id:door-open");
+    fireEvent.click(timeline.getByRole("button", { name: labels.addMotionAction, exact: true }));
+    await waitFor(() => expect(getTimelineActions(getSceneTimelines(editor.getSnapshot())[0])).toHaveLength(2));
+    const doorStartInput = timeline.getByRole<HTMLInputElement>("spinbutton", { name: labels.actionStart, exact: true });
+    fireEvent.input(doorStartInput, { target: { value: "1" } });
+    fireEvent.keyDown(doorStartInput, { key: "Enter" });
+    await waitFor(() => expect(getTimelineActions(getSceneTimelines(editor.getSnapshot())[0])[1]!.startTimeSeconds).toBe(1));
+
+    // Scrub to t=2 and schedule Conveyor Flow at t=2
+    const playhead = () => timeline.getByRole<HTMLInputElement>("slider", { name: labels.playhead, exact: true });
+    fireEvent.input(playhead(), { target: { value: "2" } });
+    fireEvent.change(playhead(), { target: { value: "2" } });
+    await selectOption(timeline.getByRole<HTMLElement>("combobox", { name: labels.actionMotion, exact: true }), "conveyor\0id:conveyor-flow");
+    fireEvent.click(timeline.getByRole("button", { name: labels.addMotionAction, exact: true }));
+    await waitFor(() => expect(getTimelineActions(getSceneTimelines(editor.getSnapshot())[0])).toHaveLength(3));
+    expect(getTimelineActions(getSceneTimelines(editor.getSnapshot())[0])[2]!.startTimeSeconds).toBe(2);
+
+    // Wait for runtime projection to settle and scrub key moments: t=0.5, t=1.5, t=2.5
+    await waitFor(() => expect(editor.getRuntime()?.getNodeTarget("door")).toBeTruthy());
+    const runtime = editor.getRuntime()!;
+    const doorObj = runtime.getNodeTarget("door")!;
+    const initialCamPos = runtime.camera.position.clone();
+
+    fireEvent.input(playhead(), { target: { value: "1.5" } });
+    fireEvent.change(playhead(), { target: { value: "1.5" } });
+    await waitFor(() => expect(doorObj.rotation.y).toBeCloseTo(Math.PI / 4, 2));
+    expect(runtime.camera.position.x).toBeCloseTo(10, 2);
+    expect(findFlowMesh(editor)).toBeNull();
+
+    fireEvent.input(playhead(), { target: { value: "2.5" } });
+    fireEvent.change(playhead(), { target: { value: "2.5" } });
+    await waitFor(() => expect(doorObj.rotation.y).toBeCloseTo(Math.PI / 2, 2));
+    expect(findFlowMesh(editor)).not.toBeNull();
+
+    // Stop preview restores camera, door, and removes flow overlay
+    fireEvent.click(timeline.getByRole("button", { name: labels.stopPreview, exact: true }));
+    await waitFor(() => expect(runtime.getTimelinePreviewState?.()).toBeNull());
+    expect(doorObj.rotation.y).toBeCloseTo(0, 4);
+    expect(runtime.camera.position.distanceTo(initialCamPos)).toBeCloseTo(0, 3);
+    expect(findFlowMesh(editor)).toBeNull();
+
+    // Export .ek3d, reopen in fresh workbench, enter Presentation Mode, and trigger the timeline button!
+    const exported = editor.exportProject();
+    expect(exported.ok).toBe(true);
+    const reopened = createEditor();
+    expect(reopened.importProject(exported.packageBytes!).ok).toBe(true);
+    expect(getTimelineActions(getSceneTimelines(reopened.getSnapshot())[0])).toHaveLength(3);
+
+    const reopenedHost = document.createElement("div");
+    document.body.append(reopenedHost);
+    const reopenedView = mountWorkbench({
+      editor: reopened,
+      resolver: new AssetResolverBridge((asset) => ({ uri: `/${asset.id}.glb` })),
+      loader: makeLoader(),
+      rendererFactory: createFakeRenderer,
+      defaultLocale: locale
+    }, reopenedHost);
+    try {
+      await waitFor(() => expect(reopened.getRuntime()?.getNodeTarget("door")).toBeTruthy());
+      const reopenedUi = within(reopenedHost);
+      fireEvent.click(reopenedUi.getByRole("button", { name: labels.enterPresentation, exact: true }));
+      const playTimelineBtn = await reopenedUi.findByRole("button", { name: labels.playTimeline, exact: true });
+      fireEvent.click(playTimelineBtn);
+      await waitFor(() => expect(reopened.getRuntime()?.isPresentationMode?.()).toBe(true));
+      fireEvent.click(reopenedUi.getByRole("button", { name: labels.exitPresentation, exact: true }));
+      await waitFor(() => expect(reopened.getRuntime()?.isPresentationMode?.()).toBe(false));
+    } finally {
+      reopenedView.unmount();
+      reopenedHost.remove();
+      reopened.dispose();
+    }
+  } finally {
+    view.unmount();
+    host.remove();
+    editor.dispose();
   }
 }

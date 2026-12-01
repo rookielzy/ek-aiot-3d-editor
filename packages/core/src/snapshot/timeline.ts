@@ -1,18 +1,27 @@
 import { Color } from "three";
+import type { AuthoredCameraView, CameraViewId } from "../cameras/types";
 import { isPlainRecord } from "./json";
 import {
   cloneNodeMotionPlayback,
   cloneNodeMotionTrigger,
   evaluateNodeMotionEasing,
+  getGlbAnimationClipsFromSnapshot,
+  getNodeMotions,
   isNodeMotionEasing,
   isNodeMotionPlayback,
   isNodeMotionTrigger,
+  isTriggerableNodeMotion,
+  resolveGlbAnimationClip,
+  resolveNodeMotionCameraView,
+  resolveNodeMotionPlayback,
+  resolvePathMotionDurationSeconds,
   supportsNodeMaterialMotion,
   supportsNodeMotion,
   type NodeMotionEasing,
   type NodeMotionPlayback,
   type NodeMotionPropertyChannel,
-  type NodeMotionTrigger
+  type NodeMotionTrigger,
+  type TriggerableNodeMotion
 } from "./node-motion";
 import { isColorString, isFiniteNumber, isFiniteRange, isVector } from "./primitives";
 import type { NodeId, SceneNode, SceneSnapshot } from "./types";
@@ -86,6 +95,35 @@ export type TimelinePropertyTrack =
 
 export type TimelineTrack = TimelinePropertyTrack;
 
+export interface TimelineNodeMotionAction {
+  id: string;
+  kind: "node-motion";
+  nodeId: NodeId;
+  motionId?: string;
+  motionIndex?: number;
+  startTimeSeconds: number;
+  durationSeconds?: number;
+}
+
+export interface TimelineCameraTransitionAction {
+  id: string;
+  kind: "camera-transition";
+  cameraViewId: CameraViewId;
+  startTimeSeconds: number;
+  durationSeconds: number;
+  easing: NodeMotionEasing;
+}
+
+export type TimelineAction =
+  | TimelineNodeMotionAction
+  | TimelineCameraTransitionAction;
+
+export interface ResolvedTimelineNodeMotionAction {
+  node: SceneNode;
+  motion: TriggerableNodeMotion;
+  motionIndex: number;
+}
+
 export interface SceneTimeline {
   id: string;
   name: string;
@@ -93,6 +131,7 @@ export interface SceneTimeline {
   playback?: NodeMotionPlayback;
   trigger?: NodeMotionTrigger;
   tracks: TimelineTrack[];
+  actions?: TimelineAction[];
 }
 
 export type TimelineEvaluatedTrackValue =
@@ -169,13 +208,132 @@ export function getSupportedTimelineProperties(node: SceneNode | undefined): rea
   return ["position", "rotation", "scale"];
 }
 
-export function getTimelineEffectiveDurationSeconds(timeline: SceneTimeline): number {
+export function getTimelineActions(timeline: Pick<SceneTimeline, "actions"> | undefined): readonly TimelineAction[] {
+  return timeline?.actions ?? [];
+}
+
+export function formatTimelineActionMotionRef(
+  action: Pick<TimelineNodeMotionAction, "motionId" | "motionIndex">
+): string {
+  if (action.motionId !== undefined && action.motionId.trim().length > 0) {
+    return action.motionId;
+  }
+  if (action.motionIndex !== undefined) {
+    return `#${action.motionIndex}`;
+  }
+  return "(none)";
+}
+
+export function timelineActionRefKey(action: TimelineAction): string {
+  if (action.kind === "camera-transition") {
+    return `camera\0${action.cameraViewId}`;
+  }
+  return `motion\0${action.nodeId}\0${action.motionId ?? ""}\0${action.motionIndex ?? ""}`;
+}
+
+export function resolveTimelineNodeMotionAction(
+  snapshot: Pick<SceneSnapshot, "nodes"> | undefined,
+  action: Pick<TimelineNodeMotionAction, "nodeId" | "motionId" | "motionIndex">
+): ResolvedTimelineNodeMotionAction | null {
+  if (!snapshot) return null;
+  const node = snapshot.nodes[action.nodeId];
+  if (!supportsNodeMotion(node)) return null;
+  const motions = getNodeMotions(node);
+  if (action.motionId !== undefined && action.motionId.trim().length > 0) {
+    const motionIndex = motions.findIndex((entry) => entry.id === action.motionId);
+    if (motionIndex < 0) return null;
+    const motion = motions[motionIndex]!;
+    return isTriggerableNodeMotion(motion) ? { node, motion, motionIndex } : null;
+  }
+  if (action.motionIndex !== undefined && Number.isInteger(action.motionIndex) && action.motionIndex >= 0) {
+    const motion = motions[action.motionIndex];
+    if (!motion || !isTriggerableNodeMotion(motion)) return null;
+    return { node, motion, motionIndex: action.motionIndex };
+  }
+  return null;
+}
+
+export function resolveTimelineCameraActionView(
+  snapshot: Partial<Pick<SceneSnapshot, "cameras">> | undefined,
+  action: Pick<TimelineCameraTransitionAction, "cameraViewId">
+): AuthoredCameraView | null {
+  return resolveNodeMotionCameraView(snapshot, action.cameraViewId);
+}
+
+export function resolveTimelineActionNaturalDurationSeconds(
+  action: TimelineAction,
+  snapshot?: Pick<SceneSnapshot, "nodes"> & Partial<Pick<SceneSnapshot, "objects" | "assets">>
+): number | null {
+  if (action.kind === "camera-transition") {
+    return action.durationSeconds;
+  }
+  const resolved = resolveTimelineNodeMotionAction(snapshot, action);
+  if (!resolved) return action.durationSeconds ?? null;
+  const { motion } = resolved;
+  if (motion.kind === "camera-transition") {
+    return (motion.delaySeconds ?? 0) + motion.durationSeconds;
+  }
+  if (
+    motion.kind === "fixed-rotation" ||
+    motion.kind === "one-way-translation" ||
+    motion.kind === "material-transition" ||
+    motion.kind === "scale" ||
+    motion.kind === "path"
+  ) {
+    const playback = resolveNodeMotionPlayback(motion);
+    const legDuration = motion.kind === "path" ? resolvePathMotionDurationSeconds(motion) : motion.durationSeconds;
+    if (playback.mode === "once") {
+      return playback.delaySeconds + legDuration;
+    }
+    return action.durationSeconds ?? null;
+  }
+  if (motion.kind === "explode") {
+    const playback = resolveNodeMotionPlayback(motion);
+    const legDuration = Math.max(0, motion.parts.length - 1) * Math.max(0, motion.staggerSeconds) + motion.durationSeconds;
+    if (playback.mode === "once") {
+      return playback.delaySeconds + legDuration;
+    }
+    return action.durationSeconds ?? null;
+  }
+  if (motion.kind === "glb-clip") {
+    const playback = resolveNodeMotionPlayback(motion);
+    const clips = snapshot ? getGlbAnimationClipsFromSnapshot(snapshot, action.nodeId) : [];
+    const clip = resolveGlbAnimationClip(clips, motion);
+    const clipDuration = clip?.durationSeconds;
+    if (clipDuration === undefined || !Number.isFinite(clipDuration) || clipDuration <= 0) {
+      return action.durationSeconds ?? null;
+    }
+    const speed = motion.speed > 0 ? motion.speed : 1;
+    const singlePass = clipDuration / speed;
+    if (playback.mode === "once") {
+      return playback.delaySeconds + singlePass;
+    }
+    if (motion.repetitions !== undefined && Number.isInteger(motion.repetitions) && motion.repetitions > 0) {
+      const cycleMultiplier = playback.mode === "ping-pong" ? 2 : 1;
+      return playback.delaySeconds + singlePass * cycleMultiplier * motion.repetitions;
+    }
+    return action.durationSeconds ?? null;
+  }
+  return action.durationSeconds ?? null;
+}
+
+export function getTimelineEffectiveDurationSeconds(
+  timeline: SceneTimeline,
+  snapshot?: Pick<SceneSnapshot, "nodes"> & Partial<Pick<SceneSnapshot, "objects" | "assets">>
+): number {
   let maxTime = timeline.durationSeconds;
   for (const track of timeline.tracks) {
     for (const keyframe of track.keyframes) {
       if (keyframe.timeSeconds > maxTime) {
         maxTime = keyframe.timeSeconds;
       }
+    }
+  }
+  for (const action of getTimelineActions(timeline)) {
+    const span = action.durationSeconds ?? resolveTimelineActionNaturalDurationSeconds(action, snapshot) ?? 0;
+    const endTime = action.startTimeSeconds + span;
+    if (endTime > maxTime) {
+      maxTime = endTime;
     }
   }
   return maxTime;
@@ -197,8 +355,12 @@ export function timelineNodePropertyKey(nodeId: NodeId, property: TimelineKeyfra
   return `${nodeId}\0${property}`;
 }
 
-export function isTimelineKeyframeId(value: unknown): value is string {
+export function isTimelineEntityId(value: unknown): value is string {
   return typeof value === "string" && value.trim().length > 0;
+}
+
+export function isTimelineKeyframeId(value: unknown): value is string {
+  return isTimelineEntityId(value);
 }
 
 export function isTimelinePropertyTrack(value: unknown): value is TimelinePropertyTrack {
@@ -231,6 +393,45 @@ export function isTimelinePropertyTrack(value: unknown): value is TimelineProper
   return true;
 }
 
+export function isTimelineNodeMotionAction(value: unknown): value is TimelineNodeMotionAction {
+  if (!isPlainRecord(value)) return false;
+  if (!isTimelineEntityId(value.id)) return false;
+  if (value.kind !== "node-motion") return false;
+  if (typeof value.nodeId !== "string" || value.nodeId.trim().length === 0) return false;
+  const hasMotionId = "motionId" in value && value.motionId !== undefined;
+  const hasMotionIndex = "motionIndex" in value && value.motionIndex !== undefined;
+  if (!hasMotionId && !hasMotionIndex) return false;
+  if (hasMotionId && (typeof value.motionId !== "string" || value.motionId.trim().length === 0)) {
+    return false;
+  }
+  if (
+    hasMotionIndex &&
+    (typeof value.motionIndex !== "number" || !Number.isInteger(value.motionIndex) || value.motionIndex < 0)
+  ) {
+    return false;
+  }
+  if (!isTimelineTime(value.startTimeSeconds)) return false;
+  if ("durationSeconds" in value && value.durationSeconds !== undefined && !isTimelineDuration(value.durationSeconds)) {
+    return false;
+  }
+  return true;
+}
+
+export function isTimelineCameraTransitionAction(value: unknown): value is TimelineCameraTransitionAction {
+  if (!isPlainRecord(value)) return false;
+  if (!isTimelineEntityId(value.id)) return false;
+  if (value.kind !== "camera-transition") return false;
+  if (typeof value.cameraViewId !== "string" || value.cameraViewId.trim().length === 0) return false;
+  if (!isTimelineTime(value.startTimeSeconds)) return false;
+  if (!isTimelineDuration(value.durationSeconds)) return false;
+  if (!isNodeMotionEasing(value.easing)) return false;
+  return true;
+}
+
+export function isTimelineAction(value: unknown): value is TimelineAction {
+  return isTimelineNodeMotionAction(value) || isTimelineCameraTransitionAction(value);
+}
+
 export function isSceneTimeline(value: unknown): value is SceneTimeline {
   if (!isPlainRecord(value)) return false;
   if (!isTimelineKeyframeId(value.id)) return false;
@@ -253,6 +454,15 @@ export function isSceneTimeline(value: unknown): value is SceneTimeline {
     const nodePropKey = timelineNodePropertyKey(track.nodeId, track.property);
     if (seenNodeProps.has(nodePropKey)) return false;
     seenNodeProps.add(nodePropKey);
+  }
+  if ("actions" in value && value.actions !== undefined) {
+    if (!Array.isArray(value.actions)) return false;
+    const seenActionIds = new Set<string>();
+    for (const action of value.actions) {
+      if (!isTimelineAction(action)) return false;
+      if (seenActionIds.has(action.id)) return false;
+      seenActionIds.add(action.id);
+    }
   }
   return true;
 }
@@ -317,14 +527,40 @@ export function cloneTimelineTrack(track: TimelineTrack): TimelineTrack {
   };
 }
 
+export function cloneTimelineAction(action: TimelineAction): TimelineAction {
+  if (action.kind === "camera-transition") {
+    return {
+      id: action.id,
+      kind: "camera-transition",
+      cameraViewId: action.cameraViewId,
+      startTimeSeconds: action.startTimeSeconds,
+      durationSeconds: action.durationSeconds,
+      easing: action.easing
+    };
+  }
+  return {
+    id: action.id,
+    kind: "node-motion",
+    nodeId: action.nodeId,
+    ...(action.motionId !== undefined ? { motionId: action.motionId } : {}),
+    ...(action.motionIndex !== undefined ? { motionIndex: action.motionIndex } : {}),
+    startTimeSeconds: action.startTimeSeconds,
+    ...(action.durationSeconds !== undefined ? { durationSeconds: action.durationSeconds } : {})
+  };
+}
+
 export function cloneSceneTimeline(timeline: SceneTimeline): SceneTimeline {
+  const actions = timeline.actions && timeline.actions.length > 0
+    ? timeline.actions.map((action) => cloneTimelineAction(action))
+    : undefined;
   return {
     id: timeline.id,
     name: timeline.name,
     durationSeconds: timeline.durationSeconds,
     ...(timeline.playback ? { playback: cloneNodeMotionPlayback(timeline.playback) } : {}),
     ...(timeline.trigger ? { trigger: cloneNodeMotionTrigger(timeline.trigger) } : {}),
-    tracks: timeline.tracks.map((track) => cloneTimelineTrack(track))
+    tracks: timeline.tracks.map((track) => cloneTimelineTrack(track)),
+    ...(actions ? { actions } : {})
   };
 }
 

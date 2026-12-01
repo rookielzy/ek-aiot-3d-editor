@@ -231,7 +231,7 @@ export class NodeMotionMaterialController {
     return applied;
   }
 
-  restoreProperty(nodeId: string, root: Object3D, property: "color" | "opacity"): void {
+  restoreProperty(nodeId: string, root: Object3D, property: NodeMotionMaterialProperty): void {
     const meshes = this.#collectMeshes(nodeId, root);
     for (const mesh of meshes) {
       const record = this.#records.get(mesh);
@@ -239,6 +239,9 @@ export class NodeMotionMaterialController {
       for (const slot of record.slots) {
         if (property === "color" && isColorCapable(slot.material) && slot.baseColor) {
           slot.material.color.copy(slot.baseColor);
+        } else if (property === "highlight" && isEmissiveCapable(slot.material) && slot.baseEmissive && slot.baseEmissiveIntensity !== null) {
+          slot.material.emissive.copy(slot.baseEmissive);
+          slot.material.emissiveIntensity = slot.baseEmissiveIntensity;
         } else if (property === "opacity" && typeof slot.material.opacity === "number") {
           slot.material.opacity = slot.baseOpacity;
           if (slot.material.transparent !== slot.baseTransparent) {
@@ -248,6 +251,58 @@ export class NodeMotionMaterialController {
         }
       }
     }
+  }
+
+  readLiveMaterialState(
+    nodeId: string,
+    root: Object3D
+  ): { color?: string; highlightColor?: string; highlightIntensity?: number; opacity?: number } | null {
+    const meshes = this.#collectMeshes(nodeId, root);
+    let color: string | undefined;
+    let highlightColor: string | undefined;
+    let highlightIntensity: number | undefined;
+    let opacity: number | undefined;
+    for (const mesh of meshes) {
+      const materials = toMaterialArray(mesh.material);
+      for (const material of materials) {
+        if (color === undefined && isColorCapable(material)) {
+          color = `#${material.color.getHexString()}`;
+        }
+        if (highlightColor === undefined && isEmissiveCapable(material)) {
+          highlightColor = `#${material.emissive.getHexString()}`;
+          highlightIntensity = material.emissiveIntensity;
+        }
+        if (opacity === undefined && typeof material.opacity === "number") {
+          opacity = material.opacity;
+        }
+      }
+    }
+    if (color === undefined && highlightColor === undefined && opacity === undefined) {
+      return null;
+    }
+    return {
+      ...(color !== undefined ? { color } : {}),
+      ...(highlightColor !== undefined ? { highlightColor, highlightIntensity } : {}),
+      ...(opacity !== undefined ? { opacity } : {})
+    };
+  }
+
+  setHighlightValue(nodeId: string, root: Object3D, color: string, emissiveIntensity: number): boolean {
+    const meshes = this.#collectMeshes(nodeId, root);
+    const targetColor = new Color(color);
+    let applied = false;
+    for (const mesh of meshes) {
+      const record = this.#ensureClonedRecord(mesh, "highlight");
+      if (!record) continue;
+      for (const slot of record.slots) {
+        if (isEmissiveCapable(slot.material)) {
+          slot.material.emissive.copy(targetColor);
+          slot.material.emissiveIntensity = emissiveIntensity;
+          applied = true;
+        }
+      }
+    }
+    return applied;
   }
 
   readAuthoredMaterialDefaults(nodeId: string, root: Object3D): { color?: string; opacity?: number } | null {

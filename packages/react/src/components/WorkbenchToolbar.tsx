@@ -1,5 +1,5 @@
 import { useEffect, useId, useRef, useState, type ChangeEvent } from "react";
-import type { MessageDescriptor, Problem } from "@ek-aiot/3d-editor-core";
+import { getSceneTimelines, type MessageDescriptor, type Problem } from "@ek-aiot/3d-editor-core";
 import type { WorkbenchMessageKey } from "../i18n/workbench-i18n";
 import type { ResolvedWorkbenchContext } from "../hooks/use-workbench";
 import { WorkbenchIcon } from "./WorkbenchIcon";
@@ -335,7 +335,19 @@ export function WorkbenchToolbar({
         >
           {t("reactWorkbench.toolbar.timeline.toggle")}
         </button>
-      ) : null}
+      ) : (
+        getSceneTimelines(context.snapshot).map((timeline) => (
+          <button
+            key={timeline.id}
+            type="button"
+            className="ek-workbench__command-button"
+            disabled={!context.runtime}
+            onClick={() => context.runtime?.triggerPresentationTimeline?.(timeline.id)}
+          >
+            {t("reactWorkbench.toolbar.presentation.playTimeline", { name: timeline.name })}
+          </button>
+        ))
+      )}
       <button
         type="button"
         className={`ek-workbench__command-button${presentationMode ? " ek-workbench__command-button--primary" : ""}`}

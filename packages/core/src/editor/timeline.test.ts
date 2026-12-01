@@ -1,7 +1,20 @@
-import { BoxGeometry, Color, Group, Mesh, MeshStandardMaterial } from "three";
+import {
+  AnimationClip,
+  BoxGeometry,
+  Color,
+  Group,
+  Mesh,
+  MeshStandardMaterial,
+  Quaternion,
+  ShaderMaterial,
+  Vector3,
+  VectorKeyframeTrack
+} from "three";
 import { describe, expect, it } from "vitest";
 import {
   addOrUpdateTimelineKeyframeAtTime,
+  addTimelineCameraTransitionAction,
+  addTimelineNodeMotionAction,
   addTimelinePropertyTrack,
   AssetResolverBridge,
   buildDataConfigProblems,
@@ -10,14 +23,21 @@ import {
   evaluateTimelineAtTime,
   getAvailableTimelinePropertiesForNode,
   getSceneTimelines,
+  getTimelineActionNodeMotionCandidates,
+  getTimelineCameraViewCandidates,
   getTimelineTrackNodeCandidates,
+  removeTimelineAction,
   removeTimelineKeyframe,
+  updateTimelineActionDuration,
+  updateTimelineActionStartTime,
+  updateTimelineCameraActionEasing,
   updateTimelineDuration,
   updateTimelineKeyframeColor,
   updateTimelineKeyframeEasing,
   updateTimelineKeyframeOpacity,
   updateTimelineKeyframeTime,
   updateTimelineKeyframeVectorAxis,
+  updateTimelineTrigger,
   type RendererLike,
   type SceneTimeline
 } from "../index";
@@ -850,6 +870,877 @@ describe("scene timelines and property keyframes", () => {
     expect(doorObj.position.x).toBeCloseTo(1, 5);
     expect(doorObj.scale.x).toBeCloseTo(1, 5);
     expect(lampObj.position.y).toBeCloseTo(0, 5);
+    editor.dispose();
+  });
+});
+
+describe("timeline action sequencing", () => {
+  it("schedules node motions, GLB clips, and camera transitions on a timeline with undo/redo, round-trip, validation, and diagnostics", () => {
+    const editor = createMultiNodeEditor(true);
+    editor.dispatch({
+      type: "import-glb",
+      objectId: "conveyor",
+      name: "Conveyor",
+      asset: { id: "conveyor-asset", source: { bytes: new Uint8Array([9, 10, 11, 12]) } }
+    });
+    editor.dispatch({
+      type: "import-glb",
+      objectId: "forklift",
+      name: "Forklift",
+      asset: {
+        id: "forklift-asset",
+        source: { bytes: new Uint8Array([13, 14, 15, 16]) },
+        metadata: {
+          glbImport: {
+            version: 1,
+            nodes: [],
+            meshes: [],
+            materials: [],
+            animations: [{ id: "anim-0", index: 0, name: "Lift", durationSeconds: 2 }]
+          }
+        }
+      }
+    });
+    expect(editor.dispatch({
+      type: "create-camera-view",
+      view: {
+        id: "cam-workstation",
+        name: "Workstation",
+        projection: { kind: "perspective", fov: 45 },
+        position: [6, 4, 6],
+        target: [0, 1, 0],
+        near: 0.1,
+        far: 100
+      }
+    }).ok).toBe(true);
+    editor.dispatch({
+      type: "set-node-motions",
+      nodeId: "door",
+      motions: [
+        {
+          id: "door-open",
+          kind: "fixed-rotation",
+          axis: "y",
+          degrees: 90,
+          durationSeconds: 1,
+          easing: "linear"
+        },
+        {
+          id: "door-map",
+          kind: "data-mapping",
+          propertyKey: "angle",
+          property: "rotation",
+          axis: "y",
+          inputMin: 0,
+          inputMax: 100,
+          outputMin: 0,
+          outputMax: 90
+        }
+      ]
+    });
+    editor.dispatch({
+      type: "set-node-motion",
+      nodeId: "conveyor",
+      motion: {
+        id: "conveyor-flow",
+        kind: "flow-indicator",
+        shape: "linear-plane",
+        axis: "x",
+        direction: "forward",
+        color: "#22c55e",
+        speed: 1.5
+      }
+    });
+    editor.dispatch({
+      type: "set-node-motion",
+      nodeId: "forklift",
+      motion: {
+        id: "forklift-lift",
+        kind: "glb-clip",
+        clipName: "Lift",
+        clipIndex: 0,
+        speed: 1
+      }
+    });
+
+    const timeline: SceneTimeline = {
+      id: "tl-demo",
+      name: "Workstation Demo",
+      durationSeconds: 4,
+      trigger: { kind: "scene-load" },
+      tracks: [
+        {
+          id: "tr-lamp-opacity",
+          kind: "property",
+          nodeId: "lamp",
+          property: "opacity",
+          keyframes: [
+            { id: "o0", timeSeconds: 0, value: 1 },
+            { id: "o1", timeSeconds: 2, value: 0.5 }
+          ]
+        }
+      ],
+      actions: [
+        {
+          id: "act-cam",
+          kind: "camera-transition",
+          cameraViewId: "cam-workstation",
+          startTimeSeconds: 0,
+          durationSeconds: 1,
+          easing: "ease-in-out"
+        },
+        {
+          id: "act-door",
+          kind: "node-motion",
+          nodeId: "door",
+          motionId: "door-open",
+          startTimeSeconds: 1
+        },
+        {
+          id: "act-conveyor",
+          kind: "node-motion",
+          nodeId: "conveyor",
+          motionId: "conveyor-flow",
+          startTimeSeconds: 2,
+          durationSeconds: 2
+        },
+        {
+          id: "act-forklift",
+          kind: "node-motion",
+          nodeId: "forklift",
+          motionIndex: 0,
+          startTimeSeconds: 1.5
+        }
+      ]
+    };
+
+    const setResult = editor.dispatch({ type: "set-timelines", timelines: [timeline] });
+    expect(setResult.ok).toBe(true);
+    expect(getSceneTimelines(editor.getSnapshot())[0]!.actions).toHaveLength(4);
+
+    // Reject scheduling a non-triggerable data-mapping motion.
+    const badMappingResult = editor.dispatch({
+      type: "set-timelines",
+      timelines: [{
+        ...timeline,
+        actions: [
+          ...timeline.actions!,
+          { id: "act-bad-map", kind: "node-motion", nodeId: "door", motionId: "door-map", startTimeSeconds: 0 }
+        ]
+      }]
+    });
+    expect(badMappingResult.ok).toBe(false);
+
+    // Reject scheduling a nonexistent camera view.
+    const badCamResult = editor.dispatch({
+      type: "set-timelines",
+      timelines: [{
+        ...timeline,
+        actions: [
+          ...timeline.actions!,
+          { id: "act-bad-cam", kind: "camera-transition", cameraViewId: "cam-missing", startTimeSeconds: 0, durationSeconds: 1, easing: "linear" }
+        ]
+      }]
+    });
+    expect(badCamResult.ok).toBe(false);
+
+    // Undo / redo
+    expect(editor.undo().ok).toBe(true);
+    expect(getSceneTimelines(editor.getSnapshot())).toHaveLength(0);
+    expect(editor.redo().ok).toBe(true);
+    expect(getSceneTimelines(editor.getSnapshot())[0]!.actions).toHaveLength(4);
+
+    // Export / import round-trip preserves actions and references
+    const exported = editor.exportProject();
+    expect(exported.ok).toBe(true);
+    const reopened = createEditor();
+    expect(reopened.importProject(exported.packageBytes!).ok).toBe(true);
+    expect(getSceneTimelines(reopened.getSnapshot())).toEqual(getSceneTimelines(editor.getSnapshot()));
+
+    // Remove the referenced motion and camera view -> config is preserved and diagnostics flag broken refs
+    reopened.dispatch({ type: "set-node-motion", nodeId: "conveyor", motion: null });
+    reopened.dispatch({ type: "delete-camera-view", viewId: "cam-workstation" });
+    const problems = buildDataConfigProblems(reopened.getSnapshot());
+    expect(problems.some((problem) => problem.code === "config-timeline-action-missing")).toBe(true);
+    expect(problems.some((problem) => problem.code === "config-timeline-camera-missing")).toBe(true);
+    // Preserved action config still allows unrelated timeline edits without blocking
+    const repaired = reopened.dispatch({
+      type: "set-timelines",
+      timelines: [{
+        ...getSceneTimelines(reopened.getSnapshot())[0]!,
+        durationSeconds: 5
+      }]
+    });
+    expect(repaired.ok).toBe(true);
+    expect(getSceneTimelines(reopened.getSnapshot())[0]!.durationSeconds).toBe(5);
+
+    reopened.dispose();
+    editor.dispose();
+  });
+
+  it("provides pure inspector helpers for scheduling, re-timing, triggering, and removing timeline actions", () => {
+    const editor = createMultiNodeEditor();
+    editor.dispatch({
+      type: "create-camera-view",
+      view: {
+        id: "cam-1",
+        name: "Entry View",
+        projection: { kind: "perspective", fov: 45 },
+        position: [5, 3, 5],
+        target: [0, 0, 0],
+        near: 0.1,
+        far: 100
+      }
+    });
+    editor.dispatch({
+      type: "set-node-motions",
+      nodeId: "door",
+      motions: [
+        { id: "open-door", kind: "fixed-rotation", axis: "y", degrees: 90, durationSeconds: 1, easing: "linear" },
+        { kind: "data-mapping", propertyKey: "deg", property: "rotation", axis: "y", inputMin: 0, inputMax: 1, outputMin: 0, outputMax: 90 }
+      ]
+    });
+    editor.dispatch({
+      type: "set-node-motion",
+      nodeId: "lamp",
+      motion: { kind: "material-transition", property: "color", color: "#22c55e", durationSeconds: 1, easing: "linear" }
+    });
+
+    const snapshot = editor.getSnapshot();
+    const motionCandidates = getTimelineActionNodeMotionCandidates(snapshot);
+    expect(motionCandidates).toHaveLength(2);
+    expect(motionCandidates[0]).toMatchObject({ nodeId: "door", motionId: "open-door", motionIndex: 0, motionKind: "fixed-rotation" });
+    expect(motionCandidates[1]).toMatchObject({ nodeId: "lamp", motionIndex: 0, motionKind: "material-transition" });
+
+    const cameraCandidates = getTimelineCameraViewCandidates(snapshot);
+    expect(cameraCandidates).toEqual([{ id: "cam-1", name: "Entry View" }]);
+
+    let timelines: SceneTimeline[] = [createDefaultSceneTimeline([], { durationSeconds: 2 })];
+    const tlId = timelines[0]!.id;
+
+    const addedCam = addTimelineCameraTransitionAction(timelines, tlId, snapshot, "cam-1", 0);
+    expect(addedCam).not.toBeNull();
+    timelines = addedCam!.timelines;
+
+    const addedDoor = addTimelineNodeMotionAction(timelines, tlId, snapshot, "door", "open-door", 1);
+    expect(addedDoor).not.toBeNull();
+    timelines = addedDoor!.timelines;
+    expect(timelines[0]!.actions![1]).toMatchObject({ nodeId: "door", motionId: "open-door", startTimeSeconds: 1 });
+
+    // Adding an action without motion.id stores motionIndex
+    const addedLamp = addTimelineNodeMotionAction(timelines, tlId, snapshot, "lamp", 0, 2.5);
+    expect(addedLamp).not.toBeNull();
+    timelines = addedLamp!.timelines;
+    expect(timelines[0]!.actions![2]).toMatchObject({ nodeId: "lamp", motionIndex: 0, startTimeSeconds: 2.5 });
+    // Auto-extended timeline duration to cover action end (2.5 + 1 = 3.5)
+    expect(timelines[0]!.durationSeconds).toBe(3.5);
+
+    // Update start time, duration, easing, and trigger
+    timelines = updateTimelineActionStartTime(timelines, tlId, addedDoor!.actionId, "1.5", snapshot)!;
+    expect(timelines[0]!.actions![1]!.startTimeSeconds).toBe(1.5);
+    expect(updateTimelineActionStartTime(timelines, tlId, addedDoor!.actionId, "-1", snapshot)).toBeNull();
+
+    timelines = updateTimelineActionDuration(timelines, tlId, addedCam!.actionId, "1.2")!;
+    expect(timelines[0]!.actions![0]!.durationSeconds).toBe(1.2);
+    expect(updateTimelineActionDuration(timelines, tlId, addedCam!.actionId, "")).toBeNull();
+
+    timelines = updateTimelineActionDuration(timelines, tlId, addedDoor!.actionId, "2")!;
+    expect(timelines[0]!.actions![1]!.durationSeconds).toBe(2);
+    // Clearing optional duration on node-motion action is allowed
+    timelines = updateTimelineActionDuration(timelines, tlId, addedDoor!.actionId, "")!;
+    expect(timelines[0]!.actions![1]!.durationSeconds).toBeUndefined();
+
+    timelines = updateTimelineCameraActionEasing(timelines, tlId, addedCam!.actionId, "ease-out")!;
+    expect(timelines[0]!.actions![0]!.kind === "camera-transition" && timelines[0]!.actions![0]!.easing).toBe("ease-out");
+
+    timelines = updateTimelineTrigger(timelines, tlId, { kind: "click", targetNodeId: "door" })!;
+    expect(timelines[0]!.trigger).toEqual({ kind: "click", targetNodeId: "door" });
+    timelines = updateTimelineTrigger(timelines, tlId, undefined)!;
+    expect(timelines[0]!.trigger).toBeUndefined();
+
+    timelines = removeTimelineAction(timelines, tlId, addedLamp!.actionId);
+    expect(timelines[0]!.actions).toHaveLength(2);
+    expect(editor.dispatch({ type: "set-timelines", timelines }).ok).toBe(true);
+    editor.dispose();
+  });
+
+  it("plays and scrubs 'camera transition -> door open -> conveyor flow' sequentially and triggers in presentation mode", async () => {
+    const editor = createEditor();
+    editor.dispatch({ type: "import-glb", objectId: "door", name: "Door", asset: { id: "door-asset" } });
+    editor.dispatch({ type: "import-glb", objectId: "conveyor", name: "Conveyor", asset: { id: "conveyor-asset" } });
+    editor.dispatch({
+      type: "create-camera-view",
+      view: {
+        id: "cam-workstation",
+        name: "Workstation",
+        projection: { kind: "perspective", fov: 40 },
+        position: [10, 6, 10],
+        target: [2, 1, 0],
+        near: 0.1,
+        far: 200
+      }
+    });
+    editor.dispatch({
+      type: "set-node-motion",
+      nodeId: "door",
+      motion: {
+        id: "door-open",
+        kind: "fixed-rotation",
+        axis: "y",
+        degrees: 90,
+        durationSeconds: 1,
+        easing: "linear"
+      }
+    });
+    editor.dispatch({
+      type: "set-node-motion",
+      nodeId: "conveyor",
+      motion: {
+        id: "conveyor-flow",
+        kind: "flow-indicator",
+        shape: "linear-plane",
+        axis: "x",
+        direction: "forward",
+        color: "#22c55e",
+        speed: 2,
+        trigger: { kind: "click" }
+      }
+    });
+    expect(editor.dispatch({
+      type: "set-timelines",
+      timelines: [{
+        id: "tl-sequence",
+        name: "Workstation Sequence",
+        durationSeconds: 3,
+        trigger: { kind: "scene-load" },
+        tracks: [],
+        actions: [
+          {
+            id: "act-cam",
+            kind: "camera-transition",
+            cameraViewId: "cam-workstation",
+            startTimeSeconds: 0,
+            durationSeconds: 1,
+            easing: "linear"
+          },
+          {
+            id: "act-door",
+            kind: "node-motion",
+            nodeId: "door",
+            motionId: "door-open",
+            startTimeSeconds: 1
+          },
+          {
+            id: "act-conveyor",
+            kind: "node-motion",
+            nodeId: "conveyor",
+            motionId: "conveyor-flow",
+            startTimeSeconds: 2
+          }
+        ]
+      }]
+    }).ok).toBe(true);
+
+    const doorMesh = new Mesh(new BoxGeometry(1, 2, 0.2), new MeshStandardMaterial({ color: "#cccccc" }));
+    const conveyorMesh = new Mesh(new BoxGeometry(4, 0.4, 1), new MeshStandardMaterial({ color: "#475569" }));
+    const frames = new Map<number, FrameRequestCallback>();
+    let nextHandle = 1;
+    const runtime = editor.mountRuntime({
+      container: document.createElement("div"),
+      resolver: new AssetResolverBridge((asset) => ({ uri: `/${asset.id}.glb` })),
+      loader: {
+        load: async (asset) => {
+          const group = new Group();
+          group.add(asset.uri === "/door-asset.glb" ? doorMesh : conveyorMesh);
+          return group;
+        }
+      },
+      rendererFactory: (): RendererLike => ({
+        domElement: document.createElement("canvas"),
+        setSize() {},
+        render() {},
+        dispose() {}
+      }),
+      scheduleFrame: (cb) => {
+        const id = nextHandle++;
+        frames.set(id, cb);
+        return id;
+      },
+      cancelFrame: (id) => {
+        frames.delete(id);
+      }
+    });
+    const flushFrame = (timeMs: number) => {
+      const pending = [...frames.entries()];
+      frames.clear();
+      for (const [, cb] of pending) cb(timeMs);
+    };
+    const findFlowMesh = () => {
+      let found: Mesh | null = null;
+      runtime.scene.traverse((obj) => {
+        if (obj instanceof Mesh && obj.userData?.runtimeMotionEffect === "flow-indicator") {
+          found = obj;
+        }
+      });
+      return found as Mesh | null;
+    };
+
+    await runtime.project();
+    const doorObj = runtime.getNodeTarget("door")!;
+    const initialCamPos = runtime.camera.position.clone();
+    const initialCamFov = runtime.camera.fov;
+
+    // 1. Sequential playback in edit preview: Camera (0..1s) -> Door (1..2s) -> Conveyor flow (2..3s)
+    expect(runtime.startTimelinePreview?.("tl-sequence", 0)).toBe(true);
+    flushFrame(0);
+    expect(runtime.camera.position.distanceTo(initialCamPos)).toBeCloseTo(0, 4);
+    expect(doorObj.rotation.y).toBeCloseTo(0, 4);
+    expect(findFlowMesh()).toBeNull();
+
+    // t = 0.5s: camera halfway, door not started, conveyor not started
+    flushFrame(500);
+    expect(runtime.camera.position.x).toBeCloseTo((initialCamPos.x + 10) / 2, 3);
+    expect(runtime.camera.position.y).toBeCloseTo((initialCamPos.y + 6) / 2, 3);
+    expect(doorObj.rotation.y).toBeCloseTo(0, 4);
+    expect(findFlowMesh()).toBeNull();
+
+    // t = 1.5s: camera finished at workstation, door halfway (45 deg), conveyor still off
+    flushFrame(1500);
+    expect(runtime.camera.position.x).toBeCloseTo(10, 3);
+    expect(runtime.camera.position.y).toBeCloseTo(6, 3);
+    expect(runtime.camera.position.z).toBeCloseTo(10, 3);
+    expect(runtime.camera.fov).toBeCloseTo(40, 3);
+    expect(doorObj.rotation.y).toBeCloseTo(Math.PI / 4, 3);
+    expect(findFlowMesh()).toBeNull();
+
+    // t = 2.5s: camera holds workstation, door holds 90 deg, conveyor flow running at elapsed 0.5s (phase = 1.0)
+    flushFrame(2500);
+    expect(doorObj.rotation.y).toBeCloseTo(Math.PI / 2, 3);
+    const flowAt25 = findFlowMesh();
+    expect(flowAt25).not.toBeNull();
+    const phaseAt25 = (flowAt25!.material as ShaderMaterial).uniforms.uPhase!.value as number;
+    expect(phaseAt25).toBeCloseTo(1, 3);
+
+    // 2. Deterministic backward & forward scrubbing
+    expect(runtime.seekTimelinePreview?.("tl-sequence", 0.5)).toBe(true);
+    expect(runtime.camera.position.x).toBeCloseTo((initialCamPos.x + 10) / 2, 3);
+    expect(doorObj.rotation.y).toBeCloseTo(0, 4);
+    expect(findFlowMesh()).toBeNull();
+
+    expect(runtime.seekTimelinePreview?.("tl-sequence", 2.75)).toBe(true);
+    expect(runtime.camera.position.x).toBeCloseTo(10, 3);
+    expect(doorObj.rotation.y).toBeCloseTo(Math.PI / 2, 3);
+    const flowAt275 = findFlowMesh();
+    expect(flowAt275).not.toBeNull();
+    expect((flowAt275!.material as ShaderMaterial).uniforms.uPhase!.value).toBeCloseTo(1.5, 3);
+
+    // Stop preview cleanly restores edit camera, door rotation, and removes flow overlay
+    runtime.stopTimelinePreview?.();
+    expect(runtime.camera.position.distanceTo(initialCamPos)).toBeCloseTo(0, 4);
+    expect(runtime.camera.fov).toBeCloseTo(initialCamFov, 4);
+    expect(doorObj.rotation.y).toBeCloseTo(0, 5);
+    expect(findFlowMesh()).toBeNull();
+
+    // 3. Presentation mode scene-load trigger plays full sequence and keeps conveyor flowing past t=3s
+    runtime.setPresentationMode?.(true);
+    flushFrame(10000);
+    flushFrame(11500); // t=1.5s
+    expect(runtime.camera.position.x).toBeCloseTo(10, 3);
+    expect(doorObj.rotation.y).toBeCloseTo(Math.PI / 4, 3);
+    expect(findFlowMesh()).toBeNull();
+
+    flushFrame(12500); // t=2.5s
+    expect(doorObj.rotation.y).toBeCloseTo(Math.PI / 2, 3);
+    const presFlow1 = findFlowMesh();
+    expect(presFlow1).not.toBeNull();
+    const presPhase1 = (presFlow1!.material as ShaderMaterial).uniforms.uPhase!.value as number;
+    expect(presPhase1).toBeCloseTo(1, 3);
+
+    flushFrame(13500); // t=3.5s (past timeline duration 3s -> door holds, conveyor keeps flowing!)
+    expect(doorObj.rotation.y).toBeCloseTo(Math.PI / 2, 3);
+    const presFlow2 = findFlowMesh();
+    expect(presFlow2).not.toBeNull();
+    const presPhase2 = (presFlow2!.material as ShaderMaterial).uniforms.uPhase!.value as number;
+    expect(presPhase2).toBeGreaterThan(presPhase1);
+
+    // Exiting presentation restores everything cleanly
+    runtime.setPresentationMode?.(false);
+    expect(runtime.camera.position.distanceTo(initialCamPos)).toBeCloseTo(0, 4);
+    expect(doorObj.rotation.y).toBeCloseTo(0, 5);
+    expect(findFlowMesh()).toBeNull();
+
+    editor.dispose();
+  });
+
+  it("starts scheduled GLB animation clips at their configured timeline start time and scrubs deterministically", async () => {
+    const editor = createEditor();
+    editor.dispatch({
+      type: "import-glb",
+      objectId: "forklift",
+      name: "Forklift",
+      asset: {
+        id: "forklift-asset",
+        metadata: {
+          glbImport: {
+            version: 1,
+            nodes: [],
+            meshes: [],
+            materials: [],
+            animations: [{ id: "anim-0", index: 0, name: "Lift", durationSeconds: 2 }]
+          }
+        }
+      }
+    });
+    editor.dispatch({
+      type: "set-node-motion",
+      nodeId: "forklift",
+      motion: {
+        id: "lift-clip",
+        kind: "glb-clip",
+        clipName: "Lift",
+        clipIndex: 0,
+        speed: 1
+      }
+    });
+    expect(editor.dispatch({
+      type: "set-timelines",
+      timelines: [{
+        id: "tl-glb",
+        name: "Forklift Sequence",
+        durationSeconds: 4,
+        tracks: [],
+        actions: [{
+          id: "act-lift",
+          kind: "node-motion",
+          nodeId: "forklift",
+          motionId: "lift-clip",
+          startTimeSeconds: 1.5
+        }]
+      }]
+    }).ok).toBe(true);
+
+    const forkMesh = new Mesh(new BoxGeometry(1, 0.2, 1), new MeshStandardMaterial({ color: "#f59e0b" }));
+    forkMesh.name = "Fork";
+    const liftClip = new AnimationClip("Lift", 2, [
+      new VectorKeyframeTrack("Fork.position", [0, 2], [0, 0, 0, 0, 4, 0])
+    ]);
+
+    const runtime = editor.mountRuntime({
+      container: document.createElement("div"),
+      resolver: new AssetResolverBridge((asset) => ({ uri: `/${asset.id}.glb` })),
+      loader: {
+        load: async () => {
+          const group = new Group();
+          group.add(forkMesh);
+          return group;
+        },
+        analyze: async () => {
+          const group = new Group();
+          group.add(forkMesh);
+          return { scene: group, animations: [liftClip] };
+        }
+      },
+      rendererFactory: (): RendererLike => ({
+        domElement: document.createElement("canvas"),
+        setSize() {},
+        render() {},
+        dispose() {}
+      })
+    });
+
+    await runtime.project();
+
+    // Before startTimeSeconds=1.5 -> Fork stays at y=0
+    expect(runtime.seekTimelinePreview?.("tl-glb", 1.0)).toBe(true);
+    expect(forkMesh.position.y).toBeCloseTo(0, 4);
+
+    // At t=2.5s (1.0s into 2s clip) -> Fork at y=2
+    expect(runtime.seekTimelinePreview?.("tl-glb", 2.5)).toBe(true);
+    expect(forkMesh.position.y).toBeCloseTo(2, 3);
+
+    // At t=3.5s (end of clip) -> Fork holds y=4
+    expect(runtime.seekTimelinePreview?.("tl-glb", 3.5)).toBe(true);
+    expect(forkMesh.position.y).toBeCloseTo(4, 3);
+
+    // Scrubbing backwards before start restores Fork to y=0
+    expect(runtime.seekTimelinePreview?.("tl-glb", 0.5)).toBe(true);
+    expect(forkMesh.position.y).toBeCloseTo(0, 4);
+
+    // Scrubbing forward again reproduces y=2 deterministically
+    expect(runtime.seekTimelinePreview?.("tl-glb", 2.5)).toBe(true);
+    expect(forkMesh.position.y).toBeCloseTo(2, 3);
+
+    // Stop preview restores Fork to y=0
+    runtime.stopTimelinePreview?.();
+    expect(forkMesh.position.y).toBeCloseTo(0, 5);
+    editor.dispose();
+  });
+
+  it("enforces ADR 0002 property control for overlapping timeline actions, real-time data mapping, and presentation triggers", async () => {
+    const editor = createEditor();
+    editor.dispatch({ type: "import-glb", objectId: "door", name: "Door", asset: { id: "door-asset" } });
+    editor.dispatch({
+      type: "set-node-motions",
+      nodeId: "door",
+      motions: [
+        {
+          id: "open-90",
+          kind: "fixed-rotation",
+          axis: "y",
+          degrees: 90,
+          durationSeconds: 2,
+          easing: "linear"
+        },
+        {
+          id: "close-0",
+          kind: "fixed-rotation",
+          axis: "y",
+          degrees: 0,
+          durationSeconds: 1,
+          easing: "linear"
+        },
+        {
+          id: "turn-red",
+          kind: "material-transition",
+          property: "color",
+          color: "#ff0000",
+          durationSeconds: 1,
+          easing: "linear"
+        },
+        {
+          id: "open-180",
+          kind: "fixed-rotation",
+          axis: "y",
+          degrees: 180,
+          durationSeconds: 1,
+          easing: "linear"
+        }
+      ]
+    });
+    expect(editor.dispatch({
+      type: "set-timelines",
+      timelines: [{
+        id: "tl-overlap",
+        name: "Overlap Demo",
+        durationSeconds: 2,
+        tracks: [],
+        actions: [
+          { id: "a-open", kind: "node-motion", nodeId: "door", motionId: "open-90", startTimeSeconds: 0 },
+          { id: "a-color", kind: "node-motion", nodeId: "door", motionId: "turn-red", startTimeSeconds: 0.5 },
+          { id: "a-close", kind: "node-motion", nodeId: "door", motionId: "close-0", startTimeSeconds: 1 }
+        ]
+      }]
+    }).ok).toBe(true);
+
+    const doorMaterial = new MeshStandardMaterial({ color: "#0000ff" });
+    const doorMesh = new Mesh(new BoxGeometry(1, 2, 0.2), doorMaterial);
+    const frames = new Map<number, FrameRequestCallback>();
+    let nextHandle = 1;
+    const runtime = editor.mountRuntime({
+      container: document.createElement("div"),
+      resolver: new AssetResolverBridge((asset) => ({ uri: `/${asset.id}.glb` })),
+      loader: {
+        load: async () => {
+          const group = new Group();
+          group.add(doorMesh);
+          return group;
+        }
+      },
+      rendererFactory: (): RendererLike => ({
+        domElement: document.createElement("canvas"),
+        setSize() {},
+        render() {},
+        dispose() {}
+      }),
+      scheduleFrame: (cb) => {
+        const id = nextHandle++;
+        frames.set(id, cb);
+        return id;
+      },
+      cancelFrame: (id) => {
+        frames.delete(id);
+      }
+    });
+    const flushFrame = (timeMs: number) => {
+      const pending = [...frames.entries()];
+      frames.clear();
+      for (const [, cb] of pending) cb(timeMs);
+    };
+
+    await runtime.project();
+    const doorObj = runtime.getNodeTarget("door")!;
+
+    // 1. Overlapping different channels (rotation + color) run in parallel; overlapping same channel (open-90 -> close-0 at t=1) hands off from 45 deg!
+    expect(runtime.seekTimelinePreview?.("tl-overlap", 0.5)).toBe(true);
+    expect(doorObj.rotation.y).toBeCloseTo((22.5 * Math.PI) / 180, 3);
+
+    expect(runtime.seekTimelinePreview?.("tl-overlap", 1.0)).toBe(true);
+    expect(doorObj.rotation.y).toBeCloseTo((45 * Math.PI) / 180, 3);
+    const expectedMidColor = new Color("#0000ff").lerp(new Color("#ff0000"), 0.5).getHexString();
+    expect((doorMesh.material as MeshStandardMaterial).color.getHexString()).toBe(expectedMidColor);
+
+    // At t=1.5s: close-0 is halfway from handoff 45 deg -> 0 deg => 22.5 deg, while color finished at #ff0000!
+    expect(runtime.seekTimelinePreview?.("tl-overlap", 1.5)).toBe(true);
+    expect(doorObj.rotation.y).toBeCloseTo((22.5 * Math.PI) / 180, 3);
+    expect((doorMesh.material as MeshStandardMaterial).color.getHexString()).toBe("ff0000");
+
+    // 2. Real-time data mapping on rotation takes control; parallel color action still runs!
+    runtime.setDataMotionMappings?.([{
+      nodeId: "door",
+      property: "rotation",
+      axis: "y",
+      value: 30
+    }]);
+    expect(runtime.seekTimelinePreview?.("tl-overlap", 1.5)).toBe(true);
+    expect(doorObj.rotation.y).toBeCloseTo((30 * Math.PI) / 180, 3);
+    expect((doorMesh.material as MeshStandardMaterial).color.getHexString()).toBe("ff0000");
+
+    runtime.stopTimelinePreview?.();
+    runtime.setDataMotionMappings?.([]);
+    expect(doorObj.rotation.y).toBeCloseTo(0, 5);
+    expect(doorMesh.material).toBe(doorMaterial);
+
+    // 3. Presentation mode external trigger mid-timeline yields rotation channel and hands off from live angle!
+    runtime.setPresentationMode?.(true);
+    expect(runtime.triggerPresentationTimeline?.("tl-overlap")).toBe(true);
+    flushFrame(0);
+    flushFrame(500); // t=0.5s => open-90 at 22.5 deg
+    expect(doorObj.rotation.y).toBeCloseTo((22.5 * Math.PI) / 180, 3);
+    // User clicks door to trigger open-180 (duration 1s linear): hands off from 22.5 deg -> 180 deg!
+    expect(runtime.triggerPresentationNode?.("door", "open-180")).toBe(true);
+    flushFrame(500);
+    flushFrame(1000); // 0.5s later => 22.5 + (180 - 22.5)*0.5 = 101.25 deg; timeline's close-0 does NOT overwrite!
+    const expectedHandoffQuat = new Quaternion().setFromAxisAngle(new Vector3(0, 1, 0), (101.25 * Math.PI) / 180);
+    expect(doorObj.quaternion.angleTo(expectedHandoffQuat)).toBeLessThan(0.02);
+    // Meanwhile timeline's parallel color action (0.5..1.5s) is still running (at t=1.0s => 50% red)!
+    expect((doorMesh.material as MeshStandardMaterial).color.getHexString()).toBe(expectedMidColor);
+
+    runtime.setPresentationMode?.(false);
+    expect(doorObj.rotation.y).toBeCloseTo(0, 5);
+    expect(doorMesh.material).toBe(doorMaterial);
+    editor.dispose();
+  });
+
+  it("hands off live presentation material state cleanly and resets GLB clip targets on endBehavior reset", async () => {
+    const editor = createEditor();
+    editor.dispatch({ type: "import-glb", objectId: "door", name: "Door", asset: { id: "door-asset" } });
+    editor.dispatch({
+      type: "import-glb",
+      objectId: "forklift",
+      name: "Forklift",
+      asset: {
+        id: "forklift-asset",
+        metadata: {
+          glbImport: {
+            version: 1,
+            nodes: [],
+            meshes: [],
+            materials: [],
+            animations: [{ id: "anim-0", index: 0, name: "Lift", durationSeconds: 1 }]
+          }
+        }
+      }
+    });
+    editor.dispatch({
+      type: "set-node-motions",
+      nodeId: "door",
+      motions: [
+        { id: "to-green", kind: "material-transition", property: "color", color: "#00ff00", durationSeconds: 1, easing: "linear" },
+        { id: "to-red", kind: "material-transition", property: "color", color: "#ff0000", durationSeconds: 1, easing: "linear" }
+      ]
+    });
+    editor.dispatch({
+      type: "set-node-motion",
+      nodeId: "forklift",
+      motion: { id: "lift", kind: "glb-clip", clipName: "Lift", clipIndex: 0, speed: 1 }
+    });
+    expect(editor.dispatch({
+      type: "set-timelines",
+      timelines: [{
+        id: "tl-reset",
+        name: "Reset & Material Handoff",
+        durationSeconds: 1,
+        playback: { mode: "once", delaySeconds: 0, endBehavior: "reset" },
+        tracks: [],
+        actions: [
+          { id: "a-red", kind: "node-motion", nodeId: "door", motionId: "to-red", startTimeSeconds: 0 },
+          { id: "a-lift", kind: "node-motion", nodeId: "forklift", motionId: "lift", startTimeSeconds: 0 }
+        ]
+      }]
+    }).ok).toBe(true);
+
+    const doorMat = new MeshStandardMaterial({ color: "#0000ff" });
+    const doorMesh = new Mesh(new BoxGeometry(1, 1, 1), doorMat);
+    const forkMesh = new Mesh(new BoxGeometry(1, 0.2, 1), new MeshStandardMaterial({ color: "#f59e0b" }));
+    forkMesh.name = "Fork";
+    const liftClip = new AnimationClip("Lift", 1, [
+      new VectorKeyframeTrack("Fork.position", [0, 1], [0, 0, 0, 0, 4, 0])
+    ]);
+    const frames = new Map<number, FrameRequestCallback>();
+    let nextHandle = 1;
+    const runtime = editor.mountRuntime({
+      container: document.createElement("div"),
+      resolver: new AssetResolverBridge((asset) => ({ uri: `/${asset.id}.glb` })),
+      loader: {
+        load: async (asset) => {
+          const group = new Group();
+          group.add(asset.uri === "/door-asset.glb" ? doorMesh : forkMesh);
+          return group;
+        },
+        analyze: async (asset) => {
+          const group = new Group();
+          if (asset.uri === "/door-asset.glb") {
+            group.add(doorMesh);
+            return { scene: group, animations: [] };
+          }
+          group.add(forkMesh);
+          return { scene: group, animations: [liftClip] };
+        }
+      },
+      rendererFactory: (): RendererLike => ({
+        domElement: document.createElement("canvas"),
+        setSize() {},
+        render() {},
+        dispose() {}
+      }),
+      scheduleFrame: (cb) => {
+        const id = nextHandle++;
+        frames.set(id, cb);
+        return id;
+      },
+      cancelFrame: (id) => {
+        frames.delete(id);
+      }
+    });
+    const flushFrame = (timeMs: number) => {
+      const pending = [...frames.entries()];
+      frames.clear();
+      for (const [, cb] of pending) cb(timeMs);
+    };
+
+    await runtime.project();
+    runtime.setPresentationMode?.(true);
+
+    // First tint door to pure green (#00ff00) via standalone trigger.
+    expect(runtime.triggerPresentationNode?.("door", "to-green")).toBe(true);
+    flushFrame(0);
+    flushFrame(1000);
+    expect((doorMesh.material as MeshStandardMaterial).color.getHexString()).toBe("00ff00");
+
+    // Now trigger timeline: door color must continue from live #00ff00 -> #ff0000 (NOT snap back to base #0000ff)!
+    expect(runtime.triggerPresentationTimeline?.("tl-reset")).toBe(true);
+    flushFrame(1000);
+    flushFrame(1500); // midpoint between #00ff00 and #ff0000
+    const expectedMid = new Color("#00ff00").lerp(new Color("#ff0000"), 0.5).getHexString();
+    expect((doorMesh.material as MeshStandardMaterial).color.getHexString()).toBe(expectedMid);
+    expect(forkMesh.position.y).toBeCloseTo(2, 3);
+
+    // At t=1.0s (endBehavior: "reset"), GLB clip target Fork must reset back to y=0!
+    flushFrame(2000);
+    expect(forkMesh.position.y).toBeCloseTo(0, 4);
+
+    runtime.setPresentationMode?.(false);
+    expect(doorMesh.material).toBe(doorMat);
     editor.dispose();
   });
 });

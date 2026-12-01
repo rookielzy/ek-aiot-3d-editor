@@ -23,7 +23,6 @@ export interface ActiveCameraTransitionTrack {
 }
 
 const TEMP_DIRECTION = new Vector3();
-const TEMP_POSITION = new Vector3();
 const TEMP_TARGET = new Vector3();
 
 function clampNumber(value: number, min: number, max: number): number {
@@ -150,6 +149,85 @@ export function createActiveCameraTransitionTrack(
   };
 }
 
+export function evaluateCameraTransitionPose(
+  from: RuntimeCameraBrowseState,
+  to: AuthoredCameraView,
+  motion: Pick<CameraTransitionMotion, "durationSeconds" | "easing" | "delaySeconds">,
+  elapsedMs: number
+): { pose: RuntimeCameraBrowseState; active: boolean } {
+  const delaySeconds = motion.delaySeconds ?? 0;
+  if (elapsedMs < delaySeconds * 1000) {
+    return {
+      pose: {
+        position: from.position.clone(),
+        quaternion: from.quaternion.clone(),
+        target: from.target.clone(),
+        fov: from.fov,
+        near: from.near,
+        far: from.far
+      },
+      active: true
+    };
+  }
+  const playback: NodeMotionPlayback = {
+    mode: "once",
+    delaySeconds,
+    endBehavior: "hold"
+  };
+  const { progress, active } = evaluateBoundedMotionFrame(
+    elapsedMs,
+    motion.durationSeconds,
+    motion.easing,
+    playback
+  );
+  if (!active) {
+    return {
+      pose: {
+        position: new Vector3(to.position[0], to.position[1], to.position[2]),
+        quaternion: from.quaternion.clone(),
+        target: new Vector3(to.target[0], to.target[1], to.target[2]),
+        fov: to.projection.fov,
+        near: to.near,
+        far: to.far
+      },
+      active: false
+    };
+  }
+  const position = new Vector3(
+    from.position.x + (to.position[0] - from.position.x) * progress,
+    from.position.y + (to.position[1] - from.position.y) * progress,
+    from.position.z + (to.position[2] - from.position.z) * progress
+  );
+  const target = new Vector3(
+    from.target.x + (to.target[0] - from.target.x) * progress,
+    from.target.y + (to.target[1] - from.target.y) * progress,
+    from.target.z + (to.target[2] - from.target.z) * progress
+  );
+  const fov = clampNumber(from.fov + (to.projection.fov - from.fov) * progress, 1, 179);
+  const near = Math.max(0.001, from.near + (to.near - from.near) * progress);
+  const far = Math.max(near + 0.01, from.far + (to.far - from.far) * progress);
+  return {
+    pose: {
+      position,
+      quaternion: from.quaternion.clone(),
+      target,
+      fov,
+      near,
+      far
+    },
+    active: true
+  };
+}
+
+export function applyRuntimeCameraBrowseState(
+  camera: PerspectiveCamera,
+  controls: ViewportCameraControls | null | undefined,
+  state: RuntimeCameraBrowseState,
+  saveState: boolean
+): void {
+  applyCameraPose(camera, controls, state.position, state.target, state.fov, state.near, state.far, saveState);
+}
+
 /**
  * Applies a single frame of a camera transition and returns true if further frames must be scheduled.
  */
@@ -163,52 +241,7 @@ export function applyCameraTransitionFrame(
   if (elapsedMs < delaySeconds * 1000) {
     return true;
   }
-  const playback: NodeMotionPlayback = {
-    mode: "once",
-    delaySeconds,
-    endBehavior: "hold"
-  };
-  const { progress, active } = evaluateBoundedMotionFrame(
-    elapsedMs,
-    track.motion.durationSeconds,
-    track.motion.easing,
-    playback
-  );
-
-  if (!active) {
-    TEMP_POSITION.set(track.to.position[0], track.to.position[1], track.to.position[2]);
-    TEMP_TARGET.set(track.to.target[0], track.to.target[1], track.to.target[2]);
-    applyCameraPose(
-      camera,
-      controls,
-      TEMP_POSITION,
-      TEMP_TARGET,
-      track.to.projection.fov,
-      track.to.near,
-      track.to.far,
-      true
-    );
-    return false;
-  }
-
-  TEMP_POSITION.set(
-    track.from.position.x + (track.to.position[0] - track.from.position.x) * progress,
-    track.from.position.y + (track.to.position[1] - track.from.position.y) * progress,
-    track.from.position.z + (track.to.position[2] - track.from.position.z) * progress
-  );
-  TEMP_TARGET.set(
-    track.from.target.x + (track.to.target[0] - track.from.target.x) * progress,
-    track.from.target.y + (track.to.target[1] - track.from.target.y) * progress,
-    track.from.target.z + (track.to.target[2] - track.from.target.z) * progress
-  );
-  const fov = clampNumber(
-    track.from.fov + (track.to.projection.fov - track.from.fov) * progress,
-    1,
-    179
-  );
-  const near = Math.max(0.001, track.from.near + (track.to.near - track.from.near) * progress);
-  const far = Math.max(near + 0.01, track.from.far + (track.to.far - track.from.far) * progress);
-
-  applyCameraPose(camera, controls, TEMP_POSITION, TEMP_TARGET, fov, near, far, false);
-  return true;
+  const { pose, active } = evaluateCameraTransitionPose(track.from, track.to, track.motion, elapsedMs);
+  applyCameraPose(camera, controls, pose.position, pose.target, pose.fov, pose.near, pose.far, !active);
+  return active;
 }

@@ -2754,6 +2754,7 @@ button.ek-workbench__status-chip { cursor: pointer; font: inherit; }
 .ek-timeline__scrubber,
 .ek-timeline__actions,
 .ek-timeline__track-adder,
+.ek-timeline__action-adder,
 .ek-timeline__keyframe-editor {
   display: flex;
   align-items: center;
@@ -2890,6 +2891,34 @@ button.ek-workbench__status-chip { cursor: pointer; font: inherit; }
 .ek-timeline__marker--selected {
   background: var(--ek-workbench-accent);
   border-color: var(--ek-workbench-accent-strong);
+}
+
+.ek-timeline__action-bar {
+  position: absolute;
+  top: 0.18rem;
+  bottom: 0.18rem;
+  min-width: 0.75rem;
+  padding: 0 0.35rem;
+  border: 1px solid var(--ek-workbench-accent-strong);
+  border-radius: 0.2rem;
+  background: color-mix(in srgb, var(--ek-workbench-accent) 26%, var(--ek-workbench-surface));
+  color: var(--ek-workbench-text-strong);
+  font-size: 0.6875rem;
+  line-height: 1;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  cursor: pointer;
+}
+
+.ek-timeline__action-bar--camera {
+  border-color: var(--ek-workbench-warning, #d97706);
+  background: color-mix(in srgb, var(--ek-workbench-warning, #d97706) 24%, var(--ek-workbench-surface));
+}
+
+.ek-timeline__action-bar--selected {
+  background: var(--ek-workbench-accent);
+  color: var(--ek-workbench-surface);
 }
 
 .ek-timeline__keyframe-editor {

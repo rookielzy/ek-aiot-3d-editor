@@ -1,12 +1,13 @@
 import React from "react";
 import { createRoot } from "react-dom/client";
 import { createApp, markRaw, type App as VueApp } from "vue";
-import { Color, Mesh, MeshStandardMaterial, type Object3D } from "three";
+import { Color, Mesh, MeshStandardMaterial, ShaderMaterial, type Object3D } from "three";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { page, userEvent } from "vitest/browser";
 import {
   createEditor,
   getSceneTimelines,
+  getTimelineActions,
   ThreeGltfLoaderAdapter,
   type EditorWithGlbImport
 } from "@ek-aiot/3d-editor-core";
@@ -212,6 +213,261 @@ describe("property keyframes timeline browser acceptance", () => {
     expect(vueLampMesh.material).toBe(vueLampOrigMat);
     expect(originalLampMat).toBeTruthy();
   }, 30_000);
+
+  it("sequences camera transition, door rotation, conveyor flow, and GLB clip in React WebGL, scrubs key moments, exports .ek3d, and triggers full presentation demo in Vue", async () => {
+    await page.viewport(1440, 900);
+    installStyles("timeline-action-sequencing-browser-styles", [
+      ReactWorkbenchStyles,
+      ReactInspectorStyles,
+      VueWorkbenchStyles,
+      VueInspectorStyles
+    ]);
+
+    const doorGlb = createSimpleQuadGlb("DoorMesh", 0.5);
+    const conveyorGlb = createSimpleQuadGlb("ConveyorMesh", 1.2);
+    const forkliftGlb = createAnimatedQuadGlb(
+      "ForkMesh",
+      0.5,
+      [0],
+      [{ name: "Fork", mesh: 0 }],
+      [{
+        name: "Lift",
+        targetNode: 0,
+        path: "translation",
+        times: [0, 0.8],
+        values: [0, 0, 0, 0, 4, 0]
+      }]
+    );
+
+    const reactEditor = createEditor();
+    expect((await reactEditor.importGlbAsset({
+      objectId: "door",
+      name: "Door",
+      loader: new ThreeGltfLoaderAdapter(),
+      asset: { id: "door-glb", kind: "glb", label: "door.glb", source: doorGlb }
+    })).ok).toBe(true);
+    expect((await reactEditor.importGlbAsset({
+      objectId: "conveyor",
+      name: "Conveyor",
+      loader: new ThreeGltfLoaderAdapter(),
+      asset: { id: "conveyor-glb", kind: "glb", label: "conveyor.glb", source: conveyorGlb }
+    })).ok).toBe(true);
+    expect((await reactEditor.importGlbAsset({
+      objectId: "forklift",
+      name: "Forklift",
+      loader: new ThreeGltfLoaderAdapter(),
+      asset: { id: "forklift-glb", kind: "glb", label: "forklift.glb", source: forkliftGlb }
+    })).ok).toBe(true);
+
+    expect(reactEditor.dispatch({
+      type: "create-camera-view",
+      view: {
+        id: "cam-workstation",
+        name: "Workstation",
+        projection: { kind: "perspective", fov: 40 },
+        position: [8, 5, 8],
+        target: [0, 1, 0],
+        near: 0.1,
+        far: 200
+      }
+    }).ok).toBe(true);
+    expect(reactEditor.dispatch({
+      type: "set-node-motion",
+      nodeId: "door",
+      motion: {
+        id: "door-open",
+        kind: "fixed-rotation",
+        axis: "y",
+        degrees: 90,
+        durationSeconds: 0.6,
+        easing: "linear"
+      }
+    }).ok).toBe(true);
+    expect(reactEditor.dispatch({
+      type: "set-node-motion",
+      nodeId: "conveyor",
+      motion: {
+        id: "conveyor-flow",
+        kind: "flow-indicator",
+        shape: "linear-plane",
+        axis: "x",
+        direction: "forward",
+        color: "#22c55e",
+        speed: 2,
+        trigger: { kind: "click" }
+      }
+    }).ok).toBe(true);
+    expect(reactEditor.dispatch({
+      type: "set-node-motion",
+      nodeId: "forklift",
+      motion: {
+        id: "forklift-lift",
+        kind: "glb-clip",
+        clipName: "Lift",
+        clipIndex: 0,
+        speed: 1
+      }
+    }).ok).toBe(true);
+
+    expect(reactEditor.dispatch({
+      type: "set-timelines",
+      timelines: [{
+        id: "tl-demo",
+        name: "Demo Sequence",
+        durationSeconds: 1.8,
+        tracks: [],
+        actions: [
+          {
+            id: "act-cam",
+            kind: "camera-transition",
+            cameraViewId: "cam-workstation",
+            startTimeSeconds: 0,
+            durationSeconds: 0.5,
+            easing: "linear"
+          },
+          {
+            id: "act-door",
+            kind: "node-motion",
+            nodeId: "door",
+            motionId: "door-open",
+            startTimeSeconds: 0.5
+          },
+          {
+            id: "act-forklift",
+            kind: "node-motion",
+            nodeId: "forklift",
+            motionId: "forklift-lift",
+            startTimeSeconds: 0.7
+          },
+          {
+            id: "act-conveyor",
+            kind: "node-motion",
+            nodeId: "conveyor",
+            motionId: "conveyor-flow",
+            startTimeSeconds: 1.1
+          }
+        ]
+      }]
+    }).ok).toBe(true);
+
+    const reactHost = await mountFrameworkHost("react", reactEditor, "en");
+    cleanup = reactHost.cleanup;
+    await waitForCondition(
+      () => Boolean(reactEditor.getRuntime()?.getNodeTarget("door")) &&
+        Boolean(reactEditor.getRuntime()?.getNodeTarget("conveyor")) &&
+        Boolean(reactEditor.getRuntime()?.getNodeTarget("forklift")),
+      "React WebGL demo objects projected"
+    );
+
+    const reactRuntime = reactEditor.getRuntime()!;
+    const reactDoor = reactRuntime.getNodeTarget("door")!;
+    const reactFork = reactRuntime.getNodeTarget("forklift")!.getObjectByName("Fork")!;
+    expect(reactFork).toBeTruthy();
+    const initialCamPos = reactRuntime.camera.position.clone();
+    const findFlowMesh = (scene: Object3D) => {
+      let found: Mesh | null = null;
+      scene.traverse((child) => {
+        if (child instanceof Mesh && child.userData?.runtimeMotionEffect === "flow-indicator") {
+          found = child;
+        }
+      });
+      return found as Mesh | null;
+    };
+
+    await clickByText(reactHost.host, "Timeline");
+    const slider = reactHost.host.querySelector<HTMLInputElement>("input[type='range'][aria-label='Playhead']")!;
+    expect(slider).toBeTruthy();
+
+    // Key moment 1: t=0.25s -> camera halfway, door closed, forklift still at y=0, conveyor off
+    setRangeValue(slider, "0.25");
+    await waitForCondition(
+      () => Math.abs(reactRuntime.camera.position.x - (initialCamPos.x + 8) / 2) < 0.05,
+      "camera scrubbed halfway"
+    );
+    expect(reactDoor.rotation.y).toBeCloseTo(0, 3);
+    expect(reactFork.position.y).toBeCloseTo(0, 3);
+    expect(findFlowMesh(reactRuntime.scene)).toBeNull();
+
+    // Key moment 2: t=0.8s -> camera at workstation, door halfway (45 deg), forklift started (0.1s into 0.8s => y=0.5), conveyor off
+    setRangeValue(slider, "0.8");
+    await waitForCondition(() => Math.abs(reactDoor.rotation.y - Math.PI / 4) < 0.05, "door scrubbed halfway");
+    expect(reactRuntime.camera.position.x).toBeCloseTo(8, 2);
+    expect(reactFork.position.y).toBeCloseTo(0.5, 2);
+    expect(findFlowMesh(reactRuntime.scene)).toBeNull();
+
+    // Key moment 3: t=1.5s -> door holds 90 deg, forklift finished y=4, conveyor flow running!
+    setRangeValue(slider, "1.5");
+    await waitForCondition(() => findFlowMesh(reactRuntime.scene) !== null, "conveyor flow active at t=1.5s");
+    expect(reactDoor.rotation.y).toBeCloseTo(Math.PI / 2, 2);
+    expect(reactFork.position.y).toBeCloseTo(4, 2);
+    const flowPhaseAt15 = (findFlowMesh(reactRuntime.scene)!.material as ShaderMaterial).uniforms.uPhase!.value as number;
+    expect(flowPhaseAt15).toBeCloseTo(0.8, 2);
+
+    // Scrub backwards to t=0.25s -> door, forklift, conveyor cleanly revert
+    setRangeValue(slider, "0.25");
+    await waitForCondition(() => Math.abs(reactFork.position.y) < 0.05, "forklift reverted on backward scrub");
+    expect(reactDoor.rotation.y).toBeCloseTo(0, 3);
+    expect(findFlowMesh(reactRuntime.scene)).toBeNull();
+
+    // Stop preview restores edit state cleanly
+    await clickByText(reactHost.host, "Stop preview");
+    await waitForCondition(() => reactRuntime.getTimelinePreviewState?.() === null, "React preview stopped");
+    expect(reactRuntime.camera.position.distanceTo(initialCamPos)).toBeCloseTo(0, 2);
+    expect(reactDoor.rotation.y).toBeCloseTo(0, 4);
+    expect(reactFork.position.y).toBeCloseTo(0, 4);
+    expect(findFlowMesh(reactRuntime.scene)).toBeNull();
+
+    // Export .ek3d from React and reopen in Vue Workbench
+    const exported = reactEditor.exportProject();
+    expect(exported.ok).toBe(true);
+    reactHost.cleanup();
+    cleanup = null;
+    reactEditor.dispose();
+
+    const vueEditor = createEditor();
+    expect(vueEditor.importProject(exported.packageBytes!).ok).toBe(true);
+    expect(getTimelineActions(getSceneTimelines(vueEditor.getSnapshot())[0])).toHaveLength(4);
+
+    const vueHost = await mountFrameworkHost("vue", vueEditor, "zh-CN");
+    cleanup = () => {
+      vueHost.cleanup();
+      vueEditor.dispose();
+    };
+    await waitForCondition(
+      () => Boolean(vueEditor.getRuntime()?.getNodeTarget("door")) &&
+        Boolean(vueEditor.getRuntime()?.getNodeTarget("conveyor")) &&
+        Boolean(vueEditor.getRuntime()?.getNodeTarget("forklift")),
+      "Vue WebGL demo objects projected"
+    );
+
+    const vueRuntime = vueEditor.getRuntime()!;
+    const vueDoor = vueRuntime.getNodeTarget("door")!;
+    const vueFork = vueRuntime.getNodeTarget("forklift")!.getObjectByName("Fork")!;
+    const vueInitialCamPos = vueRuntime.camera.position.clone();
+
+    // Enter Presentation Mode in Vue and trigger the full demo sequence!
+    await clickByText(vueHost.host, "展示模式");
+    await clickByText(vueHost.host, "播放：Demo Sequence");
+
+    // Wait for real-time WebGL playback to complete camera -> door -> forklift -> conveyor flow
+    await waitForCondition(
+      () =>
+        Math.abs(vueRuntime.camera.position.x - 8) < 0.2 &&
+        Math.abs(vueDoor.rotation.y - Math.PI / 2) < 0.1 &&
+        Math.abs(vueFork.position.y - 4) < 0.2 &&
+        findFlowMesh(vueRuntime.scene) !== null,
+      "Vue presentation full sequence played",
+      8_000
+    );
+
+    // Exit Presentation Mode restores everything cleanly
+    await clickByText(vueHost.host, "退出展示");
+    await waitForCondition(() => !vueRuntime.isPresentationMode?.(), "Vue presentation exited");
+    expect(vueRuntime.camera.position.distanceTo(vueInitialCamPos)).toBeCloseTo(0, 2);
+    expect(vueDoor.rotation.y).toBeCloseTo(0, 4);
+    expect(vueFork.position.y).toBeCloseTo(0, 4);
+    expect(findFlowMesh(vueRuntime.scene)).toBeNull();
+  }, 30_000);
 });
 
 async function mountFrameworkHost(
@@ -219,6 +475,7 @@ async function mountFrameworkHost(
   editor: EditorWithGlbImport,
   locale: WorkbenchLocale
 ): Promise<{ host: HTMLElement; cleanup(): void }> {
+  window.localStorage.removeItem("ek-aiot.workbench.locale");
   const host = document.createElement("div");
   host.style.width = "100vw";
   host.style.height = "100vh";
@@ -274,6 +531,111 @@ function findFirstMesh(root: Object3D): Mesh | null {
     }
   });
   return found;
+}
+
+function createAnimatedQuadGlb(
+  meshName: string,
+  halfSize: number,
+  rootNodes: readonly number[],
+  nodes: readonly Record<string, unknown>[],
+  clips: readonly {
+    name: string;
+    targetNode: number;
+    path: "translation" | "rotation" | "scale";
+    times: readonly number[];
+    values: readonly number[];
+  }[]
+): Uint8Array<ArrayBuffer> {
+  const positions = new Float32Array([
+    -halfSize, -halfSize, 0,
+     halfSize, -halfSize, 0,
+     halfSize,  halfSize, 0,
+    -halfSize,  halfSize, 0
+  ]);
+  const indices = new Uint16Array([0, 1, 2, 0, 2, 3]);
+  const chunks: { bytes: Uint8Array; target?: number }[] = [
+    { bytes: new Uint8Array(positions.buffer), target: 34962 },
+    { bytes: new Uint8Array(indices.buffer), target: 34963 }
+  ];
+  const accessors: Record<string, unknown>[] = [
+    { bufferView: 0, componentType: 5126, count: 4, type: "VEC3", min: [-halfSize, -halfSize, 0], max: [halfSize, halfSize, 0] },
+    { bufferView: 1, componentType: 5123, count: 6, type: "SCALAR", min: [0], max: [3] }
+  ];
+  const animations: Record<string, unknown>[] = [];
+  for (const clip of clips) {
+    const timeArr = new Float32Array(clip.times);
+    const valArr = new Float32Array(clip.values);
+    const timeViewIndex = chunks.length;
+    chunks.push({ bytes: new Uint8Array(timeArr.buffer) });
+    const valViewIndex = chunks.length;
+    chunks.push({ bytes: new Uint8Array(valArr.buffer) });
+    const timeAccessorIndex = accessors.length;
+    accessors.push({
+      bufferView: timeViewIndex,
+      componentType: 5126,
+      count: clip.times.length,
+      type: "SCALAR",
+      min: [Math.min(...clip.times)],
+      max: [Math.max(...clip.times)]
+    });
+    const valAccessorIndex = accessors.length;
+    accessors.push({
+      bufferView: valViewIndex,
+      componentType: 5126,
+      count: clip.times.length,
+      type: clip.path === "rotation" ? "VEC4" : "VEC3"
+    });
+    animations.push({
+      name: clip.name,
+      channels: [{ sampler: 0, target: { node: clip.targetNode, path: clip.path } }],
+      samplers: [{ input: timeAccessorIndex, interpolation: "LINEAR", output: valAccessorIndex }]
+    });
+  }
+  const bufferViews: Record<string, unknown>[] = [];
+  let offset = 0;
+  for (const chunk of chunks) {
+    offset = Math.ceil(offset / 4) * 4;
+    bufferViews.push({
+      buffer: 0,
+      byteOffset: offset,
+      byteLength: chunk.bytes.byteLength,
+      ...(chunk.target !== undefined ? { target: chunk.target } : {})
+    });
+    offset += chunk.bytes.byteLength;
+  }
+  const binPadded = Math.ceil(offset / 4) * 4;
+  const binBuffer = new ArrayBuffer(binPadded);
+  for (let i = 0; i < chunks.length; i += 1) {
+    new Uint8Array(binBuffer, bufferViews[i]!.byteOffset as number, chunks[i]!.bytes.byteLength).set(chunks[i]!.bytes);
+  }
+  const gltf = {
+    asset: { version: "2.0" },
+    scene: 0,
+    scenes: [{ nodes: rootNodes }],
+    nodes,
+    meshes: [{ name: meshName, primitives: [{ attributes: { POSITION: 0 }, indices: 1 }] }],
+    animations,
+    buffers: [{ byteLength: binPadded }],
+    bufferViews,
+    accessors
+  };
+  const jsonBytes = new TextEncoder().encode(JSON.stringify(gltf));
+  const jsonPadded = Math.ceil(jsonBytes.byteLength / 4) * 4;
+  const totalLength = 12 + 8 + jsonPadded + 8 + binPadded;
+  const glb = new Uint8Array(new ArrayBuffer(totalLength));
+  const view = new DataView(glb.buffer);
+  view.setUint32(0, 0x46546c67, true);
+  view.setUint32(4, 2, true);
+  view.setUint32(8, totalLength, true);
+  view.setUint32(12, jsonPadded, true);
+  view.setUint32(16, 0x4e4f534a, true);
+  glb.set(jsonBytes, 20);
+  for (let i = jsonBytes.byteLength; i < jsonPadded; i += 1) glb[20 + i] = 0x20;
+  const binOffset = 20 + jsonPadded;
+  view.setUint32(binOffset, binPadded, true);
+  view.setUint32(binOffset + 4, 0x004e4942, true);
+  glb.set(new Uint8Array(binBuffer), binOffset + 8);
+  return glb;
 }
 
 function createSimpleQuadGlb(meshName: string, halfSize: number): Uint8Array<ArrayBuffer> {

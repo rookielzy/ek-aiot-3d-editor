@@ -21,7 +21,14 @@ import {
   supportsNodeMotion,
   type NodeMotion
 } from "../snapshot/node-motion";
-import { getSceneTimelines, supportsTimelineProperty } from "../snapshot/timeline";
+import {
+  formatTimelineActionMotionRef,
+  getSceneTimelines,
+  getTimelineActions,
+  resolveTimelineCameraActionView,
+  resolveTimelineNodeMotionAction,
+  supportsTimelineProperty
+} from "../snapshot/timeline";
 import type { Problem, ProblemTarget } from "../problems/types";
 import type { SceneNode, SceneSnapshot } from "../snapshot/types";
 import type { DataCredentialDescriptor, DataPropertyMapping } from "./types";
@@ -99,6 +106,16 @@ const CONFIG_PROBLEM_CODES = {
   "config-timeline-target-missing": {
     title: "Timeline track references a missing target object",
     detail: "Timeline {timelineId} track {trackId} references node {nodeId}, which is currently unavailable.",
+    severity: "error"
+  },
+  "config-timeline-action-missing": {
+    title: "Timeline action references a missing motion",
+    detail: "Timeline {timelineId} action {actionId} references motion {motionRef} on node {nodeId}, which is currently unavailable.",
+    severity: "error"
+  },
+  "config-timeline-camera-missing": {
+    title: "Timeline action references a missing camera view",
+    detail: "Timeline {timelineId} action {actionId} references camera view {cameraViewId}, which is not part of the saved camera views.",
     severity: "error"
   }
 } as const;
@@ -466,6 +483,38 @@ export function buildDataConfigProblems(
           property: track.property
         },
         `data:config:timeline:${timeline.id}:${track.id}:config-timeline-target-missing`
+      ));
+    }
+    for (const action of getTimelineActions(timeline)) {
+      if (action.kind === "camera-transition") {
+        if (resolveTimelineCameraActionView(snapshot, action)) continue;
+        problems.push(createConfigProblem(
+          "config-timeline-camera-missing",
+          { kind: "scene", sceneId: snapshot.scene?.id ?? timeline.id },
+          {
+            timelineId: timeline.id,
+            actionId: action.id,
+            cameraViewId: action.cameraViewId
+          },
+          `data:config:timeline:${timeline.id}:action:${action.id}:config-timeline-camera-missing`
+        ));
+        continue;
+      }
+      if (resolveTimelineNodeMotionAction(snapshot, action)) continue;
+      const targetNode = snapshot.nodes[action.nodeId];
+      const target: ProblemTarget = targetNode
+        ? motionConfigTarget(targetNode, null, null, null)
+        : { kind: "scene", sceneId: snapshot.scene?.id ?? timeline.id };
+      problems.push(createConfigProblem(
+        "config-timeline-action-missing",
+        target,
+        {
+          timelineId: timeline.id,
+          actionId: action.id,
+          nodeId: action.nodeId,
+          motionRef: formatTimelineActionMotionRef(action)
+        },
+        `data:config:timeline:${timeline.id}:action:${action.id}:config-timeline-action-missing`
       ));
     }
   }

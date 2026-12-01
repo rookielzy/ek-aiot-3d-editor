@@ -25,6 +25,18 @@
     >
       {{ t("reactWorkbench.toolbar.timeline.toggle") }}
     </button>
+    <template v-else>
+      <button
+        v-for="timeline in presentationTimelines"
+        :key="timeline.id"
+        type="button"
+        class="ek-workbench__command-button"
+        :disabled="!context.runtime"
+        @click="context.runtime?.triggerPresentationTimeline?.(timeline.id)"
+      >
+        {{ t("reactWorkbench.toolbar.presentation.playTimeline", { name: timeline.name }) }}
+      </button>
+    </template>
     <button
       type="button"
       :class="['ek-workbench__command-button', { 'ek-workbench__command-button--primary': presentationMode }]"
@@ -63,7 +75,7 @@
 
 <script setup lang="ts">
 import { computed, ref } from "vue";
-import type { MessageDescriptor, Problem } from "@ek-aiot/3d-editor-core";
+import { getSceneTimelines, type MessageDescriptor, type Problem } from "@ek-aiot/3d-editor-core";
 import type { ResolvedWorkbenchContext } from "../composables/use-workbench";
 import type { WorkbenchLocale, WorkbenchMessageKey, WorkbenchMessageValues } from "../i18n/workbench-i18n";
 import CommandMenu, { type MenuCommand } from "./ui/CommandMenu.vue";
@@ -97,6 +109,7 @@ const projectStatus = ref<ProjectActionStatus>({
 const showLocaleSwitcher = computed(() => props.showLocaleSwitcher ?? true);
 const localeSwitcherDisabled = computed(() => props.localeSwitcherDisabled ?? false);
 const presentationMode = computed(() => props.presentationMode ?? false);
+const presentationTimelines = computed(() => getSceneTimelines(props.context.snapshot));
 const timelineOpen = computed(() => props.timelineOpen ?? false);
 const nextLocale = computed(() => props.context.i18n.locale === "en" ? "zh-CN" : "en");
 const t = (message: Parameters<ResolvedWorkbenchContext["i18n"]["t"]>[0], values?: WorkbenchMessageValues) => props.context.i18n.t(message, values);

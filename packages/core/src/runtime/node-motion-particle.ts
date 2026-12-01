@@ -283,6 +283,33 @@ export class NodeMotionParticleController {
     }
   }
 
+  setTrackElapsedSeconds(track: ActiveParticleTrack, elapsedSeconds: number, emitting = true): boolean {
+    const safeElapsed = Number.isFinite(elapsedSeconds) && elapsedSeconds > 0 ? elapsedSeconds : 0;
+    const count = track.slots.length;
+    track.rngState = hashSeed(
+      `${track.nodeId}:${track.motionIndex}:${track.motion.preset}:${count}:${track.motion.emissionRange}:${track.motion.speed}`
+    );
+    track.initialized = false;
+    track.spawnAccumulator = 0;
+    track.aliveCount = 0;
+    track.emitting = emitting;
+    track.points.userData.emitting = emitting;
+    for (const slot of track.slots) {
+      slot.alive = false;
+      slot.age = 0;
+    }
+    const simWindow = Math.min(safeElapsed, Math.max(track.motion.lifetimeSeconds * 2, 0.25));
+    const stepSeconds = 0.05;
+    let remaining = simWindow;
+    let active = this.applyTrack(track, 0);
+    while (remaining > 1e-6) {
+      const dt = Math.min(stepSeconds, remaining);
+      active = this.applyTrack(track, dt);
+      remaining -= dt;
+    }
+    return active;
+  }
+
   applyTrack(track: ActiveParticleTrack, dtSeconds: number): boolean {
     const dt = Number.isFinite(dtSeconds) && dtSeconds > 0 ? dtSeconds : 0;
     const accelY = track.profile.gravityY + track.profile.buoyancyFactor * track.motion.speed;

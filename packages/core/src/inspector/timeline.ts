@@ -1,18 +1,34 @@
 import { Euler } from "three";
 import type { EditorRuntime } from "../runtime/editor-runtime";
-import { isNodeMotionEasing, type NodeMotionEasing } from "../snapshot/node-motion";
+import {
+  cloneNodeMotionTrigger,
+  getNodeMotions,
+  isNodeMotionEasing,
+  isNodeMotionTrigger,
+  isTriggerableNodeMotion,
+  supportsNodeMotion,
+  type NodeMotionEasing,
+  type NodeMotionTrigger,
+  type TriggerableNodeMotion
+} from "../snapshot/node-motion";
 import { isColorString } from "../snapshot/primitives";
 import {
   cloneSceneTimelines,
   evaluateTimelineTrackAtTime,
   getSupportedTimelineProperties,
+  getTimelineActions,
   isTimelineDuration,
   isTimelineOpacityValue,
   isTimelineTime,
+  resolveTimelineActionNaturalDurationSeconds,
+  resolveTimelineCameraActionView,
+  resolveTimelineNodeMotionAction,
   supportsTimelineProperty,
   type SceneTimeline,
+  type TimelineCameraTransitionAction,
   type TimelineEvaluatedTrackValue,
   type TimelineKeyframeProperty,
+  type TimelineNodeMotionAction,
   type TimelinePropertyTrack,
   type TimelineVectorValue
 } from "../snapshot/timeline";
@@ -25,6 +41,69 @@ export interface TimelineTrackNodeCandidate {
   id: string;
   name: string;
   properties: readonly TimelineKeyframeProperty[];
+}
+
+export interface TimelineActionNodeMotionCandidate {
+  key: string;
+  nodeId: string;
+  nodeName: string;
+  motionIndex: number;
+  motionId?: string;
+  motionKind: TriggerableNodeMotion["kind"];
+  motion: TriggerableNodeMotion;
+}
+
+export interface TimelineCameraViewCandidate {
+  id: string;
+  name: string;
+}
+
+export function getTimelineActionNodeMotionCandidates(
+  snapshot: SceneSnapshot
+): TimelineActionNodeMotionCandidate[] {
+  const result: TimelineActionNodeMotionCandidate[] = [];
+  const visited = new Set<string>();
+  const visit = (nodeId: string) => {
+    if (visited.has(nodeId)) return;
+    visited.add(nodeId);
+    const node = snapshot.nodes[nodeId];
+    if (!node) return;
+    if (supportsNodeMotion(node)) {
+      const motions = getNodeMotions(node);
+      for (let motionIndex = 0; motionIndex < motions.length; motionIndex += 1) {
+        const motion = motions[motionIndex]!;
+        if (!isTriggerableNodeMotion(motion)) continue;
+        result.push({
+          key: motion.id ? `${node.id}\0id:${motion.id}` : `${node.id}\0idx:${motionIndex}`,
+          nodeId: node.id,
+          nodeName: node.name || node.id,
+          motionIndex,
+          ...(motion.id ? { motionId: motion.id } : {}),
+          motionKind: motion.kind,
+          motion
+        });
+      }
+    }
+    for (const childId of node.children) {
+      visit(childId);
+    }
+  };
+  for (const rootId of snapshot.rootNodeIds) {
+    visit(rootId);
+  }
+  for (const node of Object.values(snapshot.nodes)) {
+    visit(node.id);
+  }
+  return result;
+}
+
+export function getTimelineCameraViewCandidates(
+  snapshot: Pick<SceneSnapshot, "cameras">
+): TimelineCameraViewCandidate[] {
+  return Object.values(snapshot.cameras).map((view) => ({
+    id: view.id,
+    name: view.name || view.id
+  }));
 }
 
 export function getTimelineTrackNodeCandidates(snapshot: SceneSnapshot): TimelineTrackNodeCandidate[] {
@@ -372,6 +451,183 @@ export function removeSceneTimeline(
   timelineId: string
 ): SceneTimeline[] {
   return cloneSceneTimelines(timelines).filter((entry) => entry.id !== timelineId);
+}
+
+export function addTimelineNodeMotionAction(
+  timelines: readonly SceneTimeline[],
+  timelineId: string,
+  snapshot: SceneSnapshot,
+  nodeId: string,
+  motionIdOrIndex: string | number,
+  startTimeSeconds: number,
+  options: { durationSeconds?: number } = {}
+): { timelines: SceneTimeline[]; actionId: string } | null {
+  if (!isTimelineTime(startTimeSeconds)) return null;
+  if (options.durationSeconds !== undefined && !isTimelineDuration(options.durationSeconds)) return null;
+  const roundedStart = roundDisplayNumber(startTimeSeconds, 3);
+  const next = cloneSceneTimelines(timelines);
+  const timeline = next.find((entry) => entry.id === timelineId);
+  if (!timeline) return null;
+
+  const ref = typeof motionIdOrIndex === "string"
+    ? { nodeId, motionId: motionIdOrIndex }
+    : { nodeId, motionIndex: motionIdOrIndex };
+  const resolved = resolveTimelineNodeMotionAction(snapshot, ref);
+  if (!resolved) return null;
+
+  const existingActions = timeline.actions ?? [];
+  const actionId = createUniqueId("action", existingActions.map((entry) => entry.id));
+  const action: TimelineNodeMotionAction = {
+    id: actionId,
+    kind: "node-motion",
+    nodeId,
+    ...(resolved.motion.id ? { motionId: resolved.motion.id } : { motionIndex: resolved.motionIndex }),
+    startTimeSeconds: roundedStart,
+    ...(options.durationSeconds !== undefined ? { durationSeconds: roundDisplayNumber(options.durationSeconds, 3) } : {})
+  };
+  timeline.actions = [...existingActions, action];
+  const naturalSpan = action.durationSeconds ?? resolveTimelineActionNaturalDurationSeconds(action, snapshot) ?? 0;
+  const actionEnd = roundDisplayNumber(roundedStart + naturalSpan, 3);
+  if (actionEnd > timeline.durationSeconds) {
+    timeline.durationSeconds = actionEnd;
+  }
+  return { timelines: next, actionId };
+}
+
+export function addTimelineCameraTransitionAction(
+  timelines: readonly SceneTimeline[],
+  timelineId: string,
+  snapshot: Pick<SceneSnapshot, "cameras">,
+  cameraViewId: string,
+  startTimeSeconds: number,
+  options: { durationSeconds?: number; easing?: NodeMotionEasing } = {}
+): { timelines: SceneTimeline[]; actionId: string } | null {
+  if (!isTimelineTime(startTimeSeconds)) return null;
+  const durationSeconds = options.durationSeconds ?? 1;
+  const easing = options.easing ?? "ease-in-out";
+  if (!isTimelineDuration(durationSeconds) || !isNodeMotionEasing(easing)) return null;
+  if (!resolveTimelineCameraActionView(snapshot, { cameraViewId })) return null;
+
+  const roundedStart = roundDisplayNumber(startTimeSeconds, 3);
+  const roundedDuration = roundDisplayNumber(durationSeconds, 3);
+  const next = cloneSceneTimelines(timelines);
+  const timeline = next.find((entry) => entry.id === timelineId);
+  if (!timeline) return null;
+
+  const existingActions = timeline.actions ?? [];
+  const actionId = createUniqueId("action", existingActions.map((entry) => entry.id));
+  const action: TimelineCameraTransitionAction = {
+    id: actionId,
+    kind: "camera-transition",
+    cameraViewId,
+    startTimeSeconds: roundedStart,
+    durationSeconds: roundedDuration,
+    easing
+  };
+  timeline.actions = [...existingActions, action];
+  const actionEnd = roundDisplayNumber(roundedStart + roundedDuration, 3);
+  if (actionEnd > timeline.durationSeconds) {
+    timeline.durationSeconds = actionEnd;
+  }
+  return { timelines: next, actionId };
+}
+
+export function updateTimelineActionStartTime(
+  timelines: readonly SceneTimeline[],
+  timelineId: string,
+  actionId: string,
+  rawInput: string,
+  snapshot?: Pick<SceneSnapshot, "nodes"> & Partial<Pick<SceneSnapshot, "objects" | "assets">>
+): SceneTimeline[] | null {
+  const parsed = parseStrictFiniteNumber(rawInput);
+  if (parsed === null || !isTimelineTime(parsed)) return null;
+  const rounded = roundDisplayNumber(parsed, 3);
+  const next = cloneSceneTimelines(timelines);
+  const timeline = next.find((entry) => entry.id === timelineId);
+  const action = timeline?.actions?.find((entry) => entry.id === actionId);
+  if (!timeline || !action) return null;
+  action.startTimeSeconds = rounded;
+  const span = action.durationSeconds ?? resolveTimelineActionNaturalDurationSeconds(action, snapshot) ?? 0;
+  const actionEnd = roundDisplayNumber(rounded + span, 3);
+  if (actionEnd > timeline.durationSeconds) {
+    timeline.durationSeconds = actionEnd;
+  }
+  return next;
+}
+
+export function updateTimelineActionDuration(
+  timelines: readonly SceneTimeline[],
+  timelineId: string,
+  actionId: string,
+  rawInput: string
+): SceneTimeline[] | null {
+  const trimmed = rawInput.trim();
+  const next = cloneSceneTimelines(timelines);
+  const timeline = next.find((entry) => entry.id === timelineId);
+  const action = timeline?.actions?.find((entry) => entry.id === actionId);
+  if (!timeline || !action) return null;
+  if (trimmed.length === 0) {
+    if (action.kind === "camera-transition") return null;
+    delete action.durationSeconds;
+    return next;
+  }
+  const parsed = parseStrictFiniteNumber(trimmed);
+  if (parsed === null || !isTimelineDuration(parsed)) return null;
+  const rounded = roundDisplayNumber(parsed, 3);
+  action.durationSeconds = rounded;
+  const actionEnd = roundDisplayNumber(action.startTimeSeconds + rounded, 3);
+  if (actionEnd > timeline.durationSeconds) {
+    timeline.durationSeconds = actionEnd;
+  }
+  return next;
+}
+
+export function updateTimelineCameraActionEasing(
+  timelines: readonly SceneTimeline[],
+  timelineId: string,
+  actionId: string,
+  easing: string
+): SceneTimeline[] | null {
+  if (!isNodeMotionEasing(easing)) return null;
+  const next = cloneSceneTimelines(timelines);
+  const action = next.find((entry) => entry.id === timelineId)?.actions?.find((entry) => entry.id === actionId);
+  if (!action || action.kind !== "camera-transition") return null;
+  action.easing = easing;
+  return next;
+}
+
+export function removeTimelineAction(
+  timelines: readonly SceneTimeline[],
+  timelineId: string,
+  actionId: string
+): SceneTimeline[] {
+  const next = cloneSceneTimelines(timelines);
+  const timeline = next.find((entry) => entry.id === timelineId);
+  if (!timeline) return next;
+  const remaining = getTimelineActions(timeline).filter((entry) => entry.id !== actionId);
+  if (remaining.length === 0) {
+    delete timeline.actions;
+  } else {
+    timeline.actions = remaining;
+  }
+  return next;
+}
+
+export function updateTimelineTrigger(
+  timelines: readonly SceneTimeline[],
+  timelineId: string,
+  trigger: NodeMotionTrigger | undefined
+): SceneTimeline[] | null {
+  if (trigger !== undefined && !isNodeMotionTrigger(trigger)) return null;
+  const next = cloneSceneTimelines(timelines);
+  const timeline = next.find((entry) => entry.id === timelineId);
+  if (!timeline) return null;
+  if (trigger === undefined) {
+    delete timeline.trigger;
+  } else {
+    timeline.trigger = cloneNodeMotionTrigger(trigger);
+  }
+  return next;
 }
 
 export function formatTimelineEvaluatedValue(value: TimelineEvaluatedTrackValue | undefined): string {

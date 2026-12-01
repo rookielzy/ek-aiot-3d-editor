@@ -1000,11 +1000,15 @@ export {
 } from "./inspector/node-motion";
 export type { RuntimeTimelinePreviewState } from "./runtime/timeline-runtime";
 export type {
+  ResolvedTimelineNodeMotionAction,
   SceneTimeline,
+  TimelineAction,
+  TimelineCameraTransitionAction,
   TimelineColorKeyframe,
   TimelineColorTrack,
   TimelineEvaluatedTrackValue,
   TimelineKeyframeProperty,
+  TimelineNodeMotionAction,
   TimelineNumberKeyframe,
   TimelineOpacityTrack,
   TimelinePropertyKeyframe,
@@ -1018,45 +1022,68 @@ export {
   areSceneTimelineListsEqual,
   cloneSceneTimeline,
   cloneSceneTimelines,
+  cloneTimelineAction,
   cloneTimelineTrack,
   evaluateTimelineAtTime,
   evaluateTimelineTrackAtTime,
+  formatTimelineActionMotionRef,
   getSceneTimelines,
   getSupportedTimelineProperties,
+  getTimelineActions,
   getTimelineById,
   getTimelineEffectiveDurationSeconds,
   getTimelinePropertyChannel,
   isSceneTimeline,
   isSceneTimelineList,
+  isTimelineAction,
+  isTimelineCameraTransitionAction,
   isTimelineDuration,
   isTimelineKeyframeId,
   isTimelineKeyframeProperty,
+  isTimelineNodeMotionAction,
   isTimelineOpacityValue,
   isTimelinePropertyTrack,
   isTimelineTime,
   isTimelineVectorProperty,
+  resolveTimelineActionNaturalDurationSeconds,
+  resolveTimelineCameraActionView,
+  resolveTimelineNodeMotionAction,
   supportsTimelineNode,
   supportsTimelineProperty,
-  TIMELINE_KEYFRAME_PROPERTIES
+  TIMELINE_KEYFRAME_PROPERTIES,
+  timelineActionRefKey
 } from "./snapshot/timeline";
-export type { TimelineTrackNodeCandidate } from "./inspector/timeline";
+export type {
+  TimelineActionNodeMotionCandidate,
+  TimelineCameraViewCandidate,
+  TimelineTrackNodeCandidate
+} from "./inspector/timeline";
 export {
   addOrUpdateTimelineKeyframeAtTime,
+  addTimelineCameraTransitionAction,
+  addTimelineNodeMotionAction,
   addTimelinePropertyTrack,
   createDefaultSceneTimeline,
   createDefaultTimelineKeyframeValue,
   formatTimelineEvaluatedValue,
   getAvailableTimelinePropertiesForNode,
+  getTimelineActionNodeMotionCandidates,
+  getTimelineCameraViewCandidates,
   getTimelineTrackNodeCandidates,
   removeSceneTimeline,
+  removeTimelineAction,
   removeTimelineKeyframe,
   removeTimelineTrack,
+  updateTimelineActionDuration,
+  updateTimelineActionStartTime,
+  updateTimelineCameraActionEasing,
   updateTimelineDuration,
   updateTimelineKeyframeColor,
   updateTimelineKeyframeEasing,
   updateTimelineKeyframeOpacity,
   updateTimelineKeyframeTime,
-  updateTimelineKeyframeVectorAxis
+  updateTimelineKeyframeVectorAxis,
+  updateTimelineTrigger
 } from "./inspector/timeline";
 export { getSelectedNodeIds, getSelectedObjectIds, getTopLevelSelectedObjectIds, normalizeNodeSelection, normalizeSelection } from "./selection/selection";
 export { collectNodeSubtreeIds, getTopLevelNodeIds, isNodeAncestorOf } from "./snapshot/hierarchy";
