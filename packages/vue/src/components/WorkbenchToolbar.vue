@@ -17,6 +17,15 @@
       {{ projectStatusLabel }}
     </span>
     <button
+      v-if="!presentationMode"
+      type="button"
+      :class="['ek-workbench__command-button', { 'ek-workbench__command-button--primary': timelineOpen }]"
+      :aria-pressed="timelineOpen"
+      @click="emit('toggleTimeline')"
+    >
+      {{ t("reactWorkbench.toolbar.timeline.toggle") }}
+    </button>
+    <button
       type="button"
       :class="['ek-workbench__command-button', { 'ek-workbench__command-button--primary': presentationMode }]"
       :aria-pressed="presentationMode"
@@ -71,11 +80,13 @@ const props = defineProps<{
   showLocaleSwitcher?: boolean;
   localeSwitcherDisabled?: boolean;
   presentationMode?: boolean;
+  timelineOpen?: boolean;
 }>();
 
 const emit = defineEmits<{
   projectProblems: [problems: Problem[]];
   togglePresentationMode: [];
+  toggleTimeline: [];
 }>();
 
 const fileInput = ref<HTMLInputElement | null>(null);
@@ -86,6 +97,7 @@ const projectStatus = ref<ProjectActionStatus>({
 const showLocaleSwitcher = computed(() => props.showLocaleSwitcher ?? true);
 const localeSwitcherDisabled = computed(() => props.localeSwitcherDisabled ?? false);
 const presentationMode = computed(() => props.presentationMode ?? false);
+const timelineOpen = computed(() => props.timelineOpen ?? false);
 const nextLocale = computed(() => props.context.i18n.locale === "en" ? "zh-CN" : "en");
 const t = (message: Parameters<ResolvedWorkbenchContext["i18n"]["t"]>[0], values?: WorkbenchMessageValues) => props.context.i18n.t(message, values);
 const projectStatusLabel = computed(() => projectStatus.value.message

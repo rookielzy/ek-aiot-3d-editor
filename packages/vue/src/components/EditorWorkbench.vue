@@ -1,5 +1,5 @@
 <template>
-  <main ref="root" :class="rootClassName" :data-desktop="desktop" :data-mode="presentationMode ? 'presentation' : 'edit'" :style="panelStyle" tabindex="0" :aria-label="context.i18n.t('reactWorkbench.shell.main.label')">
+  <main ref="root" :class="rootClassName" :data-desktop="desktop" :data-mode="presentationMode ? 'presentation' : 'edit'" :data-timeline-open="!presentationMode && timelineOpen ? 'true' : 'false'" :style="panelStyle" tabindex="0" :aria-label="context.i18n.t('reactWorkbench.shell.main.label')">
     <nav v-if="!presentationMode" class="ek-workbench__navigation" :aria-label="context.i18n.t('reactWorkbench.leftPanel.nav.label')">
       <span class="ek-workbench__brand" aria-hidden="true">ek<span>.</span></span>
       <button v-for="view in panelViews" :key="view.id" type="button" class="ek-workbench__nav-button"
@@ -18,8 +18,10 @@
         :show-locale-switcher="showLocaleSwitcher"
         :locale-switcher-disabled="localeSwitcherDisabled"
         :presentation-mode="presentationMode"
+        :timeline-open="timelineOpen"
         @project-problems="setProjectProblems"
         @toggle-presentation-mode="presentationMode = !presentationMode"
+        @toggle-timeline="timelineOpen = !timelineOpen"
       />
       <div v-if="$slots.toolbar" class="ek-workbench__toolbar-region">
         <slot name="toolbar" v-bind="context" />
@@ -65,6 +67,13 @@
         <slot name="viewportOverlay" v-bind="context" />
       </div>
     </section>
+    <TimelinePanel
+      v-if="!presentationMode && timelineOpen"
+      :editor="workbench.editor"
+      :snapshot="currentSnapshot"
+      :runtime="currentRuntime"
+      :i18n="context.i18n"
+    />
     <aside v-if="!presentationMode" :id="`${panelId}-left`" :hidden="leftCollapsed" class="ek-workbench__side-panel" :aria-label="context.i18n.t('reactWorkbench.shell.projectPanel.label')">
       <slot v-if="$slots.leftPanel" name="leftPanel" v-bind="context" />
       <slot v-else-if="$slots.sidePanel" name="sidePanel" v-bind="context" />
@@ -124,6 +133,7 @@ import EditorViewport from "./EditorViewport.vue";
 import DataDetailCard from "./DataDetailCard.vue";
 import DataPreviewControls from "./DataPreviewControls.vue";
 import InspectorView from "./InspectorView.vue";
+import TimelinePanel from "./TimelinePanel.vue";
 import WorkbenchLeftPanel from "./WorkbenchLeftPanel.vue";
 import WorkbenchStatusBar from "./WorkbenchStatusBar.vue";
 import WorkbenchToolbar from "./WorkbenchToolbar.vue";
@@ -241,6 +251,7 @@ const rootClassName = computed(() => props.class ? `ek-workbench ${props.class}`
 const interactions = computed(() => !hasProp("interactions") || props.interactions === undefined ? DEFAULT_WORKBENCH_INTERACTIONS : props.interactions);
 const marqueeSelectionEnabled = ref(false);
 const presentationMode = ref(false);
+const timelineOpen = ref(false);
 watch(currentRuntime, (runtime, _previous, onCleanup) => {
   if (!runtime) return;
   runtime.setPresentationMode?.(presentationMode.value);

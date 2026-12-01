@@ -8,6 +8,7 @@ import type { AuthoredProblemState } from "../problems/types";
 import type { JsonPrimitive, JsonValue } from "./json";
 import type { NodeMotion } from "./node-motion";
 import type { ASSET_KINDS } from "./primitives";
+import type { SceneTimeline } from "./timeline";
 
 export const SNAPSHOT_VERSION = 10;
 export const V9_SNAPSHOT_VERSION = 9;
@@ -169,10 +170,11 @@ export interface SceneSnapshot {
   presentation: ScenePresentationState;
   problems: AuthoredProblemState;
   dataSources: SceneDataSources;
+  timelines?: SceneTimeline[];
   metadata?: Record<string, JsonValue>;
 }
 
-export interface V9SceneSnapshot extends Omit<SceneSnapshot, "version"> {
+export interface V9SceneSnapshot extends Omit<SceneSnapshot, "version" | "timelines"> {
   version: typeof V9_SNAPSHOT_VERSION;
 }
 

@@ -30,10 +30,10 @@
         </header>
         <InspectorTabs v-model="objectTab" secondary :tabs="objectTabs" :label="resolvedI18n.t('reactWorkbench.inspector.groups.object')">
           <template #transform>
-            <TransformInspector :editor="rawEditor" :snapshot="snapshot" :section="inspector.transform" :i18n="resolvedI18n" :locked="previewLocked || motionState === 'playing'" />
+            <TransformInspector :editor="rawEditor" :snapshot="snapshot" :section="inspector.transform" :i18n="resolvedI18n" :locked="previewLocked || motionState === 'playing' || timelinePreviewActive" />
           </template>
           <template #material>
-            <MaterialInspector :key="inspector.selection.nodeId ?? 'none'" :editor="rawEditor" :snapshot="snapshot" :section="inspector.material" :i18n="resolvedI18n" :locked="previewLocked || motionState === 'playing'" />
+            <MaterialInspector :key="inspector.selection.nodeId ?? 'none'" :editor="rawEditor" :snapshot="snapshot" :section="inspector.material" :i18n="resolvedI18n" :locked="previewLocked || motionState === 'playing' || timelinePreviewActive" />
           </template>
           <template #motion>
             <NodeMotionInspector v-if="visible && activeGroup === 'object' && objectTab === 'motion' && motionNode"
@@ -124,6 +124,7 @@ const objectTab = ref("transform");
 const motionNode = computed(() => getSelectedNodeForMotion(props.snapshot));
 const motionList = computed(() => motionNode.value ? getNodeMotions(motionNode.value) : []);
 const motionState = ref<NodeMotionPreviewState>("unavailable");
+const timelinePreviewActive = ref(false);
 watchEffect((onCleanup) => {
   const runtime = props.runtime;
   const nodeId = motionNode.value?.id;
@@ -132,6 +133,15 @@ watchEffect((onCleanup) => {
   }
   sync();
   const unsubscribe = runtime?.subscribeNodeMotionPreview?.(sync);
+  if (unsubscribe) onCleanup(unsubscribe);
+});
+watchEffect((onCleanup) => {
+  const runtime = props.runtime;
+  function sync() {
+    timelinePreviewActive.value = Boolean(runtime?.getTimelinePreviewState?.());
+  }
+  sync();
+  const unsubscribe = runtime?.subscribeTimelinePreview?.(sync);
   if (unsubscribe) onCleanup(unsubscribe);
 });
 const groups = computed(() => [

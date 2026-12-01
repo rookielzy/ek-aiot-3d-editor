@@ -93,6 +93,7 @@ export type {
   SetNodeTransformCommand,
   SetNodeMotionCommand,
   SetNodeMotionsCommand,
+  SetTimelinesCommand,
   SetTransformCommand,
   UngroupNodesCommand,
   UngroupObjectsCommand,
@@ -997,6 +998,66 @@ export {
   updateNodeMotionField,
   updatePathMotionWaypoint
 } from "./inspector/node-motion";
+export type { RuntimeTimelinePreviewState } from "./runtime/timeline-runtime";
+export type {
+  SceneTimeline,
+  TimelineColorKeyframe,
+  TimelineColorTrack,
+  TimelineEvaluatedTrackValue,
+  TimelineKeyframeProperty,
+  TimelineNumberKeyframe,
+  TimelineOpacityTrack,
+  TimelinePropertyKeyframe,
+  TimelinePropertyTrack,
+  TimelineTrack,
+  TimelineVectorKeyframe,
+  TimelineVectorTrack,
+  TimelineVectorValue
+} from "./snapshot/timeline";
+export {
+  areSceneTimelineListsEqual,
+  cloneSceneTimeline,
+  cloneSceneTimelines,
+  cloneTimelineTrack,
+  evaluateTimelineAtTime,
+  evaluateTimelineTrackAtTime,
+  getSceneTimelines,
+  getSupportedTimelineProperties,
+  getTimelineById,
+  getTimelineEffectiveDurationSeconds,
+  getTimelinePropertyChannel,
+  isSceneTimeline,
+  isSceneTimelineList,
+  isTimelineDuration,
+  isTimelineKeyframeId,
+  isTimelineKeyframeProperty,
+  isTimelineOpacityValue,
+  isTimelinePropertyTrack,
+  isTimelineTime,
+  isTimelineVectorProperty,
+  supportsTimelineNode,
+  supportsTimelineProperty,
+  TIMELINE_KEYFRAME_PROPERTIES
+} from "./snapshot/timeline";
+export type { TimelineTrackNodeCandidate } from "./inspector/timeline";
+export {
+  addOrUpdateTimelineKeyframeAtTime,
+  addTimelinePropertyTrack,
+  createDefaultSceneTimeline,
+  createDefaultTimelineKeyframeValue,
+  formatTimelineEvaluatedValue,
+  getAvailableTimelinePropertiesForNode,
+  getTimelineTrackNodeCandidates,
+  removeSceneTimeline,
+  removeTimelineKeyframe,
+  removeTimelineTrack,
+  updateTimelineDuration,
+  updateTimelineKeyframeColor,
+  updateTimelineKeyframeEasing,
+  updateTimelineKeyframeOpacity,
+  updateTimelineKeyframeTime,
+  updateTimelineKeyframeVectorAxis
+} from "./inspector/timeline";
 export { getSelectedNodeIds, getSelectedObjectIds, getTopLevelSelectedObjectIds, normalizeNodeSelection, normalizeSelection } from "./selection/selection";
 export { collectNodeSubtreeIds, getTopLevelNodeIds, isNodeAncestorOf } from "./snapshot/hierarchy";
 export { migrateSerializedSnapshot, validateSerializedSceneSnapshot } from "./snapshot/migrations";

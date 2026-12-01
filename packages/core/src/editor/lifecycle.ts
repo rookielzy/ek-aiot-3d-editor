@@ -74,6 +74,10 @@ export class CoreEditor implements EditorWithGlbImport {
           isCommandLockedByNodeMotion(command, snapshot.nodes[nodeId])) {
           return "motion-preview-locked: Stop motion preview before editing the target.";
         }
+        if (Boolean(this.getRuntime()?.getTimelinePreviewState?.()) &&
+          isCommandLockedByTimelinePreview(command)) {
+          return "timeline-preview-locked: Stop timeline preview before editing scene nodes.";
+        }
         return this.#dataEditGuard(command);
       }
     });
@@ -731,6 +735,23 @@ const DATA_PREVIEW_COMMANDS = new Set<Command["type"]>([
   "set-data-object-binding",
   "delete-data-object-binding"
 ]);
+
+function isCommandLockedByTimelinePreview(command: Command): boolean {
+  switch (command.type) {
+    case "batch":
+      return command.commands.some((entry) => isCommandLockedByTimelinePreview(entry));
+    case "set-node-transform":
+    case "set-transform":
+    case "set-material":
+    case "set-node-motion":
+    case "set-node-motions":
+    case "reparent-node":
+    case "reparent-object":
+      return true;
+    default:
+      return false;
+  }
+}
 
 function isCommandLockedByNodeMotion(command: Command, node: SceneNode): boolean {
   switch (command.type) {

@@ -1292,11 +1292,15 @@ export function hasNodeMotions(node: SceneNode | undefined): boolean {
   return getNodeMotions(node).length > 0;
 }
 
+export function cloneNodeMotionPlayback(playback: NodeMotionPlayback): NodeMotionPlayback {
+  return { ...playback };
+}
+
 export function resolveNodeMotionPlayback(motion: BoundedNodeMotion | GlbClipMotion | ExplodeMotion): NodeMotionPlayback {
   return motion.playback ? { ...motion.playback } : { ...DEFAULT_NODE_MOTION_PLAYBACK };
 }
 
-function cloneNodeMotionTrigger(trigger: NodeMotionTrigger): NodeMotionTrigger {
+export function cloneNodeMotionTrigger(trigger: NodeMotionTrigger): NodeMotionTrigger {
   if (trigger.kind === "scene-load") return { kind: "scene-load" };
   if (trigger.kind === "data-condition") {
     return {

@@ -9,6 +9,7 @@ import { validateAuthoredProblemState } from "../problems/validation";
 import { isJsonCompatible as isJsonValueCompatible, isPlainRecord, type JsonValue } from "./json";
 import { isNodeMotion, isNodeMotionList, supportsNodeMotion, supportsNodeMotionKind } from "./node-motion";
 import { isSupportedAssetKind, isVector } from "./primitives";
+import { isSceneTimelineList } from "./timeline";
 import { SNAPSHOT_VERSION, type AssetReference, type SceneImportedGlbNode, type SceneNode, type SceneObject, type SceneSnapshot } from "./types";
 
 export interface ValidationResult {
@@ -98,6 +99,9 @@ export function validateSceneSnapshot(value: unknown): ValidationResult {
   validatePresentationState(value.presentation, value.cameras, errors);
   validateAuthoredProblemState(value.problems, errors);
   validateDataSources(value.dataSources, value.nodes, errors, danglingDataReferences);
+  if ("timelines" in value && value.timelines !== undefined && !isSceneTimelineList(value.timelines)) {
+    errors.push("Snapshot timelines must be a valid timeline list.");
+  }
 
   if ("metadata" in value && !isJsonCompatible(value.metadata)) {
     errors.push("Snapshot metadata must be JSON-compatible.");

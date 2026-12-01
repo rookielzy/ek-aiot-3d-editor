@@ -44,6 +44,11 @@ export function InspectorView({ editor, snapshot, inspector, setActiveLightId, s
     () => (motionNode && runtime?.getNodeMotionPreviewState?.(motionNode.id)) || "unavailable",
     () => "unavailable"
   );
+  const timelinePreviewActive = useSyncExternalStore<boolean>(
+    (subscribe) => runtime?.subscribeTimelinePreview?.(subscribe) ?? (() => {}),
+    () => Boolean(runtime?.getTimelinePreviewState?.()),
+    () => false
+  );
   const selectedCardId = selection.node?.kind === "data-display" ? selection.node.id : null;
   const hasDataDisplays = Boolean(dataDisplays);
   useEffect(() => {
@@ -71,12 +76,12 @@ export function InspectorView({ editor, snapshot, inspector, setActiveLightId, s
       {
         id: "transform",
         label: renderSectionTitle(i18n, inspector.transform),
-        content: <TransformInspector key={selection.nodeId} editor={editor} snapshot={snapshot} section={inspector.transform} locked={dataContext?.dataState.preview.enabled || motionState === "playing"} i18n={i18n} />
+        content: <TransformInspector key={selection.nodeId} editor={editor} snapshot={snapshot} section={inspector.transform} locked={dataContext?.dataState.preview.enabled || motionState === "playing" || timelinePreviewActive} i18n={i18n} />
       },
       {
         id: "material",
         label: renderSectionTitle(i18n, inspector.material),
-        content: <MaterialInspector key={selection.nodeId} editor={editor} snapshot={snapshot} section={inspector.material} locked={dataContext?.dataState.preview.enabled || motionState === "playing"} i18n={i18n} />
+        content: <MaterialInspector key={selection.nodeId} editor={editor} snapshot={snapshot} section={inspector.material} locked={dataContext?.dataState.preview.enabled || motionState === "playing" || timelinePreviewActive} i18n={i18n} />
       }
     ];
   if (motionNode && (motionList.length > 0 || motionState !== "target-not-transformable")) {

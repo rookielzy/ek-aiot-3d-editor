@@ -48,7 +48,25 @@ import {
   type ParticleMotion,
   type PathMotion
 } from "../snapshot/node-motion";
+import {
+  getSceneTimelines,
+  getTimelineById,
+  getTimelineEffectiveDurationSeconds,
+  getTimelinePropertyChannel,
+  type SceneTimeline
+} from "../snapshot/timeline";
 import type { NodeMotionDataMappingAssignment } from "./node-motion-data";
+import {
+  applyTimelineSnapshotAtTime,
+  createActiveTimelineSession,
+  resolveTimelinePlayback,
+  stepActiveTimelineSession,
+  timelineChannelKey,
+  yieldTimelineSessionChannels,
+  type ActiveTimelineSession,
+  type RuntimeTimelinePreviewState,
+  type TimelineRuntimeNodeBase
+} from "./timeline-runtime";
 import {
   applyCameraTransitionFrame,
   captureRuntimeCameraBrowseState,
@@ -190,6 +208,14 @@ export interface EditorRuntime {
   subscribeNodeMotionPreview?(subscriber: RuntimeProjectionSubscriber): Unsubscribe;
   startNodeMotionPreview?(nodeId: string, motionIndex?: number): boolean;
   stopNodeMotionPreview?(): void;
+  getTimelinePreviewState?(): RuntimeTimelinePreviewState | null;
+  subscribeTimelinePreview?(subscriber: RuntimeProjectionSubscriber): Unsubscribe;
+  seekTimelinePreview?(timelineId: string, timeSeconds: number): boolean;
+  startTimelinePreview?(timelineId: string, startTimeSeconds?: number): boolean;
+  pauseTimelinePreview?(): void;
+  stopTimelinePreview?(): void;
+  triggerPresentationTimeline?(timelineId: string): boolean;
+  readNodeMaterialSnapshot?(nodeId: string): { color?: string; opacity?: number } | null;
   isPresentationMode?(): boolean;
   setPresentationMode?(enabled: boolean): void;
   subscribePresentationMode?(subscriber: RuntimeProjectionSubscriber): Unsubscribe;
@@ -339,6 +365,11 @@ export class ThreeEditorRuntime implements EditorRuntime {
   #cancelFrame: RuntimeAnimationFrameCancel;
   #pendingFrame: number | null = null;
   #motionPreview: ActiveNodeMotionPreviewSession | null = null;
+  #timelinePreview: ActiveTimelineSession | null = null;
+  #timelinePreviewSnapshot: RuntimeTimelinePreviewState | null = null;
+  #timelinePreviewMaterials: NodeMotionMaterialController;
+  #timelinePreviewSubscribers = new Set<RuntimeProjectionSubscriber>();
+  #presentationTimelines = new Map<string, ActiveTimelineSession>();
   #previewCameraBase: RuntimeCameraBrowseState | null = null;
   #previewMaterials: NodeMotionMaterialController;
   #previewGlbClips: NodeMotionGlbClipController;
@@ -517,6 +548,7 @@ export class ThreeEditorRuntime implements EditorRuntime {
     this.picker = new ObjectPicker(this.camera, this.projector.objects, options.dispatcher);
     this.#dataColors = new DataColorProjector({ objects: this.projector.objects });
     this.#previewMaterials = new NodeMotionMaterialController(this.projector.objects);
+    this.#timelinePreviewMaterials = new NodeMotionMaterialController(this.projector.objects);
     this.#previewGlbClips = new NodeMotionGlbClipController(this.projector.objects);
     this.#previewScanLights = new NodeMotionScanLightController(this.scene, this.projector.objects);
     this.#previewFlowIndicators = new NodeMotionFlowIndicatorController(this.scene, this.projector.objects);
@@ -545,6 +577,8 @@ export class ThreeEditorRuntime implements EditorRuntime {
     this.#projectedSnapshot = null;
     if (this.#motionPreview) this.stopNodeMotionPreview();
     else this.#notifyMotionPreview();
+    if (this.#timelinePreview) this.stopTimelinePreview();
+    else this.#notifyTimelinePreview();
     this.#restorePresentationMotions();
     this.#restoreEditDataMappings();
     this.#cancelMarquee();
@@ -578,6 +612,7 @@ export class ThreeEditorRuntime implements EditorRuntime {
       this.#triggerPresentationSceneLoadMotions();
     }
     this.#notifyMotionPreview();
+    this.#notifyTimelinePreview();
     this.#notifyProjection();
   }
 
@@ -586,6 +621,7 @@ export class ThreeEditorRuntime implements EditorRuntime {
     // Restore transient motion materials before DataColorProjector inspects or
     // replaces authored materials, then re-attach non-conflicting motion tracks.
     this.#previewMaterials.restoreAll();
+    this.#timelinePreviewMaterials.restoreAll();
     this.#presentationMaterials.restoreAll();
     this.#activeDataColorObjectIds = new Set(
       assignments.filter((assignment) => assignment.color !== null).map((assignment) => assignment.objectNodeId)
@@ -667,6 +703,7 @@ export class ThreeEditorRuntime implements EditorRuntime {
       if (ownedChannels.length === 0) continue;
       if (this.#presentationMode) {
         this.#yieldOrEvictPresentationTracks(assignment.nodeId, ownedChannels);
+        this.#yieldPresentationTimelines(assignment.nodeId, ownedChannels);
       }
       const object = this.getNodeTarget(assignment.nodeId);
       if (!object) continue;
@@ -682,7 +719,16 @@ export class ThreeEditorRuntime implements EditorRuntime {
       }
       let base = bases.get(assignment.nodeId);
       if (!base) {
-        const saved = this.#presentationMode ? this.#presentationGlbClips.getOriginalState(object) : undefined;
+        const timelinePreviewBase = !this.#presentationMode ? this.#timelinePreview?.nodeBases.get(assignment.nodeId) : undefined;
+        const saved = this.#presentationMode
+          ? this.#presentationGlbClips.getOriginalState(object)
+          : timelinePreviewBase
+            ? {
+              position: timelinePreviewBase.basePosition,
+              quaternion: timelinePreviewBase.baseQuaternion,
+              scale: timelinePreviewBase.baseScale
+            }
+            : undefined;
         base = createRuntimeNodeMotionBase(assignment.nodeId, object, saved);
         bases.set(assignment.nodeId, base);
       }
@@ -945,6 +991,22 @@ export class ThreeEditorRuntime implements EditorRuntime {
       }
       syncTrackList([...this.#presentationTracks.values()], this.#presentationMaterials, true);
     }
+    if (this.#timelinePreview) {
+      applyTimelineSnapshotAtTime(
+        this.#timelinePreview.timeline,
+        this.#timelinePreview.timeSeconds,
+        this.#timelinePreviewApplyOptions(this.#timelinePreview)
+      );
+    }
+    if (this.#presentationTimelines.size > 0) {
+      for (const session of this.#presentationTimelines.values()) {
+        applyTimelineSnapshotAtTime(
+          session.timeline,
+          session.timeSeconds,
+          this.#presentationTimelineApplyOptions(session)
+        );
+      }
+    }
   }
 
   subscribeProjection(subscriber: RuntimeProjectionSubscriber): Unsubscribe {
@@ -1082,6 +1144,7 @@ export class ThreeEditorRuntime implements EditorRuntime {
     const snapshot = this.#store.getSnapshot();
     if (this.#presentationMode || snapshot.selection.nodeId !== nodeId || snapshot.selection.nodeIds.length !== 1 ||
       this.#transformControls?.dragging || this.#motionPreview) return false;
+    if (this.#timelinePreview) this.stopTimelinePreview();
     const node = snapshot.nodes[nodeId];
     const object = this.getNodeTarget(nodeId);
     if (!supportsNodeMotion(node) || !object) return false;
@@ -1433,6 +1496,242 @@ export class ThreeEditorRuntime implements EditorRuntime {
     this.#notifyMotionPreview();
   }
 
+  getTimelinePreviewState(): RuntimeTimelinePreviewState | null {
+    return this.#timelinePreviewSnapshot;
+  }
+
+  subscribeTimelinePreview(subscriber: RuntimeProjectionSubscriber): Unsubscribe {
+    this.#timelinePreviewSubscribers.add(subscriber);
+    return () => {
+      this.#timelinePreviewSubscribers.delete(subscriber);
+    };
+  }
+
+  readNodeMaterialSnapshot(nodeId: string): { color?: string; opacity?: number } | null {
+    if (this.#disposed) return null;
+    const object = this.getNodeTarget(nodeId);
+    if (!object) return null;
+    return this.#timelinePreviewMaterials.readAuthoredMaterialDefaults(nodeId, object);
+  }
+
+  seekTimelinePreview(timelineId: string, timeSeconds: number): boolean {
+    return this.#enterTimelinePreview(timelineId, timeSeconds, false);
+  }
+
+  startTimelinePreview(timelineId: string, startTimeSeconds?: number): boolean {
+    return this.#enterTimelinePreview(timelineId, startTimeSeconds, true);
+  }
+
+  #enterTimelinePreview(timelineId: string, requestedTimeSeconds: number | undefined, playing: boolean): boolean {
+    if (this.#disposed || this.#presentationMode || !this.#projectedSnapshot || this.#transformControls?.dragging) {
+      return false;
+    }
+    const timeline = getTimelineById(this.#projectedSnapshot, timelineId);
+    if (!timeline) return false;
+    if (this.#motionPreview) this.stopNodeMotionPreview();
+
+    const durationSeconds = getTimelineEffectiveDurationSeconds(timeline);
+    let session = this.#timelinePreview;
+    if (session && session.timeline.id !== timelineId) {
+      this.#restoreTimelinePreviewState(session);
+      session = null;
+    }
+    const targetTime = requestedTimeSeconds !== undefined
+      ? (Number.isFinite(requestedTimeSeconds) ? Math.min(Math.max(requestedTimeSeconds, 0), durationSeconds) : 0)
+      : session && session.timeSeconds < durationSeconds
+        ? session.timeSeconds
+        : 0;
+
+    if (!session) {
+      session = createActiveTimelineSession(timeline, targetTime, playing);
+      this.#timelinePreview = session;
+      this.setTransformEnabled(this.#transformEnabled, this.#allowDataDisplays);
+    } else {
+      session.timeline = timeline;
+      session.durationSeconds = durationSeconds;
+      session.timeSeconds = targetTime;
+      session.elapsedSeconds = targetTime;
+      session.playing = playing;
+      session.lastFrameMs = null;
+    }
+
+    applyTimelineSnapshotAtTime(
+      session.timeline,
+      session.timeSeconds,
+      this.#timelinePreviewApplyOptions(session)
+    );
+    this.#syncSelectionVisuals();
+    this.#syncRendererShadowMap();
+    this.invalidateRender();
+    this.#notifyTimelinePreview();
+    return true;
+  }
+
+  pauseTimelinePreview(): void {
+    if (!this.#timelinePreview || !this.#timelinePreview.playing) return;
+    this.#timelinePreview.playing = false;
+    this.#timelinePreview.lastFrameMs = null;
+    this.#notifyTimelinePreview();
+  }
+
+  stopTimelinePreview(): void {
+    const session = this.#timelinePreview;
+    if (!session) return;
+    this.#timelinePreview = null;
+    this.#restoreTimelinePreviewState(session);
+    this.#syncSelectionVisuals();
+    this.#syncRendererShadowMap();
+    this.setTransformEnabled(this.#transformEnabled, this.#allowDataDisplays);
+    if (this.#dataMappings.size > 0 && !this.#presentationMode) {
+      this.setDataMotionMappings([...new Set(this.#dataMappings.values())]);
+    }
+    this.invalidateRender();
+    this.#notifyTimelinePreview();
+  }
+
+  #restoreTimelinePreviewState(session: ActiveTimelineSession): void {
+    for (const base of session.nodeBases.values()) {
+      base.object.position.copy(base.basePosition);
+      base.object.quaternion.copy(base.baseQuaternion);
+      base.object.scale.copy(base.baseScale);
+      base.object.updateMatrix();
+      base.object.updateWorldMatrix(true, true);
+    }
+    session.nodeBases.clear();
+    this.#timelinePreviewMaterials.restoreAll();
+  }
+
+  #resolveTimelinePreviewBase(session: ActiveTimelineSession, nodeId: string): TimelineRuntimeNodeBase | null {
+    const existing = session.nodeBases.get(nodeId);
+    if (existing) return existing;
+    const object = this.getNodeTarget(nodeId);
+    if (!object) return null;
+    const editMappingBase = this.#editDataMappingBases.get(nodeId);
+    const base: TimelineRuntimeNodeBase = {
+      nodeId,
+      object,
+      basePosition: (editMappingBase?.basePosition ?? object.position).clone(),
+      baseQuaternion: (editMappingBase?.baseQuaternion ?? object.quaternion).clone(),
+      baseScale: (editMappingBase?.baseScale ?? object.scale).clone()
+    };
+    session.nodeBases.set(nodeId, base);
+    return base;
+  }
+
+  #resolvePresentationTimelineBase(nodeId: string): TimelineRuntimeNodeBase | null {
+    const object = this.getNodeTarget(nodeId);
+    if (!object) return null;
+    let base = this.#presentationNodeBases.get(nodeId);
+    if (!base) {
+      base = createRuntimeNodeMotionBase(nodeId, object, this.#presentationGlbClips.getOriginalState(object));
+      this.#presentationNodeBases.set(nodeId, base);
+    }
+    return base;
+  }
+
+  #isTimelineChannelBlocked(nodeId: string, channel: NodeMotionPropertyChannel): boolean {
+    if (this.#hasDataMappingForChannel(nodeId, channel)) return true;
+    if (channel === "material.color" && this.#hasActiveDataColor(nodeId)) return true;
+    return false;
+  }
+
+  #timelinePreviewApplyOptions(session: ActiveTimelineSession) {
+    return {
+      materials: this.#timelinePreviewMaterials,
+      resolveNodeBase: (nodeId: string) => this.#resolveTimelinePreviewBase(session, nodeId),
+      isChannelBlocked: (nodeId: string, channel: NodeMotionPropertyChannel) => this.#isTimelineChannelBlocked(nodeId, channel),
+      yieldedChannels: session.yieldedChannels,
+      resetUncontrolledTrackedChannels: true
+    };
+  }
+
+  #presentationTimelineApplyOptions(session: ActiveTimelineSession) {
+    return {
+      materials: this.#presentationMaterials,
+      resolveNodeBase: (nodeId: string) => this.#resolvePresentationTimelineBase(nodeId),
+      isChannelBlocked: (nodeId: string, channel: NodeMotionPropertyChannel) => this.#isTimelineChannelBlocked(nodeId, channel),
+      yieldedChannels: session.yieldedChannels,
+      resetUncontrolledTrackedChannels: false
+    };
+  }
+
+  #yieldPresentationTimelines(
+    nodeId: string,
+    claimedChannels: readonly NodeMotionPropertyChannel[],
+    excludeTimelineId?: string
+  ): boolean {
+    let yieldedAny = false;
+    for (const [timelineId, session] of [...this.#presentationTimelines]) {
+      if (timelineId === excludeTimelineId) continue;
+      const result = yieldTimelineSessionChannels(session, nodeId, claimedChannels);
+      if (result.yieldedAny) {
+        yieldedAny = true;
+        if (!result.remaining) {
+          this.#presentationTimelines.delete(timelineId);
+        }
+      }
+    }
+    return yieldedAny;
+  }
+
+  triggerPresentationTimeline(timelineId: string): boolean {
+    if (this.#disposed || !this.#presentationMode || !this.#projectedSnapshot) return false;
+    const timeline = getTimelineById(this.#projectedSnapshot, timelineId);
+    if (!timeline) return false;
+
+    const claimedByNode = new Map<string, NodeMotionPropertyChannel[]>();
+    for (const track of timeline.tracks) {
+      if (track.keyframes.length === 0) continue;
+      const channel = getTimelinePropertyChannel(track.property);
+      if (this.#isTimelineChannelBlocked(track.nodeId, channel)) continue;
+      const list = claimedByNode.get(track.nodeId) ?? [];
+      if (!list.includes(channel)) list.push(channel);
+      claimedByNode.set(track.nodeId, list);
+    }
+
+    for (const [nodeId, channels] of claimedByNode) {
+      this.#yieldOrEvictPresentationTracks(nodeId, channels);
+      this.#yieldPresentationTimelines(nodeId, channels, timeline.id);
+    }
+
+    const session = createActiveTimelineSession(timeline, 0, true);
+    this.#presentationTimelines.set(timeline.id, session);
+    if ((timeline.playback?.delaySeconds ?? 0) <= 0) {
+      applyTimelineSnapshotAtTime(
+        session.timeline,
+        0,
+        this.#presentationTimelineApplyOptions(session)
+      );
+      this.#syncRendererShadowMap();
+    }
+    this.invalidateRender();
+    return true;
+  }
+
+  #notifyTimelinePreview(): void {
+    const next: RuntimeTimelinePreviewState | null = this.#timelinePreview
+      ? Object.freeze({
+        timelineId: this.#timelinePreview.timeline.id,
+        timeSeconds: this.#timelinePreview.timeSeconds,
+        durationSeconds: this.#timelinePreview.durationSeconds,
+        playing: this.#timelinePreview.playing
+      })
+      : null;
+    const prev = this.#timelinePreviewSnapshot;
+    const unchanged = prev === next || (
+      prev !== null &&
+      next !== null &&
+      prev.timelineId === next.timelineId &&
+      prev.timeSeconds === next.timeSeconds &&
+      prev.durationSeconds === next.durationSeconds &&
+      prev.playing === next.playing
+    );
+    if (!unchanged) {
+      this.#timelinePreviewSnapshot = next;
+    }
+    for (const subscriber of this.#timelinePreviewSubscribers) subscriber();
+  }
+
   isPresentationMode(): boolean {
     return this.#presentationMode;
   }
@@ -1441,6 +1740,7 @@ export class ThreeEditorRuntime implements EditorRuntime {
     if (this.#disposed || this.#presentationMode === enabled) return;
     if (enabled) {
       this.stopNodeMotionPreview();
+      this.stopTimelinePreview();
       this.#restoreEditDataMappings();
     }
     this.#presentationMode = enabled;
@@ -1608,7 +1908,8 @@ export class ThreeEditorRuntime implements EditorRuntime {
     }
 
     const conflicting = this.#yieldOrEvictPresentationTracks(nodeId, channels);
-    const isChannelHandoff = conflicting.some((track) => isTrackHoldingOrActive(track));
+    const yieldedTimeline = this.#yieldPresentationTimelines(nodeId, channels);
+    const isChannelHandoff = yieldedTimeline || conflicting.some((track) => isTrackHoldingOrActive(track));
     const nextTrack = createRuntimeMotionTrack(
       nodeId,
       motionIndex,
@@ -1839,8 +2140,12 @@ export class ThreeEditorRuntime implements EditorRuntime {
     }
 
     const conflicting: RuntimeMotionTrack[] = [];
+    let yieldedTimeline = false;
     for (const partNodeId of unblockedPartIds) {
       conflicting.push(...this.#yieldOrEvictPresentationTracks(partNodeId, ["position"]));
+      if (this.#yieldPresentationTimelines(partNodeId, ["position"])) {
+        yieldedTimeline = true;
+      }
     }
 
     const explodeTrack = createActiveExplodeTrack({
@@ -1866,7 +2171,7 @@ export class ThreeEditorRuntime implements EditorRuntime {
       {
         materials: this.#presentationMaterials,
         objects: this.projector.objects,
-        isChannelHandoff: Boolean(existing) || conflicting.some((track) => isTrackHoldingOrActive(track)),
+        isChannelHandoff: Boolean(existing) || yieldedTimeline || conflicting.some((track) => isTrackHoldingOrActive(track)),
         node,
         explodeTrack
       }
@@ -2003,6 +2308,15 @@ export class ThreeEditorRuntime implements EditorRuntime {
       }
     }
 
+    for (const binding of unblockedBindings) {
+      if (!isGlbClipTransformChannel(binding.channel)) continue;
+      for (const linkedNodeId of binding.linkedNodeIds) {
+        if (this.#yieldPresentationTimelines(linkedNodeId, [binding.channel])) {
+          handoffKeys.add(glbClipBindingKey(binding.targetObject, binding.channel));
+        }
+      }
+    }
+
     const glbClipTrack = this.#presentationGlbClips.beginTrack({
       nodeId,
       motionIndex,
@@ -2078,11 +2392,19 @@ export class ThreeEditorRuntime implements EditorRuntime {
           }
         }
       }
-      if (matches.length === 0) return null;
+      const timelineMatches = getSceneTimelines(this.#projectedSnapshot!).filter(
+        (timeline) => timeline.trigger?.kind === "click" && timeline.trigger.targetNodeId && candidateSet.has(timeline.trigger.targetNodeId)
+      );
+      if (matches.length === 0 && timelineMatches.length === 0) return null;
       let firstTriggered: string | null = null;
       for (const match of matches) {
         if (this.#triggerPresentationMotion(match.nodeId, match.motionIndex, match.motion) && firstTriggered === null) {
           firstTriggered = match.nodeId;
+        }
+      }
+      for (const timeline of timelineMatches) {
+        if (this.triggerPresentationTimeline(timeline.id) && firstTriggered === null) {
+          firstTriggered = hitNodeId;
         }
       }
       return firstTriggered;
@@ -2121,9 +2443,15 @@ export class ThreeEditorRuntime implements EditorRuntime {
         }
       }
     }
+    for (const timeline of getSceneTimelines(this.#projectedSnapshot)) {
+      if (timeline.trigger?.kind === "scene-load") {
+        this.triggerPresentationTimeline(timeline.id);
+      }
+    }
   }
 
   #restorePresentationMotions(): void {
+    this.#presentationTimelines.clear();
     this.#presentationGlbClips.restoreAll();
     for (const base of this.#presentationNodeBases.values()) {
       base.object.position.copy(base.basePosition);
@@ -2162,7 +2490,7 @@ export class ThreeEditorRuntime implements EditorRuntime {
     this.#transformEnabled = enabled;
     this.#allowDataDisplays = allowDataDisplays;
     this.#transformControls?.setEnabled(
-      !this.#presentationMode && !this.#anchorPick && !this.#motionPreview && enabled,
+      !this.#presentationMode && !this.#anchorPick && !this.#motionPreview && !this.#timelinePreview && enabled,
       !this.#presentationMode && !this.#anchorPick && allowDataDisplays
     );
     this.#transformControls?.sync(this.#store.getSnapshot());
@@ -2282,6 +2610,7 @@ export class ThreeEditorRuntime implements EditorRuntime {
         this.#controls?.update();
       });
       const preview = this.#motionPreview;
+      const timelinePreview = this.#timelinePreview;
       let continueMotion = false;
       if (preview) {
         const stepped = this.#applyCameraWithGuard(() =>
@@ -2302,30 +2631,71 @@ export class ThreeEditorRuntime implements EditorRuntime {
           this.#syncSelectionVisuals();
           this.#syncRendererShadowMap();
         }
-      } else if (this.#presentationTracks.size > 0) {
-        const stepped = this.#applyCameraWithGuard(() =>
-          stepMotionTracks(
-            this.#presentationTracks.values(),
-            time,
-            this.#presentationMaterials,
-            this.#presentationGlbClips,
-            this.#presentationScanLights,
-            this.#presentationFlowIndicators,
-            this.#presentationParticles,
-            this.projector.objects,
-            { bases: this.#presentationNodeBases, camera: this.camera, controls: this.#controls }
-          )
+      } else if (timelinePreview && timelinePreview.playing) {
+        const stepped = stepActiveTimelineSession(
+          timelinePreview,
+          time,
+          this.#timelinePreviewApplyOptions(timelinePreview),
+          true
         );
-        for (const [key, track] of [...this.#presentationTracks]) {
-          if (track.motion.kind === "particle" && !track.active && track.particleTrack) {
-            this.#presentationParticles.disposeTrack(track.particleTrack);
-            this.#presentationTracks.delete(key);
-          } else if (track.motion.kind === "camera-transition" && !track.active) {
-            this.#presentationTracks.delete(key);
-          }
-        }
         continueMotion = stepped.continueMotion;
         if (stepped.updatedObjects.size > 0) {
+          this.#syncSelectionVisuals();
+          this.#syncRendererShadowMap();
+        }
+        if (stepped.timeChanged || !timelinePreview.playing) {
+          this.#notifyTimelinePreview();
+        }
+      } else if (this.#presentationTracks.size > 0 || this.#presentationTimelines.size > 0) {
+        let updatedAny = false;
+        if (this.#presentationTracks.size > 0) {
+          const stepped = this.#applyCameraWithGuard(() =>
+            stepMotionTracks(
+              this.#presentationTracks.values(),
+              time,
+              this.#presentationMaterials,
+              this.#presentationGlbClips,
+              this.#presentationScanLights,
+              this.#presentationFlowIndicators,
+              this.#presentationParticles,
+              this.projector.objects,
+              { bases: this.#presentationNodeBases, camera: this.camera, controls: this.#controls }
+            )
+          );
+          for (const [key, track] of [...this.#presentationTracks]) {
+            if (track.motion.kind === "particle" && !track.active && track.particleTrack) {
+              this.#presentationParticles.disposeTrack(track.particleTrack);
+              this.#presentationTracks.delete(key);
+            } else if (track.motion.kind === "camera-transition" && !track.active) {
+              this.#presentationTracks.delete(key);
+            }
+          }
+          continueMotion = stepped.continueMotion;
+          if (stepped.updatedObjects.size > 0) {
+            updatedAny = true;
+          }
+        }
+        for (const [timelineId, session] of [...this.#presentationTimelines]) {
+          if (!session.playing) continue;
+          const stepped = stepActiveTimelineSession(
+            session,
+            time,
+            this.#presentationTimelineApplyOptions(session),
+            false
+          );
+          if (stepped.continueMotion) {
+            continueMotion = true;
+          } else {
+            const playback = resolveTimelinePlayback(session.timeline);
+            if (playback.mode === "once" && playback.endBehavior === "reset") {
+              this.#presentationTimelines.delete(timelineId);
+            }
+          }
+          if (stepped.updatedObjects.size > 0) {
+            updatedAny = true;
+          }
+        }
+        if (updatedAny) {
           this.#syncRendererShadowMap();
         }
       }
@@ -2405,6 +2775,7 @@ export class ThreeEditorRuntime implements EditorRuntime {
 
     this.#disposed = true;
     this.stopNodeMotionPreview();
+    this.stopTimelinePreview();
     this.#restorePresentationMotions();
     this.#previewScanLights.dispose();
     this.#previewFlowIndicators.dispose();
@@ -2418,6 +2789,7 @@ export class ThreeEditorRuntime implements EditorRuntime {
     this.#syncPresentationPointerListeners(false);
     this.#presentationMode = false;
     this.#motionPreviewSubscribers.clear();
+    this.#timelinePreviewSubscribers.clear();
     this.#presentationModeSubscribers.clear();
     this.#projectedSnapshot = null;
     this.#finishAnchorPick(null);

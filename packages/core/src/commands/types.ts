@@ -14,6 +14,7 @@ import type { LightDefinition, LightKind } from "../lights/types";
 import type { MaterialAssignmentTarget, MaterialPatch } from "../materials/types";
 import type { EditorClipboardPayload } from "../clipboard/types";
 import type { NodeMotion } from "../snapshot/node-motion";
+import type { SceneTimeline } from "../snapshot/timeline";
 import type { DataDisplaySource, DataDisplayStyle, JsonValue, NodeId, SceneSnapshot, Transform } from "../snapshot/types";
 import type { DataConnectionDraft, DataConnectionId, DataConnectionInput, DataObjectBinding, DataQueryDefinition, DataQueryId, DataQueryInput } from "../data-sources/types";
 
@@ -39,6 +40,7 @@ export type SingleCommand =
   | SetNodeTransformCommand
   | SetNodeMotionCommand
   | SetNodeMotionsCommand
+  | SetTimelinesCommand
   | SelectObjectCommand
   | SelectObjectsCommand
   | DeleteObjectsCommand
@@ -107,6 +109,11 @@ export interface SetNodeMotionsCommand {
   type: "set-node-motions";
   nodeId: NodeId;
   motions: readonly NodeMotion[];
+}
+
+export interface SetTimelinesCommand {
+  type: "set-timelines";
+  timelines: readonly SceneTimeline[];
 }
 
 export interface SelectNodeCommand {

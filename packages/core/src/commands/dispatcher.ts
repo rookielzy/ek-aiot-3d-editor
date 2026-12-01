@@ -30,6 +30,7 @@ import { applySetEnvironment } from "./set-environment";
 import { applySetMaterial } from "./set-material";
 import { applySetNodeTransform } from "./set-node-transform";
 import { applySetNodeMotion, applySetNodeMotions } from "./set-node-motion";
+import { applySetTimelines } from "./set-timelines";
 import { applySetTransform } from "./set-transform";
 import { applyUngroupNodes } from "./ungroup-nodes";
 import { applyUngroupObjects } from "./ungroup-objects";
@@ -162,6 +163,8 @@ export class CommandDispatcher {
         return applySetNodeMotion(snapshot, command);
       case "set-node-motions":
         return applySetNodeMotions(snapshot, command);
+      case "set-timelines":
+        return applySetTimelines(snapshot, command);
       case "select-object":
         return applySelectObject(snapshot, command);
       case "select-objects":

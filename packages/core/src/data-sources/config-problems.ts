@@ -21,6 +21,7 @@ import {
   supportsNodeMotion,
   type NodeMotion
 } from "../snapshot/node-motion";
+import { getSceneTimelines, supportsTimelineProperty } from "../snapshot/timeline";
 import type { Problem, ProblemTarget } from "../problems/types";
 import type { SceneNode, SceneSnapshot } from "../snapshot/types";
 import type { DataCredentialDescriptor, DataPropertyMapping } from "./types";
@@ -93,6 +94,11 @@ const CONFIG_PROBLEM_CODES = {
   "config-motion-camera-missing": {
     title: "Motion references a missing camera view",
     detail: "Camera transition on node {nodeId} references camera view {cameraViewId}, which is not part of the saved camera views.",
+    severity: "error"
+  },
+  "config-timeline-target-missing": {
+    title: "Timeline track references a missing target object",
+    detail: "Timeline {timelineId} track {trackId} references node {nodeId}, which is currently unavailable.",
     severity: "error"
   }
 } as const;
@@ -249,7 +255,7 @@ export function inspectNodeMotionDataConfig(
  * unloaded model are recoverable and deliberately absent here.
  */
 export function buildDataConfigProblems(
-  snapshot: Pick<SceneSnapshot, "nodes" | "dataSources"> & Partial<Pick<SceneSnapshot, "objects" | "assets" | "cameras">>
+  snapshot: Pick<SceneSnapshot, "nodes" | "dataSources"> & Partial<Pick<SceneSnapshot, "objects" | "assets" | "cameras" | "timelines" | "scene">>
 ): Problem[] {
   const problems: Problem[] = [];
   const queries = snapshot.dataSources.queries;
@@ -443,6 +449,27 @@ export function buildDataConfigProblems(
     }
   }
 
+  for (const timeline of getSceneTimelines(snapshot)) {
+    for (const track of timeline.tracks) {
+      const targetNode = snapshot.nodes[track.nodeId];
+      if (supportsTimelineProperty(targetNode, track.property)) continue;
+      const target: ProblemTarget = targetNode
+        ? motionConfigTarget(targetNode, null, null, null)
+        : { kind: "scene", sceneId: snapshot.scene?.id ?? timeline.id };
+      problems.push(createConfigProblem(
+        "config-timeline-target-missing",
+        target,
+        {
+          timelineId: timeline.id,
+          trackId: track.id,
+          nodeId: track.nodeId,
+          property: track.property
+        },
+        `data:config:timeline:${timeline.id}:${track.id}:config-timeline-target-missing`
+      ));
+    }
+  }
+
   return problems.sort((left, right) => left.id.localeCompare(right.id));
 }
 
@@ -480,7 +507,7 @@ function motionConfigTarget(
  * only a reconnect that keeps the configuration editable.
  */
 export function classifyDataConfigProblems(
-  snapshot: Pick<SceneSnapshot, "nodes" | "dataSources"> & Partial<Pick<SceneSnapshot, "objects" | "assets" | "cameras">>,
+  snapshot: Pick<SceneSnapshot, "nodes" | "dataSources"> & Partial<Pick<SceneSnapshot, "objects" | "assets" | "cameras" | "timelines" | "scene">>,
   credentials: readonly DataCredentialDescriptor[]
 ): DataRestoreOutcome {
   const configProblems = buildDataConfigProblems(snapshot);

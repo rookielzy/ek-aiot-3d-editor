@@ -6,6 +6,7 @@ import { DataDetailCard } from "./DataDetailCard";
 import { useDataDisplayRealtime } from "../hooks/use-data-display-realtime";
 import { DataPreviewControls } from "./DataPreviewControls";
 import { InspectorView } from "./InspectorView";
+import { TimelinePanel } from "./TimelinePanel";
 import { WorkbenchLeftPanel, type WorkbenchPanelView } from "./WorkbenchLeftPanel";
 import { WorkbenchNavigation } from "./WorkbenchNavigation";
 import { WorkbenchPanelResize } from "./WorkbenchPanelResize";
@@ -133,6 +134,7 @@ export function EditorWorkbench({
   const panels = useWorkbenchPanelWidths(rootRef);
   const [marqueeSelectionEnabled, setMarqueeSelectionEnabled] = useState(false);
   const [presentationMode, setPresentationMode] = useState(false);
+  const [timelineOpen, setTimelineOpen] = useState(false);
   const resolvedInteractions = useMemo(() => {
     if (interactions !== DEFAULT_WORKBENCH_INTERACTIONS) {
       return interactions;
@@ -293,7 +295,7 @@ export function EditorWorkbench({
       "--ek-workbench-right-width": rightCollapsed ? "0px" : `${panels.rightWidth}px`,
       "--ek-workbench-left-handle": leftCollapsed ? "0px" : "6px",
       "--ek-workbench-right-handle": rightCollapsed ? "0px" : "6px"
-    } as CSSProperties} data-desktop={panels.desktop} data-mode={presentationMode ? "presentation" : "edit"} tabIndex={0} aria-label={t("reactWorkbench.shell.main.label")}>
+    } as CSSProperties} data-desktop={panels.desktop} data-mode={presentationMode ? "presentation" : "edit"} data-timeline-open={!presentationMode && timelineOpen ? "true" : "false"} tabIndex={0} aria-label={t("reactWorkbench.shell.main.label")}>
       {dataDisplays.readers}
       {!presentationMode ? (
         <WorkbenchNavigation
@@ -317,6 +319,8 @@ export function EditorWorkbench({
               localeSwitcherDisabled={localeSwitcherDisabled}
               presentationMode={presentationMode}
               onTogglePresentationMode={() => setPresentationMode((enabled) => !enabled)}
+              timelineOpen={timelineOpen}
+              onToggleTimeline={() => setTimelineOpen((open) => !open)}
             />
           ) : null}
           {toolbar ? <div className="ek-workbench__toolbar-region">{toolbar(actionContext)}</div> : null}
@@ -388,6 +392,14 @@ export function EditorWorkbench({
           />
         ) : null}
       </section>
+      {!presentationMode && timelineOpen ? (
+        <TimelinePanel
+          editor={workbench.editor}
+          snapshot={workbench.snapshot}
+          runtime={workbench.runtime}
+          i18n={workbench.i18n}
+        />
+      ) : null}
       {!presentationMode ? (
         <aside id={`${panelId}-left`} hidden={leftCollapsed} className="ek-workbench__side-panel" aria-label={t("reactWorkbench.shell.projectPanel.label")}>
           {renderLeftPanel ? renderLeftPanel(actionContext) : (

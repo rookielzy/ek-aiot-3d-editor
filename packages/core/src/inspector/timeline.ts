@@ -1,0 +1,418 @@
+import { Euler } from "three";
+import type { EditorRuntime } from "../runtime/editor-runtime";
+import { isNodeMotionEasing, type NodeMotionEasing } from "../snapshot/node-motion";
+import { isColorString } from "../snapshot/primitives";
+import {
+  cloneSceneTimelines,
+  evaluateTimelineTrackAtTime,
+  getSupportedTimelineProperties,
+  isTimelineDuration,
+  isTimelineOpacityValue,
+  isTimelineTime,
+  supportsTimelineProperty,
+  type SceneTimeline,
+  type TimelineEvaluatedTrackValue,
+  type TimelineKeyframeProperty,
+  type TimelinePropertyTrack,
+  type TimelineVectorValue
+} from "../snapshot/timeline";
+import type { SceneNode, SceneSnapshot } from "../snapshot/types";
+
+const RAD_TO_DEG = 180 / Math.PI;
+const DEFAULT_TIMELINE_DURATION_SECONDS = 5;
+
+export interface TimelineTrackNodeCandidate {
+  id: string;
+  name: string;
+  properties: readonly TimelineKeyframeProperty[];
+}
+
+export function getTimelineTrackNodeCandidates(snapshot: SceneSnapshot): TimelineTrackNodeCandidate[] {
+  const result: TimelineTrackNodeCandidate[] = [];
+  const visited = new Set<string>();
+  const visit = (nodeId: string) => {
+    if (visited.has(nodeId)) return;
+    visited.add(nodeId);
+    const node = snapshot.nodes[nodeId];
+    if (!node) return;
+    const properties = getSupportedTimelineProperties(node);
+    if (properties.length > 0) {
+      result.push({ id: node.id, name: node.name || node.id, properties });
+    }
+    for (const childId of node.children) {
+      visit(childId);
+    }
+  };
+  for (const rootId of snapshot.rootNodeIds) {
+    visit(rootId);
+  }
+  for (const node of Object.values(snapshot.nodes)) {
+    visit(node.id);
+  }
+  return result;
+}
+
+export function getAvailableTimelinePropertiesForNode(
+  snapshot: SceneSnapshot,
+  timeline: SceneTimeline,
+  nodeId: string
+): readonly TimelineKeyframeProperty[] {
+  const node = snapshot.nodes[nodeId];
+  const supported = getSupportedTimelineProperties(node);
+  const used = new Set(
+    timeline.tracks
+      .filter((track) => track.nodeId === nodeId)
+      .map((track) => track.property)
+  );
+  return supported.filter((property) => !used.has(property));
+}
+
+export function createDefaultSceneTimeline(
+  existing: readonly SceneTimeline[],
+  options: { name?: string; durationSeconds?: number } = {}
+): SceneTimeline {
+  const id = createUniqueId("timeline", existing.map((entry) => entry.id));
+  const index = existing.length + 1;
+  return {
+    id,
+    name: options.name?.trim() || `Timeline ${index}`,
+    durationSeconds: isTimelineDuration(options.durationSeconds)
+      ? options.durationSeconds
+      : DEFAULT_TIMELINE_DURATION_SECONDS,
+    tracks: []
+  };
+}
+
+export function createDefaultTimelineKeyframeValue(
+  snapshot: SceneSnapshot,
+  nodeId: string,
+  property: TimelineKeyframeProperty,
+  runtime?: EditorRuntime | null
+): TimelineVectorValue | string | number {
+  const node = snapshot.nodes[nodeId];
+  if (property === "color") {
+    const runtimeColor = runtime?.readNodeMaterialSnapshot?.(nodeId)?.color;
+    if (runtimeColor && isColorString(runtimeColor)) return runtimeColor;
+    const authored = findAuthoredMaterialForNode(snapshot, node);
+    if (authored?.color && isColorString(authored.color)) return authored.color;
+    return "#ffffff";
+  }
+  if (property === "opacity") {
+    const runtimeOpacity = runtime?.readNodeMaterialSnapshot?.(nodeId)?.opacity;
+    if (runtimeOpacity !== undefined && isTimelineOpacityValue(runtimeOpacity)) {
+      return roundDisplayNumber(runtimeOpacity, 3);
+    }
+    const authored = findAuthoredMaterialForNode(snapshot, node);
+    if (authored?.opacity !== undefined && isTimelineOpacityValue(authored.opacity)) {
+      return roundDisplayNumber(authored.opacity, 3);
+    }
+    return 1;
+  }
+
+  const runtimeObject = runtime?.getNodeTarget(nodeId);
+  if (runtimeObject) {
+    if (property === "position") {
+      return [
+        roundDisplayNumber(runtimeObject.position.x, 3),
+        roundDisplayNumber(runtimeObject.position.y, 3),
+        roundDisplayNumber(runtimeObject.position.z, 3)
+      ];
+    }
+    if (property === "rotation") {
+      const euler = new Euler().setFromQuaternion(runtimeObject.quaternion, "XYZ");
+      return [
+        roundDisplayNumber(euler.x * RAD_TO_DEG, 2),
+        roundDisplayNumber(euler.y * RAD_TO_DEG, 2),
+        roundDisplayNumber(euler.z * RAD_TO_DEG, 2)
+      ];
+    }
+    return [
+      roundDisplayNumber(runtimeObject.scale.x, 3),
+      roundDisplayNumber(runtimeObject.scale.y, 3),
+      roundDisplayNumber(runtimeObject.scale.z, 3)
+    ];
+  }
+
+  const transform = node && "transform" in node ? node.transform : undefined;
+  if (property === "position") {
+    const p = transform?.position ?? [0, 0, 0];
+    return [p[0], p[1], p[2]];
+  }
+  if (property === "rotation") {
+    const r = transform?.rotation ?? [0, 0, 0];
+    return [
+      roundDisplayNumber(r[0] * RAD_TO_DEG, 2),
+      roundDisplayNumber(r[1] * RAD_TO_DEG, 2),
+      roundDisplayNumber(r[2] * RAD_TO_DEG, 2)
+    ];
+  }
+  const s = transform?.scale ?? [1, 1, 1];
+  return [s[0], s[1], s[2]];
+}
+
+export function addTimelinePropertyTrack(
+  timelines: readonly SceneTimeline[],
+  timelineId: string,
+  snapshot: SceneSnapshot,
+  nodeId: string,
+  property: TimelineKeyframeProperty
+): { timelines: SceneTimeline[]; trackId: string } | null {
+  const next = cloneSceneTimelines(timelines);
+  const timeline = next.find((entry) => entry.id === timelineId);
+  if (!timeline) return null;
+  if (!supportsTimelineProperty(snapshot.nodes[nodeId], property)) return null;
+  if (timeline.tracks.some((track) => track.nodeId === nodeId && track.property === property)) {
+    return null;
+  }
+  const trackId = createUniqueId("track", timeline.tracks.map((track) => track.id));
+  const track: TimelinePropertyTrack = property === "color"
+    ? { id: trackId, kind: "property", nodeId, property: "color", keyframes: [] }
+    : property === "opacity"
+      ? { id: trackId, kind: "property", nodeId, property: "opacity", keyframes: [] }
+      : { id: trackId, kind: "property", nodeId, property, keyframes: [] };
+  timeline.tracks.push(track);
+  return { timelines: next, trackId };
+}
+
+export function removeTimelineTrack(
+  timelines: readonly SceneTimeline[],
+  timelineId: string,
+  trackId: string
+): SceneTimeline[] {
+  const next = cloneSceneTimelines(timelines);
+  const timeline = next.find((entry) => entry.id === timelineId);
+  if (!timeline) return next;
+  timeline.tracks = timeline.tracks.filter((track) => track.id !== trackId);
+  return next;
+}
+
+export function addOrUpdateTimelineKeyframeAtTime(
+  timelines: readonly SceneTimeline[],
+  timelineId: string,
+  trackId: string,
+  timeSeconds: number,
+  snapshot: SceneSnapshot,
+  runtime?: EditorRuntime | null
+): { timelines: SceneTimeline[]; keyframeId: string } | null {
+  if (!isTimelineTime(timeSeconds)) return null;
+  const roundedTime = roundDisplayNumber(timeSeconds, 3);
+  const next = cloneSceneTimelines(timelines);
+  const timeline = next.find((entry) => entry.id === timelineId);
+  const track = timeline?.tracks.find((entry) => entry.id === trackId);
+  if (!timeline || !track) return null;
+
+  const existing = track.keyframes.find((kf) => Math.abs(kf.timeSeconds - roundedTime) < 1e-6);
+  if (existing) {
+    return { timelines: next, keyframeId: existing.id };
+  }
+
+  const keyframeId = createUniqueId("kf", track.keyframes.map((kf) => kf.id));
+  const evaluated = evaluateTimelineTrackAtTime(track, roundedTime);
+
+  if (track.property === "color") {
+    const value = evaluated && evaluated.property === "color"
+      ? evaluated.value
+      : createDefaultTimelineKeyframeValue(snapshot, track.nodeId, "color", runtime) as string;
+    track.keyframes.push({ id: keyframeId, timeSeconds: roundedTime, value, easing: "linear" });
+    track.keyframes.sort((a, b) => a.timeSeconds - b.timeSeconds);
+  } else if (track.property === "opacity") {
+    const value = evaluated && evaluated.property === "opacity"
+      ? roundDisplayNumber(evaluated.value, 3)
+      : createDefaultTimelineKeyframeValue(snapshot, track.nodeId, "opacity", runtime) as number;
+    track.keyframes.push({ id: keyframeId, timeSeconds: roundedTime, value, easing: "linear" });
+    track.keyframes.sort((a, b) => a.timeSeconds - b.timeSeconds);
+  } else {
+    const value = evaluated && evaluated.property === track.property
+      ? [
+        roundDisplayNumber(evaluated.value[0], 3),
+        roundDisplayNumber(evaluated.value[1], 3),
+        roundDisplayNumber(evaluated.value[2], 3)
+      ] as TimelineVectorValue
+      : createDefaultTimelineKeyframeValue(snapshot, track.nodeId, track.property, runtime) as TimelineVectorValue;
+    track.keyframes.push({ id: keyframeId, timeSeconds: roundedTime, value, easing: "linear" });
+    track.keyframes.sort((a, b) => a.timeSeconds - b.timeSeconds);
+  }
+
+  if (roundedTime > timeline.durationSeconds) {
+    timeline.durationSeconds = roundedTime;
+  }
+  return { timelines: next, keyframeId };
+}
+
+export function updateTimelineKeyframeTime(
+  timelines: readonly SceneTimeline[],
+  timelineId: string,
+  trackId: string,
+  keyframeId: string,
+  rawInput: string
+): SceneTimeline[] | null {
+  const parsed = parseStrictFiniteNumber(rawInput);
+  if (parsed === null || !isTimelineTime(parsed)) return null;
+  const rounded = roundDisplayNumber(parsed, 3);
+  const next = cloneSceneTimelines(timelines);
+  const timeline = next.find((entry) => entry.id === timelineId);
+  const track = timeline?.tracks.find((entry) => entry.id === trackId);
+  if (!timeline || !track) return null;
+  const target = track.keyframes.find((kf) => kf.id === keyframeId);
+  if (!target) return null;
+  if (track.keyframes.some((kf) => kf.id !== keyframeId && kf.timeSeconds === rounded)) {
+    return null;
+  }
+  target.timeSeconds = rounded;
+  track.keyframes.sort((a, b) => a.timeSeconds - b.timeSeconds);
+  if (rounded > timeline.durationSeconds) {
+    timeline.durationSeconds = rounded;
+  }
+  return next;
+}
+
+export function updateTimelineKeyframeEasing(
+  timelines: readonly SceneTimeline[],
+  timelineId: string,
+  trackId: string,
+  keyframeId: string,
+  easing: string
+): SceneTimeline[] | null {
+  if (!isNodeMotionEasing(easing)) return null;
+  const next = cloneSceneTimelines(timelines);
+  const track = next.find((entry) => entry.id === timelineId)?.tracks.find((entry) => entry.id === trackId);
+  const target = track?.keyframes.find((kf) => kf.id === keyframeId);
+  if (!target) return null;
+  target.easing = easing as NodeMotionEasing;
+  return next;
+}
+
+export function updateTimelineKeyframeVectorAxis(
+  timelines: readonly SceneTimeline[],
+  timelineId: string,
+  trackId: string,
+  keyframeId: string,
+  axisIndex: 0 | 1 | 2,
+  rawInput: string
+): SceneTimeline[] | null {
+  const parsed = parseStrictFiniteNumber(rawInput);
+  if (parsed === null) return null;
+  const next = cloneSceneTimelines(timelines);
+  const track = next.find((entry) => entry.id === timelineId)?.tracks.find((entry) => entry.id === trackId);
+  if (!track || track.property === "color" || track.property === "opacity") return null;
+  const target = track.keyframes.find((kf) => kf.id === keyframeId);
+  if (!target) return null;
+  target.value[axisIndex] = parsed;
+  return next;
+}
+
+export function updateTimelineKeyframeColor(
+  timelines: readonly SceneTimeline[],
+  timelineId: string,
+  trackId: string,
+  keyframeId: string,
+  rawInput: string
+): SceneTimeline[] | null {
+  const trimmed = rawInput.trim();
+  if (!isColorString(trimmed)) return null;
+  const next = cloneSceneTimelines(timelines);
+  const track = next.find((entry) => entry.id === timelineId)?.tracks.find((entry) => entry.id === trackId);
+  if (!track || track.property !== "color") return null;
+  const target = track.keyframes.find((kf) => kf.id === keyframeId);
+  if (!target) return null;
+  target.value = trimmed.toLowerCase();
+  return next;
+}
+
+export function updateTimelineKeyframeOpacity(
+  timelines: readonly SceneTimeline[],
+  timelineId: string,
+  trackId: string,
+  keyframeId: string,
+  rawInput: string
+): SceneTimeline[] | null {
+  const parsed = parseStrictFiniteNumber(rawInput);
+  if (parsed === null || !isTimelineOpacityValue(parsed)) return null;
+  const next = cloneSceneTimelines(timelines);
+  const track = next.find((entry) => entry.id === timelineId)?.tracks.find((entry) => entry.id === trackId);
+  if (!track || track.property !== "opacity") return null;
+  const target = track.keyframes.find((kf) => kf.id === keyframeId);
+  if (!target) return null;
+  target.value = parsed;
+  return next;
+}
+
+export function removeTimelineKeyframe(
+  timelines: readonly SceneTimeline[],
+  timelineId: string,
+  trackId: string,
+  keyframeId: string
+): SceneTimeline[] {
+  const next = cloneSceneTimelines(timelines);
+  const track = next.find((entry) => entry.id === timelineId)?.tracks.find((entry) => entry.id === trackId);
+  if (!track) return next;
+  const keep = <T extends { id: string }>(items: T[]): T[] => items.filter((kf) => kf.id !== keyframeId);
+  if (track.property === "color") track.keyframes = keep(track.keyframes);
+  else if (track.property === "opacity") track.keyframes = keep(track.keyframes);
+  else track.keyframes = keep(track.keyframes);
+  return next;
+}
+
+export function updateTimelineDuration(
+  timelines: readonly SceneTimeline[],
+  timelineId: string,
+  rawInput: string
+): SceneTimeline[] | null {
+  const parsed = parseStrictFiniteNumber(rawInput);
+  if (parsed === null || !isTimelineDuration(parsed)) return null;
+  const next = cloneSceneTimelines(timelines);
+  const timeline = next.find((entry) => entry.id === timelineId);
+  if (!timeline) return null;
+  timeline.durationSeconds = parsed;
+  return next;
+}
+
+export function removeSceneTimeline(
+  timelines: readonly SceneTimeline[],
+  timelineId: string
+): SceneTimeline[] {
+  return cloneSceneTimelines(timelines).filter((entry) => entry.id !== timelineId);
+}
+
+export function formatTimelineEvaluatedValue(value: TimelineEvaluatedTrackValue | undefined): string {
+  if (!value) return "—";
+  if (value.property === "color") return value.value;
+  if (value.property === "opacity") return `${roundDisplayNumber(value.value, 2)}`;
+  const unit = value.property === "rotation" ? "°" : "";
+  return `${roundDisplayNumber(value.value[0], 2)}${unit}, ${roundDisplayNumber(value.value[1], 2)}${unit}, ${roundDisplayNumber(value.value[2], 2)}${unit}`;
+}
+
+function findAuthoredMaterialForNode(snapshot: SceneSnapshot, node: SceneNode | undefined) {
+  if (!node || (node.kind !== "object" && node.kind !== "imported")) return undefined;
+  const objectId = node.kind === "object" ? node.objectId : node.ownerObjectId;
+  for (const assignment of Object.values(snapshot.materials.assignments)) {
+    if (assignment.target.objectId === objectId) {
+      return snapshot.materials.definitions[assignment.materialId]?.override;
+    }
+  }
+  return undefined;
+}
+
+function parseStrictFiniteNumber(rawInput: string): number | null {
+  const trimmed = rawInput.trim();
+  if (trimmed.length === 0) return null;
+  const value = Number(trimmed);
+  return Number.isFinite(value) ? value : null;
+}
+
+function roundDisplayNumber(value: number, decimals: number): number {
+  const factor = 10 ** decimals;
+  const rounded = Math.round(value * factor) / factor;
+  return Object.is(rounded, -0) ? 0 : rounded;
+}
+
+function createUniqueId(prefix: string, existingIds: readonly string[]): string {
+  const used = new Set(existingIds);
+  let index = 1;
+  let candidate = `${prefix}-${index}`;
+  while (used.has(candidate)) {
+    index += 1;
+    candidate = `${prefix}-${index}`;
+  }
+  return candidate;
+}

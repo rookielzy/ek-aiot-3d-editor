@@ -34,11 +34,13 @@ export function migrateSerializedSnapshot(
   options: SnapshotMigrationOptions = {}
 ): SceneSnapshot {
   if (serialized.version === V9_SNAPSHOT_VERSION) {
-    return migrateSerializedSnapshot({
+    const next = {
       ...serialized,
       version: SNAPSHOT_VERSION,
       nodes: stripLegacyNodeMotion(serialized.nodes)
-    }, options);
+    } as Record<string, unknown>;
+    delete next.timelines;
+    return migrateSerializedSnapshot(next as unknown as SceneSnapshot, options);
   }
 
   if (serialized.version === SNAPSHOT_VERSION) {

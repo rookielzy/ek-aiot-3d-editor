@@ -14,6 +14,8 @@ export interface WorkbenchToolbarProps {
   localeSwitcherDisabled?: boolean;
   presentationMode?: boolean;
   onTogglePresentationMode?(): void;
+  timelineOpen?: boolean;
+  onToggleTimeline?(): void;
 }
 
 type ProjectActionStatus = {
@@ -29,7 +31,9 @@ export function WorkbenchToolbar({
   showLocaleSwitcher = true,
   localeSwitcherDisabled = false,
   presentationMode = false,
-  onTogglePresentationMode
+  onTogglePresentationMode,
+  timelineOpen = false,
+  onToggleTimeline
 }: WorkbenchToolbarProps) {
   const id = useId();
   const menuId = `${id}-project-menu`;
@@ -322,6 +326,16 @@ export function WorkbenchToolbar({
         <span className="ek-workbench__toolbar-status-label">{t("reactWorkbench.toolbar.status.label")}</span>
         {projectStatusLabel}
       </span>
+      {!presentationMode ? (
+        <button
+          type="button"
+          className={`ek-workbench__command-button${timelineOpen ? " ek-workbench__command-button--primary" : ""}`}
+          aria-pressed={timelineOpen}
+          onClick={() => onToggleTimeline?.()}
+        >
+          {t("reactWorkbench.toolbar.timeline.toggle")}
+        </button>
+      ) : null}
       <button
         type="button"
         className={`ek-workbench__command-button${presentationMode ? " ek-workbench__command-button--primary" : ""}`}

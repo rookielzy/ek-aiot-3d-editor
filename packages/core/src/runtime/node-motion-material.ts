@@ -187,6 +187,91 @@ export class NodeMotionMaterialController {
     }
   }
 
+  setPropertyValue(
+    nodeId: string,
+    root: Object3D,
+    property: "color" | "opacity",
+    value: string | number
+  ): boolean {
+    const meshes = this.#collectMeshes(nodeId, root);
+    let applied = false;
+    if (property === "color") {
+      if (typeof value !== "string") return false;
+      const targetColor = new Color(value);
+      for (const mesh of meshes) {
+        const record = this.#ensureClonedRecord(mesh, "color");
+        if (!record) continue;
+        for (const slot of record.slots) {
+          if (isColorCapable(slot.material)) {
+            slot.material.color.copy(targetColor);
+            applied = true;
+          }
+        }
+      }
+      return applied;
+    }
+
+    if (typeof value !== "number" || !Number.isFinite(value)) return false;
+    const nextOpacity = Math.min(Math.max(value, 0), 1);
+    for (const mesh of meshes) {
+      const record = this.#ensureClonedRecord(mesh, "opacity");
+      if (!record) continue;
+      for (const slot of record.slots) {
+        if (typeof slot.material.opacity === "number") {
+          const nextTransparent = slot.baseTransparent || nextOpacity < 1;
+          slot.material.opacity = nextOpacity;
+          if (slot.material.transparent !== nextTransparent) {
+            slot.material.transparent = nextTransparent;
+            slot.material.needsUpdate = true;
+          }
+          applied = true;
+        }
+      }
+    }
+    return applied;
+  }
+
+  restoreProperty(nodeId: string, root: Object3D, property: "color" | "opacity"): void {
+    const meshes = this.#collectMeshes(nodeId, root);
+    for (const mesh of meshes) {
+      const record = this.#records.get(mesh);
+      if (!record) continue;
+      for (const slot of record.slots) {
+        if (property === "color" && isColorCapable(slot.material) && slot.baseColor) {
+          slot.material.color.copy(slot.baseColor);
+        } else if (property === "opacity" && typeof slot.material.opacity === "number") {
+          slot.material.opacity = slot.baseOpacity;
+          if (slot.material.transparent !== slot.baseTransparent) {
+            slot.material.transparent = slot.baseTransparent;
+            slot.material.needsUpdate = true;
+          }
+        }
+      }
+    }
+  }
+
+  readAuthoredMaterialDefaults(nodeId: string, root: Object3D): { color?: string; opacity?: number } | null {
+    const meshes = this.#collectMeshes(nodeId, root);
+    let color: string | undefined;
+    let opacity: number | undefined;
+    for (const mesh of meshes) {
+      const materials = toMaterialArray(this.#records.get(mesh)?.authoredMaterial ?? mesh.material);
+      for (const material of materials) {
+        if (color === undefined && isColorCapable(material)) {
+          color = `#${material.color.getHexString()}`;
+        }
+        if (opacity === undefined && typeof material.opacity === "number") {
+          opacity = material.opacity;
+        }
+        if (color !== undefined && opacity !== undefined) {
+          return { color, opacity };
+        }
+      }
+    }
+    if (color === undefined && opacity === undefined) return null;
+    return { ...(color !== undefined ? { color } : {}), ...(opacity !== undefined ? { opacity } : {}) };
+  }
+
   restoreAll(): void {
     for (const [mesh, record] of [...this.#records]) {
       mesh.material = record.authoredMaterial;
