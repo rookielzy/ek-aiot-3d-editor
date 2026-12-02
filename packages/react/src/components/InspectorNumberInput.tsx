@@ -12,8 +12,12 @@ interface InspectorNumberInputProps extends Omit<InputHTMLAttributes<HTMLInputEl
 // Keep the DOM input mounted on commit so Enter preserves keyboard focus.
 // The parent keys this input by target; Core value changes also reset its draft.
 export function InspectorNumberInput({ value, onCommit, onReset, commitUnchanged = false, ...props }: InspectorNumberInputProps) {
-  const draft = useInspectorDraft(String(value), (next) => {
-    if (!commitUnchanged && next.trim() !== "" && Number(next) === Number(value)) { onReset?.(); return true; }
+  const stringValue = String(value);
+  const draft = useInspectorDraft(stringValue, (next) => {
+    const trimmedCurrent = stringValue.trim();
+    const trimmedNext = next.trim();
+    if (!commitUnchanged && trimmedCurrent === "" && trimmedNext === "") { onReset?.(); return true; }
+    if (!commitUnchanged && trimmedCurrent !== "" && trimmedNext !== "" && Number(next) === Number(value)) { onReset?.(); return true; }
     return onCommit(next);
   }, onReset);
 

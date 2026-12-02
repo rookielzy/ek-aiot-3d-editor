@@ -6,6 +6,7 @@ import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { page, userEvent } from "vitest/browser";
 import {
   createEditor,
+  getNodeAvailableMaterialSlots,
   getSceneTimelines,
   getTimelineActions,
   ThreeGltfLoaderAdapter,
@@ -468,6 +469,192 @@ describe("property keyframes timeline browser acceptance", () => {
     expect(vueFork.position.y).toBeCloseTo(0, 4);
     expect(findFlowMesh(vueRuntime.scene)).toBeNull();
   }, 30_000);
+
+  it("sequences multi-slot and windowed UV motions in React WebGL, scrubs deterministically, exports .ek3d, and plays with live flow overrides in Vue", async () => {
+    await page.viewport(1440, 900);
+    installStyles("timeline-keyframes-browser-styles", [
+      ReactWorkbenchStyles,
+      ReactInspectorStyles,
+      VueWorkbenchStyles,
+      VueInspectorStyles
+    ]);
+
+    const pipeGlb = createMultiSlotUvBoxGlb("DualPipe", ["ColdSlot", "HotSlot"]);
+    const reactEditor = createEditor();
+    expect((await reactEditor.importGlbAsset({
+      objectId: "pipe",
+      name: "Pipe",
+      loader: new ThreeGltfLoaderAdapter(),
+      asset: { id: "pipe-glb", kind: "glb", label: "pipe.glb", source: pipeGlb },
+      expandImportedTargets: true
+    })).ok).toBe(true);
+
+    const slots = getNodeAvailableMaterialSlots(reactEditor.getSnapshot(), "pipe");
+    expect(slots.map((slot) => slot.label)).toEqual(["ColdSlot", "HotSlot"]);
+    const coldSlotKey = slots[0]!.slotKey;
+    const hotSlotKey = slots[1]!.slotKey;
+
+    expect(reactEditor.dispatch({
+      type: "set-node-motions",
+      nodeId: "pipe",
+      motions: [
+        {
+          id: "uv-cold",
+          kind: "uv-motion",
+          source: "preset",
+          preset: "arrows",
+          materialSlotKey: coldSlotKey,
+          color: "#38bdf8",
+          opacity: 0.85,
+          axis: "u",
+          direction: "forward",
+          speed: 0.5,
+          repeatAlong: 4,
+          repeatAcross: 1,
+          action: "start"
+        },
+        {
+          id: "uv-hot",
+          kind: "uv-motion",
+          source: "preset",
+          preset: "stripes",
+          materialSlotKey: hotSlotKey,
+          color: "#f97316",
+          opacity: 0.85,
+          axis: "u",
+          direction: "forward",
+          speed: 0.4,
+          repeatAlong: 4,
+          repeatAcross: 1,
+          action: "start"
+        },
+        {
+          id: "uv-cold-stop",
+          kind: "uv-motion",
+          source: "preset",
+          preset: "arrows",
+          materialSlotKey: coldSlotKey,
+          color: "#38bdf8",
+          opacity: 0.85,
+          axis: "u",
+          direction: "forward",
+          speed: 0.5,
+          repeatAlong: 4,
+          repeatAcross: 1,
+          action: "stop"
+        }
+      ]
+    }).ok).toBe(true);
+
+    expect(reactEditor.dispatch({
+      type: "set-timelines",
+      timelines: [{
+        id: "tl-uv-demo",
+        name: "UV Pipeline",
+        durationSeconds: 3,
+        tracks: [],
+        actions: [
+          { id: "a-cold", kind: "node-motion", nodeId: "pipe", motionId: "uv-cold", startTimeSeconds: 0 },
+          { id: "a-hot", kind: "node-motion", nodeId: "pipe", motionId: "uv-hot", startTimeSeconds: 0.5, durationSeconds: 1.5 },
+          { id: "a-cold-stop", kind: "node-motion", nodeId: "pipe", motionId: "uv-cold-stop", startTimeSeconds: 2.0 }
+        ]
+      }]
+    }).ok).toBe(true);
+
+    const findSlotOverlay = (scene: Object3D, slotKey: string): Mesh | null => {
+      let found: Mesh | null = null;
+      scene.traverse((child) => {
+        if (child instanceof Mesh && child.userData?.runtimeMotionEffect === "uv-motion" && child.userData?.materialSlotKey === slotKey) {
+          found = child;
+        }
+      });
+      return found;
+    };
+    const readOverlayShader = (overlay: Mesh): ShaderMaterial => (
+      Array.isArray(overlay.material)
+        ? overlay.material.find((mat): mat is ShaderMaterial => mat instanceof ShaderMaterial)!
+        : overlay.material as ShaderMaterial
+    );
+
+    const reactHost = await mountFrameworkHost("react", reactEditor, "en");
+    cleanup = reactHost.cleanup;
+    await waitForCondition(
+      () => Boolean(reactEditor.getRuntime()?.getNodeTarget("pipe")),
+      "React WebGL UV pipe projected"
+    );
+
+    const reactRuntime = reactEditor.getRuntime()!;
+    await clickByText(reactHost.host, "Timeline");
+    const slider = reactHost.host.querySelector<HTMLInputElement>("input[type='range'][aria-label='Playhead']")!;
+    expect(slider).toBeTruthy();
+
+    // t=1.5s: ColdSlot (phase 0.75) and HotSlot (elapsed 1.0s -> phase 0.40) both active in WebGL
+    setRangeValue(slider, "1.5");
+    await waitForCondition(
+      () => findSlotOverlay(reactRuntime.scene, coldSlotKey) !== null && findSlotOverlay(reactRuntime.scene, hotSlotKey) !== null,
+      "both UV slot overlays rendered at t=1.5s"
+    );
+    expect(readOverlayShader(findSlotOverlay(reactRuntime.scene, coldSlotKey)!).uniforms.uPhase!.value).toBeCloseTo(0.75, 2);
+    expect(readOverlayShader(findSlotOverlay(reactRuntime.scene, hotSlotKey)!).uniforms.uPhase!.value).toBeCloseTo(0.4, 2);
+
+    // t=2.5s: ColdSlot stopped (hidden) and HotSlot outside [0.5, 2.0] window (hidden)
+    setRangeValue(slider, "2.5");
+    await waitForCondition(
+      () => findSlotOverlay(reactRuntime.scene, coldSlotKey) === null && findSlotOverlay(reactRuntime.scene, hotSlotKey) === null,
+      "both UV overlays cleared at t=2.5s"
+    );
+
+    // Scrub backward to t=1.5s -> deterministic phases restored
+    setRangeValue(slider, "1.5");
+    await waitForCondition(
+      () => findSlotOverlay(reactRuntime.scene, coldSlotKey) !== null && findSlotOverlay(reactRuntime.scene, hotSlotKey) !== null,
+      "both UV slot overlays restored on backward scrub"
+    );
+    expect(readOverlayShader(findSlotOverlay(reactRuntime.scene, coldSlotKey)!).uniforms.uPhase!.value).toBeCloseTo(0.75, 2);
+
+    // Stop preview restores clean edit scene
+    await clickByText(reactHost.host, "Stop preview");
+    await waitForCondition(() => reactRuntime.getTimelinePreviewState?.() === null, "React UV preview stopped");
+    expect(reactRuntime.scene.getObjectByName("runtime-uv-motion-effects")).toBeUndefined();
+
+    // Export .ek3d and reopen in Vue zh-CN, trigger in Presentation Mode with live flow-color override
+    const exported = reactEditor.exportProject();
+    expect(exported.ok).toBe(true);
+    reactHost.cleanup();
+    cleanup = null;
+    reactEditor.dispose();
+
+    const vueEditor = createEditor();
+    expect(vueEditor.importProject(exported.packageBytes!).ok).toBe(true);
+    expect(getTimelineActions(getSceneTimelines(vueEditor.getSnapshot())[0])).toHaveLength(3);
+
+    const vueHost = await mountFrameworkHost("vue", vueEditor, "zh-CN");
+    cleanup = () => {
+      vueHost.cleanup();
+      vueEditor.dispose();
+    };
+    await waitForCondition(() => Boolean(vueEditor.getRuntime()?.getNodeTarget("pipe")), "Vue WebGL UV pipe projected");
+
+    const vueRuntime = vueEditor.getRuntime()!;
+    await clickByText(vueHost.host, "展示模式");
+    await clickByText(vueHost.host, "播放：UV Pipeline");
+    await waitForCondition(() => findSlotOverlay(vueRuntime.scene, coldSlotKey) !== null, "Vue presentation UV ColdSlot active");
+
+    vueRuntime.setDataMotionMappings?.([
+      { nodeId: "pipe", property: "flow-color", flowMotionIndex: 0, value: null, colorValue: "#ef4444" }
+    ]);
+    await waitForCondition(
+      () => {
+        const overlay = findSlotOverlay(vueRuntime.scene, coldSlotKey);
+        return overlay !== null && (readOverlayShader(overlay).uniforms.uColor!.value as Color).getHexString() === "ef4444";
+      },
+      "live flow-color override applied in Vue WebGL presentation"
+    );
+
+    await clickByText(vueHost.host, "退出展示");
+    await waitForCondition(() => !vueRuntime.isPresentationMode?.(), "Vue UV presentation exited");
+    expect(vueRuntime.scene.getObjectByName("runtime-uv-motion-effects")).toBeUndefined();
+  }, 30_000);
 });
 
 async function mountFrameworkHost(
@@ -634,6 +821,87 @@ function createAnimatedQuadGlb(
   const binOffset = 20 + jsonPadded;
   view.setUint32(binOffset, binPadded, true);
   view.setUint32(binOffset + 4, 0x004e4942, true);
+  glb.set(new Uint8Array(binBuffer), binOffset + 8);
+  return glb;
+}
+
+function createMultiSlotUvBoxGlb(name: string, materialNames: readonly string[]): Uint8Array<ArrayBuffer> {
+  const uvs = new Float32Array([0, 0, 1, 0, 1, 1, 0, 1]);
+  const indices = new Uint16Array([0, 1, 2, 0, 2, 3]);
+  const chunks: { bytes: Uint8Array; target?: number }[] = [
+    { bytes: new Uint8Array(indices.buffer), target: 34963 },
+    { bytes: new Uint8Array(uvs.buffer), target: 34962 }
+  ];
+  const accessors: Record<string, unknown>[] = [
+    { bufferView: 0, componentType: 5123, count: 6, type: "SCALAR", min: [0], max: [3] },
+    { bufferView: 1, componentType: 5126, count: 4, type: "VEC2", min: [0, 0], max: [1, 1] }
+  ];
+  const primitives: Record<string, unknown>[] = [];
+  for (let i = 0; i < materialNames.length; i += 1) {
+    const x0 = i * 1.2 - 1.0;
+    const x1 = x0 + 1.0;
+    const positions = new Float32Array([
+      x0, -0.5, 0,
+      x1, -0.5, 0,
+      x1,  0.5, 0,
+      x0,  0.5, 0
+    ]);
+    const viewIndex = chunks.length;
+    chunks.push({ bytes: new Uint8Array(positions.buffer), target: 34962 });
+    const posAccessorIndex = accessors.length;
+    accessors.push({
+      bufferView: viewIndex,
+      componentType: 5126,
+      count: 4,
+      type: "VEC3",
+      min: [x0, -0.5, 0],
+      max: [x1, 0.5, 0]
+    });
+    primitives.push({ attributes: { POSITION: posAccessorIndex, TEXCOORD_0: 1 }, indices: 0, material: i });
+  }
+  const bufferViews: Record<string, unknown>[] = [];
+  let offset = 0;
+  for (const chunk of chunks) {
+    offset = Math.ceil(offset / 4) * 4;
+    bufferViews.push({
+      buffer: 0,
+      byteOffset: offset,
+      byteLength: chunk.bytes.byteLength,
+      ...(chunk.target !== undefined ? { target: chunk.target } : {})
+    });
+    offset += chunk.bytes.byteLength;
+  }
+  const binPadded = Math.ceil(offset / 4) * 4;
+  const binBuffer = new ArrayBuffer(binPadded);
+  for (let i = 0; i < chunks.length; i += 1) {
+    new Uint8Array(binBuffer, bufferViews[i]!.byteOffset as number, chunks[i]!.bytes.byteLength).set(chunks[i]!.bytes);
+  }
+  const gltf = {
+    asset: { version: "2.0" },
+    scene: 0,
+    scenes: [{ nodes: [0] }],
+    nodes: [{ name, mesh: 0 }],
+    meshes: [{ name: `${name}Mesh`, primitives }],
+    materials: materialNames.map((matName) => ({ name: matName })),
+    buffers: [{ byteLength: binPadded }],
+    bufferViews,
+    accessors
+  };
+  const jsonBytes = new TextEncoder().encode(JSON.stringify(gltf));
+  const jsonPadded = Math.ceil(jsonBytes.byteLength / 4) * 4;
+  const totalLength = 12 + 8 + jsonPadded + 8 + binPadded;
+  const glb = new Uint8Array(new ArrayBuffer(totalLength));
+  const dv = new DataView(glb.buffer);
+  dv.setUint32(0, 0x46546c67, true);
+  dv.setUint32(4, 2, true);
+  dv.setUint32(8, totalLength, true);
+  dv.setUint32(12, jsonPadded, true);
+  dv.setUint32(16, 0x4e4f534a, true);
+  glb.set(jsonBytes, 20);
+  for (let i = jsonBytes.byteLength; i < jsonPadded; i += 1) glb[20 + i] = 0x20;
+  const binOffset = 20 + jsonPadded;
+  dv.setUint32(binOffset, binPadded, true);
+  dv.setUint32(binOffset + 4, 0x004e4942, true);
   glb.set(new Uint8Array(binBuffer), binOffset + 8);
   return glb;
 }

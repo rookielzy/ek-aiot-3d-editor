@@ -72,7 +72,7 @@ export function getTimelineActionNodeMotionCandidates(
       const motions = getNodeMotions(node);
       for (let motionIndex = 0; motionIndex < motions.length; motionIndex += 1) {
         const motion = motions[motionIndex]!;
-        if (!isTriggerableNodeMotion(motion) || motion.kind === "uv-motion") continue;
+        if (!isTriggerableNodeMotion(motion)) continue;
         result.push({
           key: motion.id ? `${node.id}\0id:${motion.id}` : `${node.id}\0idx:${motionIndex}`,
           nodeId: node.id,

@@ -1,12 +1,15 @@
 import {
   AnimationClip,
   BoxGeometry,
+  ClampToEdgeWrapping,
   Color,
   Group,
   Mesh,
   MeshStandardMaterial,
   Quaternion,
+  RepeatWrapping,
   ShaderMaterial,
+  Texture,
   Vector3,
   VectorKeyframeTrack
 } from "three";
@@ -17,17 +20,22 @@ import {
   addTimelineNodeMotionAction,
   addTimelinePropertyTrack,
   AssetResolverBridge,
+  attachGlbImportManifestMetadata,
   buildDataConfigProblems,
   createDefaultSceneTimeline,
   createEditor,
+  createGlbImportManifest,
   evaluateTimelineAtTime,
   getAvailableTimelinePropertiesForNode,
+  getNodeAvailableMaterialSlots,
   getSceneTimelines,
   getTimelineActionNodeMotionCandidates,
+  getTimelineActions,
   getTimelineCameraViewCandidates,
   getTimelineTrackNodeCandidates,
   removeTimelineAction,
   removeTimelineKeyframe,
+  resolveTimelineNodeMotionAction,
   updateTimelineActionDuration,
   updateTimelineActionStartTime,
   updateTimelineCameraActionEasing,
@@ -1741,6 +1749,1058 @@ describe("timeline action sequencing", () => {
 
     runtime.setPresentationMode?.(false);
     expect(doorMesh.material).toBe(doorMat);
+    editor.dispose();
+  });
+
+  it("exposes uv-motion actions as timeline candidates with undo/redo, .ek3d round-trip, and missing-motion diagnostics", () => {
+    const editor = createMultiNodeEditor(true);
+    editor.dispatch({
+      type: "set-node-motions",
+      nodeId: "door",
+      motions: [
+        {
+          id: "uv-start",
+          kind: "uv-motion",
+          source: "preset",
+          preset: "arrows",
+          color: "#38bdf8",
+          opacity: 0.85,
+          axis: "u",
+          direction: "forward",
+          speed: 1.5,
+          repeatAlong: 4,
+          repeatAcross: 1,
+          action: "start"
+        },
+        {
+          id: "uv-stop",
+          kind: "uv-motion",
+          source: "preset",
+          preset: "arrows",
+          color: "#38bdf8",
+          opacity: 0.85,
+          axis: "u",
+          direction: "forward",
+          speed: 1.5,
+          repeatAlong: 4,
+          repeatAcross: 1,
+          action: "stop"
+        }
+      ]
+    });
+
+    const snapshot = editor.getSnapshot();
+    const candidates = getTimelineActionNodeMotionCandidates(snapshot);
+    expect(candidates).toHaveLength(2);
+    expect(candidates[0]).toMatchObject({ nodeId: "door", motionId: "uv-start", motionIndex: 0, motionKind: "uv-motion" });
+    expect(candidates[1]).toMatchObject({ nodeId: "door", motionId: "uv-stop", motionIndex: 1, motionKind: "uv-motion" });
+    expect(resolveTimelineNodeMotionAction(snapshot, { nodeId: "door", motionId: "uv-start" })?.motion.kind).toBe("uv-motion");
+    expect(resolveTimelineNodeMotionAction(snapshot, { nodeId: "door", motionIndex: 1 })?.motion.kind).toBe("uv-motion");
+
+    let timelines: SceneTimeline[] = [createDefaultSceneTimeline([], { durationSeconds: 4 })];
+    const tlId = timelines[0]!.id;
+    const addedStart = addTimelineNodeMotionAction(timelines, tlId, snapshot, "door", "uv-start", 0.5, { durationSeconds: 1.5 });
+    expect(addedStart).not.toBeNull();
+    timelines = addedStart!.timelines;
+    const addedStop = addTimelineNodeMotionAction(timelines, tlId, snapshot, "door", "uv-stop", 2.5);
+    expect(addedStop).not.toBeNull();
+    timelines = addedStop!.timelines;
+
+    expect(editor.dispatch({ type: "set-timelines", timelines }).ok).toBe(true);
+    expect(buildDataConfigProblems(editor.getSnapshot())).toEqual([]);
+    expect(getTimelineActions(getSceneTimelines(editor.getSnapshot())[0])).toEqual([
+      { id: addedStart!.actionId, kind: "node-motion", nodeId: "door", motionId: "uv-start", startTimeSeconds: 0.5, durationSeconds: 1.5 },
+      { id: addedStop!.actionId, kind: "node-motion", nodeId: "door", motionId: "uv-stop", startTimeSeconds: 2.5 }
+    ]);
+
+    // Undo / redo restores timeline UV actions cleanly
+    expect(editor.undo().ok).toBe(true);
+    expect(getSceneTimelines(editor.getSnapshot())).toEqual([]);
+    expect(editor.redo().ok).toBe(true);
+    expect(getTimelineActions(getSceneTimelines(editor.getSnapshot())[0])).toHaveLength(2);
+
+    // .ek3d round-trip preserves UV motion timeline actions
+    const exported = editor.exportProject();
+    expect(exported.ok).toBe(true);
+    const reopened = createEditor();
+    expect(reopened.importProject(exported.packageBytes!).ok).toBe(true);
+    expect(getSceneTimelines(reopened.getSnapshot())).toEqual(getSceneTimelines(editor.getSnapshot()));
+    expect(buildDataConfigProblems(reopened.getSnapshot())).toEqual([]);
+
+    // Removing the referenced UV motion surfaces config-timeline-action-missing
+    expect(reopened.dispatch({ type: "set-node-motions", nodeId: "door", motions: [] }).ok).toBe(true);
+    const problems = buildDataConfigProblems(reopened.getSnapshot());
+    expect(problems.filter((p) => p.code === "config-timeline-action-missing")).toHaveLength(2);
+
+    reopened.dispose();
+    editor.dispose();
+  });
+
+  it("plays, windows, stops/resumes, and deterministically scrubs preset and node-texture uv-motion timeline actions", async () => {
+    const editor = createEditor();
+    for (const [id, name] of [
+      ["pipe-preset", "Pipe Preset"],
+      ["pipe-window", "Pipe Window"],
+      ["belt-tex", "Belt Texture"],
+      ["window-tex", "Window Texture"],
+      ["idle-belt", "Idle Belt"]
+    ] as const) {
+      editor.dispatch({ type: "import-glb", objectId: id, name, asset: { id: `${id}-asset` } });
+    }
+
+    editor.dispatch({
+      type: "set-node-motions",
+      nodeId: "pipe-preset",
+      motions: [
+        {
+          id: "uv-preset-start",
+          kind: "uv-motion",
+          source: "preset",
+          preset: "arrows",
+          color: "#38bdf8",
+          opacity: 0.85,
+          axis: "u",
+          direction: "forward",
+          speed: 0.5,
+          repeatAlong: 4,
+          repeatAcross: 1,
+          action: "start"
+        },
+        {
+          id: "uv-preset-stop",
+          kind: "uv-motion",
+          source: "preset",
+          preset: "arrows",
+          color: "#38bdf8",
+          opacity: 0.85,
+          axis: "u",
+          direction: "forward",
+          speed: 0.5,
+          repeatAlong: 4,
+          repeatAcross: 1,
+          action: "stop"
+        }
+      ]
+    });
+    editor.dispatch({
+      type: "set-node-motion",
+      nodeId: "pipe-window",
+      motion: {
+        id: "uv-window-toggle",
+        kind: "uv-motion",
+        source: "preset",
+        preset: "water",
+        color: "#22c55e",
+        opacity: 0.8,
+        axis: "v",
+        direction: "reverse",
+        speed: 0.4,
+        repeatAlong: 4,
+        repeatAcross: 1,
+        action: "toggle"
+      }
+    });
+    editor.dispatch({
+      type: "set-node-motions",
+      nodeId: "belt-tex",
+      motions: [
+        {
+          id: "uv-tex-start",
+          kind: "uv-motion",
+          source: "texture",
+          preset: "water",
+          color: "#38bdf8",
+          opacity: 0.85,
+          textureSlot: "map",
+          axis: "u",
+          direction: "forward",
+          speed: 0.5,
+          repeatAlong: 2,
+          repeatAcross: 1,
+          action: "start"
+        },
+        {
+          id: "uv-tex-stop",
+          kind: "uv-motion",
+          source: "texture",
+          preset: "water",
+          color: "#38bdf8",
+          opacity: 0.85,
+          textureSlot: "map",
+          axis: "u",
+          direction: "forward",
+          speed: 0.5,
+          repeatAlong: 2,
+          repeatAcross: 1,
+          action: "stop"
+        }
+      ]
+    });
+    editor.dispatch({
+      type: "set-node-motion",
+      nodeId: "window-tex",
+      motion: {
+        id: "uv-tex-window",
+        kind: "uv-motion",
+        source: "texture",
+        preset: "water",
+        color: "#38bdf8",
+        opacity: 0.85,
+        textureSlot: "map",
+        axis: "v",
+        direction: "forward",
+        speed: 0.5,
+        repeatAlong: 1,
+        repeatAcross: 1,
+        action: "start"
+      }
+    });
+
+    expect(editor.dispatch({
+      type: "set-timelines",
+      timelines: [
+        {
+          id: "tl-uv",
+          name: "UV Sequence",
+          durationSeconds: 3,
+          tracks: [
+            {
+              id: "tr-belt-color",
+              kind: "property",
+              nodeId: "belt-tex",
+              property: "color",
+              keyframes: [
+                { id: "c0", timeSeconds: 0, value: "#0000ff" },
+                { id: "c1", timeSeconds: 2, value: "#ff0000" }
+              ]
+            }
+          ],
+          actions: [
+            { id: "a-preset-start", kind: "node-motion", nodeId: "pipe-preset", motionId: "uv-preset-start", startTimeSeconds: 0.5 },
+            { id: "a-preset-stop", kind: "node-motion", nodeId: "pipe-preset", motionId: "uv-preset-stop", startTimeSeconds: 2.0 },
+            { id: "a-window-toggle", kind: "node-motion", nodeId: "pipe-window", motionId: "uv-window-toggle", startTimeSeconds: 1.0, durationSeconds: 1.0 },
+            { id: "a-tex-start", kind: "node-motion", nodeId: "belt-tex", motionId: "uv-tex-start", startTimeSeconds: 0.5 },
+            { id: "a-tex-stop", kind: "node-motion", nodeId: "belt-tex", motionId: "uv-tex-stop", startTimeSeconds: 1.5 },
+            { id: "a-tex-resume", kind: "node-motion", nodeId: "belt-tex", motionId: "uv-tex-start", startTimeSeconds: 2.0 },
+            { id: "a-tex-window", kind: "node-motion", nodeId: "window-tex", motionId: "uv-tex-window", startTimeSeconds: 1.0, durationSeconds: 1.0 }
+          ]
+        },
+        {
+          id: "tl-continuous",
+          name: "Continuous UV",
+          durationSeconds: 2,
+          trigger: { kind: "scene-load" },
+          tracks: [],
+          actions: [
+            { id: "a-cont", kind: "node-motion", nodeId: "pipe-preset", motionId: "uv-preset-start", startTimeSeconds: 0.5 }
+          ]
+        }
+      ]
+    }).ok).toBe(true);
+
+    const sharedBeltTexture = new Texture();
+    sharedBeltTexture.wrapS = ClampToEdgeWrapping;
+    sharedBeltTexture.wrapT = ClampToEdgeWrapping;
+    const windowTexture = new Texture();
+    windowTexture.wrapS = ClampToEdgeWrapping;
+    windowTexture.wrapT = ClampToEdgeWrapping;
+
+    const pipePresetMesh = new Mesh(new BoxGeometry(2, 0.5, 0.5), new MeshStandardMaterial({ color: "#94a3b8" }));
+    const pipeWindowMesh = new Mesh(new BoxGeometry(2, 0.5, 0.5), new MeshStandardMaterial({ color: "#94a3b8" }));
+    const beltMat = new MeshStandardMaterial({ color: "#0000ff", map: sharedBeltTexture });
+    const idleBeltMat = new MeshStandardMaterial({ color: "#0000ff", map: sharedBeltTexture });
+    const windowMat = new MeshStandardMaterial({ color: "#ffffff", map: windowTexture });
+    const beltMesh = new Mesh(new BoxGeometry(3, 0.2, 1), beltMat);
+    const idleBeltMesh = new Mesh(new BoxGeometry(3, 0.2, 1), idleBeltMat);
+    const windowTexMesh = new Mesh(new BoxGeometry(3, 0.2, 1), windowMat);
+
+    const meshByUri: Record<string, Mesh> = {
+      "/pipe-preset-asset.glb": pipePresetMesh,
+      "/pipe-window-asset.glb": pipeWindowMesh,
+      "/belt-tex-asset.glb": beltMesh,
+      "/window-tex-asset.glb": windowTexMesh,
+      "/idle-belt-asset.glb": idleBeltMesh
+    };
+
+    const frames = new Map<number, FrameRequestCallback>();
+    let nextHandle = 1;
+    const runtime = editor.mountRuntime({
+      container: document.createElement("div"),
+      resolver: new AssetResolverBridge((asset) => ({ uri: `/${asset.id}.glb` })),
+      loader: {
+        load: async (asset) => {
+          const group = new Group();
+          group.add(meshByUri[asset.uri]!);
+          return group;
+        }
+      },
+      rendererFactory: (): RendererLike => ({
+        domElement: document.createElement("canvas"),
+        setSize() {},
+        render() {},
+        dispose() {}
+      }),
+      scheduleFrame: (cb) => {
+        const id = nextHandle++;
+        frames.set(id, cb);
+        return id;
+      },
+      cancelFrame: (id) => {
+        frames.delete(id);
+      }
+    });
+    const flushFrame = (timeMs: number) => {
+      const pending = [...frames.entries()];
+      frames.clear();
+      for (const [, cb] of pending) cb(timeMs);
+    };
+    const findUvOverlays = (nodeId: string) => {
+      const matches: Mesh[] = [];
+      runtime.scene.traverse((obj) => {
+        if (obj instanceof Mesh && obj.userData?.runtimeMotionEffect === "uv-motion" && obj.userData?.nodeId === nodeId) {
+          matches.push(obj);
+        }
+      });
+      return matches;
+    };
+
+    await runtime.project();
+
+    // t = 0.2s: before all UV actions -> no overlays, texture at base
+    expect(runtime.seekTimelinePreview?.("tl-uv", 0.2)).toBe(true);
+    expect(findUvOverlays("pipe-preset")).toHaveLength(0);
+    expect(findUvOverlays("pipe-window")).toHaveLength(0);
+    expect((beltMesh.material as MeshStandardMaterial).map).toBe(sharedBeltTexture);
+    expect(windowTexMesh.material).toBe(windowMat);
+
+    // t = 1.0s: pipe-preset running (elapsed 0.5s -> phase 0.25), pipe-window starting (phase 0), belt-tex scrolled & colored in parallel!
+    expect(runtime.seekTimelinePreview?.("tl-uv", 1.0)).toBe(true);
+    const presetAt1 = findUvOverlays("pipe-preset");
+    expect(presetAt1).toHaveLength(1);
+    expect((presetAt1[0]!.material as ShaderMaterial).uniforms.uPhase!.value).toBeCloseTo(0.25, 4);
+    expect((presetAt1[0]!.material as ShaderMaterial).uniforms.uFlowDir!.value).toBe(1);
+
+    const windowAt1 = findUvOverlays("pipe-window");
+    expect(windowAt1).toHaveLength(1);
+    expect((windowAt1[0]!.material as ShaderMaterial).uniforms.uPhase!.value).toBeCloseTo(0, 4);
+    expect((windowAt1[0]!.material as ShaderMaterial).uniforms.uFlowDir!.value).toBe(-1);
+
+    const beltMatAt1 = beltMesh.material as MeshStandardMaterial;
+    expect(beltMatAt1).not.toBe(beltMat);
+    expect(beltMatAt1.map).not.toBe(sharedBeltTexture);
+    expect(beltMatAt1.map!.wrapS).toBe(RepeatWrapping);
+    expect(beltMatAt1.map!.repeat.x).toBeCloseTo(2, 4);
+    expect(beltMatAt1.map!.offset.x).toBeCloseTo(0.75, 4);
+    const expectedMidColor = new Color("#0000ff").lerp(new Color("#ff0000"), 0.5).getHexString();
+    expect(beltMatAt1.color.getHexString()).toBe(expectedMidColor);
+    // Sibling sharing the same Texture is completely untouched!
+    expect(idleBeltMesh.material).toBe(idleBeltMat);
+    expect(sharedBeltTexture.offset.x).toBeCloseTo(0, 5);
+    expect(sharedBeltTexture.wrapS).toBe(ClampToEdgeWrapping);
+
+    // t = 1.5s: pipe-preset phase 0.5, pipe-window phase wrap(-0.2) = 0.8, belt-tex paused at phase 0.5, window-tex at 0.75
+    expect(runtime.seekTimelinePreview?.("tl-uv", 1.5)).toBe(true);
+    expect((findUvOverlays("pipe-preset")[0]!.material as ShaderMaterial).uniforms.uPhase!.value).toBeCloseTo(0.5, 4);
+    expect((findUvOverlays("pipe-window")[0]!.material as ShaderMaterial).uniforms.uPhase!.value).toBeCloseTo(0.8, 4);
+    expect((beltMesh.material as MeshStandardMaterial).map!.offset.x).toBeCloseTo(0.5, 4);
+    expect((windowTexMesh.material as MeshStandardMaterial).map!.offset.y).toBeCloseTo(0.75, 4);
+
+    // t = 1.8s: belt-tex remains frozen in place at offset 0.5 while stopped
+    expect(runtime.seekTimelinePreview?.("tl-uv", 1.8)).toBe(true);
+    expect((beltMesh.material as MeshStandardMaterial).map!.offset.x).toBeCloseTo(0.5, 4);
+
+    // t = 2.5s: pipe-preset stopped (hidden), pipe-window outside [1,2] (hidden), window-tex outside [1,2] (restored), belt-tex resumed (+0.25 -> phase 0.75 -> offset 0.25)
+    expect(runtime.seekTimelinePreview?.("tl-uv", 2.5)).toBe(true);
+    expect(findUvOverlays("pipe-preset")).toHaveLength(0);
+    expect(findUvOverlays("pipe-window")).toHaveLength(0);
+    expect(windowTexMesh.material).toBe(windowMat);
+    expect(windowTexture.offset.y).toBeCloseTo(0, 5);
+    expect((beltMesh.material as MeshStandardMaterial).map!.offset.x).toBeCloseTo(0.25, 4);
+
+    // Scrub backwards to t = 1.0s -> deterministic phases restored identically!
+    expect(runtime.seekTimelinePreview?.("tl-uv", 1.0)).toBe(true);
+    expect((findUvOverlays("pipe-preset")[0]!.material as ShaderMaterial).uniforms.uPhase!.value).toBeCloseTo(0.25, 4);
+    expect((findUvOverlays("pipe-window")[0]!.material as ShaderMaterial).uniforms.uPhase!.value).toBeCloseTo(0, 4);
+    expect((beltMesh.material as MeshStandardMaterial).map!.offset.x).toBeCloseTo(0.75, 4);
+    expect((windowTexMesh.material as MeshStandardMaterial).map!.offset.y).toBeCloseTo(0, 4);
+
+    // Stop preview restores exact edit state & original materials/textures
+    runtime.stopTimelinePreview?.();
+    expect(runtime.scene.getObjectByName("runtime-uv-motion-effects")).toBeUndefined();
+    expect(beltMesh.material).toBe(beltMat);
+    expect(windowTexMesh.material).toBe(windowMat);
+    expect(sharedBeltTexture.offset.x).toBeCloseTo(0, 5);
+    expect(sharedBeltTexture.repeat.x).toBeCloseTo(1, 5);
+    expect(windowTexture.offset.y).toBeCloseTo(0, 5);
+
+    // Presentation mode: indefinite UV timeline keeps flowing continuously past timeline duration (2s)
+    runtime.setPresentationMode?.(true);
+    flushFrame(0);
+    flushFrame(1500); // t=1.5s -> elapsed 1.0s -> phase 0.5
+    const presAt15 = findUvOverlays("pipe-preset");
+    expect(presAt15).toHaveLength(1);
+    expect((presAt15[0]!.material as ShaderMaterial).uniforms.uPhase!.value).toBeCloseTo(0.5, 3);
+
+    flushFrame(2500); // t=2.5s (past duration=2.0s) -> elapsed 2.0s -> phase wraps back to 0, then at 2.8s -> 0.15
+    flushFrame(2800);
+    expect((findUvOverlays("pipe-preset")[0]!.material as ShaderMaterial).uniforms.uPhase!.value).toBeCloseTo(0.15, 3);
+
+    runtime.setPresentationMode?.(false);
+    expect(runtime.scene.getObjectByName("runtime-uv-motion-effects")).toBeUndefined();
+    expect(beltMesh.material).toBe(beltMat);
+    editor.dispose();
+  });
+
+  it("supports multi-slot parallel UV timelines, presentation channel handoff, and live flow-speed/flow-color overrides", async () => {
+    const manifest = createGlbImportManifest({
+      gltf: {
+        parser: {
+          json: {
+            nodes: [{ name: "DualPipe", mesh: 0 }],
+            meshes: [
+              {
+                name: "DualPipeMesh",
+                primitives: [
+                  { attributes: { POSITION: 0, TEXCOORD_0: 1 }, material: 0 },
+                  { attributes: { POSITION: 0, TEXCOORD_0: 1 }, material: 1 }
+                ]
+              }
+            ],
+            materials: [{ name: "ColdSlot" }, { name: "HotSlot" }]
+          }
+        }
+      }
+    });
+
+    const editor = createEditor();
+    expect(editor.dispatch({
+      type: "import-glb",
+      objectId: "pipe",
+      name: "Pipe",
+      asset: { id: "pipe-asset", metadata: attachGlbImportManifestMetadata(undefined, manifest) },
+      expandImportedTargets: true
+    }).ok).toBe(true);
+
+    const slots = getNodeAvailableMaterialSlots(editor.getSnapshot(), "pipe");
+    expect(slots.map((slot) => slot.label)).toEqual(["ColdSlot", "HotSlot"]);
+    const coldSlotKey = slots[0]!.slotKey;
+    const hotSlotKey = slots[1]!.slotKey;
+
+    editor.dispatch({
+      type: "set-node-motions",
+      nodeId: "pipe",
+      motions: [
+        {
+          id: "uv-cold",
+          kind: "uv-motion",
+          source: "preset",
+          preset: "arrows",
+          materialSlotKey: coldSlotKey,
+          color: "#38bdf8",
+          opacity: 0.85,
+          axis: "u",
+          direction: "forward",
+          speed: 0.5,
+          repeatAlong: 4,
+          repeatAcross: 1,
+          action: "start"
+        },
+        {
+          id: "uv-hot",
+          kind: "uv-motion",
+          source: "texture",
+          preset: "water",
+          materialSlotKey: hotSlotKey,
+          textureSlot: "map",
+          color: "#38bdf8",
+          opacity: 0.85,
+          axis: "u",
+          direction: "forward",
+          speed: 0.4,
+          repeatAlong: 1,
+          repeatAcross: 1,
+          action: "start"
+        },
+        {
+          id: "uv-cold-alt",
+          kind: "uv-motion",
+          source: "preset",
+          preset: "stripes",
+          materialSlotKey: coldSlotKey,
+          color: "#f97316",
+          opacity: 0.9,
+          axis: "u",
+          direction: "forward",
+          speed: 1.0,
+          repeatAlong: 4,
+          repeatAcross: 1,
+          action: "start"
+        },
+        {
+          id: "uv-all",
+          kind: "uv-motion",
+          source: "preset",
+          preset: "water",
+          color: "#a855f7",
+          opacity: 0.85,
+          axis: "u",
+          direction: "forward",
+          speed: 0.5,
+          repeatAlong: 4,
+          repeatAcross: 1,
+          action: "start"
+        },
+        {
+          id: "uv-cold-stop",
+          kind: "uv-motion",
+          source: "preset",
+          preset: "arrows",
+          materialSlotKey: coldSlotKey,
+          color: "#38bdf8",
+          opacity: 0.85,
+          axis: "u",
+          direction: "forward",
+          speed: 0.5,
+          repeatAlong: 4,
+          repeatAcross: 1,
+          action: "stop"
+        }
+      ]
+    });
+
+    expect(editor.dispatch({
+      type: "set-timelines",
+      timelines: [
+        {
+          id: "tl-parallel",
+          name: "Parallel Slots",
+          durationSeconds: 3,
+          tracks: [],
+          actions: [
+            { id: "a-cold", kind: "node-motion", nodeId: "pipe", motionId: "uv-cold", startTimeSeconds: 0 },
+            { id: "a-hot", kind: "node-motion", nodeId: "pipe", motionId: "uv-hot", startTimeSeconds: 0 },
+            { id: "a-all", kind: "node-motion", nodeId: "pipe", motionId: "uv-all", startTimeSeconds: 2 }
+          ]
+        },
+        {
+          id: "tl-cold",
+          name: "Cold Flow",
+          durationSeconds: 3,
+          tracks: [],
+          actions: [{ id: "ac-1", kind: "node-motion", nodeId: "pipe", motionId: "uv-cold", startTimeSeconds: 0 }]
+        },
+        {
+          id: "tl-hot",
+          name: "Hot Flow",
+          durationSeconds: 3,
+          tracks: [],
+          actions: [{ id: "ah-1", kind: "node-motion", nodeId: "pipe", motionId: "uv-hot", startTimeSeconds: 0 }]
+        },
+        {
+          id: "tl-cold-alt",
+          name: "Cold Alt",
+          durationSeconds: 3,
+          tracks: [],
+          actions: [{ id: "aca-1", kind: "node-motion", nodeId: "pipe", motionId: "uv-cold-alt", startTimeSeconds: 0 }]
+        }
+      ]
+    }).ok).toBe(true);
+
+    const hotTexture = new Texture();
+    hotTexture.wrapS = ClampToEdgeWrapping;
+    hotTexture.wrapT = ClampToEdgeWrapping;
+    const coldMat = new MeshStandardMaterial({ name: "ColdSlot", color: "#94a3b8" });
+    const hotMat = new MeshStandardMaterial({ name: "HotSlot", color: "#cbd5e1", map: hotTexture });
+    const dualGeom = new BoxGeometry(2, 1, 1);
+    dualGeom.clearGroups();
+    dualGeom.addGroup(0, 18, 0);
+    dualGeom.addGroup(18, 18, 1);
+    const dualMesh = new Mesh(dualGeom, [coldMat, hotMat]);
+    dualMesh.name = "DualPipe";
+
+    const frames = new Map<number, FrameRequestCallback>();
+    let nextHandle = 1;
+    const runtime = editor.mountRuntime({
+      container: document.createElement("div"),
+      resolver: new AssetResolverBridge((asset) => ({ uri: `/${asset.id}.glb` })),
+      loader: {
+        load: async () => {
+          const group = new Group();
+          group.add(dualMesh);
+          return group;
+        }
+      },
+      rendererFactory: (): RendererLike => ({
+        domElement: document.createElement("canvas"),
+        setSize() {},
+        render() {},
+        dispose() {}
+      }),
+      scheduleFrame: (cb) => {
+        const id = nextHandle++;
+        frames.set(id, cb);
+        return id;
+      },
+      cancelFrame: (id) => {
+        frames.delete(id);
+      }
+    });
+    const flushFrame = (timeMs: number) => {
+      const pending = [...frames.entries()];
+      frames.clear();
+      for (const [, cb] of pending) cb(timeMs);
+    };
+    const findPipeOverlays = () => {
+      const matches: Mesh[] = [];
+      runtime.scene.traverse((obj) => {
+        if (obj instanceof Mesh && obj.userData?.runtimeMotionEffect === "uv-motion" && obj.userData?.nodeId === "pipe") {
+          matches.push(obj);
+        }
+      });
+      return matches;
+    };
+    const readOverlayShader = (overlay: Mesh): ShaderMaterial => {
+      if (Array.isArray(overlay.material)) {
+        return overlay.material.find((mat): mat is ShaderMaterial => mat instanceof ShaderMaterial)!;
+      }
+      return overlay.material as ShaderMaterial;
+    };
+
+    await runtime.project();
+
+    // 1. Same timeline: ColdSlot preset + HotSlot texture run in parallel at t=1.0, then whole-node takes over at t=2.5!
+    expect(runtime.seekTimelinePreview?.("tl-parallel", 1.0)).toBe(true);
+    const overlaysAt1 = findPipeOverlays();
+    expect(overlaysAt1).toHaveLength(1);
+    expect(overlaysAt1[0]!.userData.materialSlotKey).toBe(coldSlotKey);
+    expect(readOverlayShader(overlaysAt1[0]!).uniforms.uPhase!.value).toBeCloseTo(0.5, 4);
+    const dualMatsAt1 = dualMesh.material as MeshStandardMaterial[];
+    expect(dualMatsAt1[1]!.map).not.toBe(hotTexture);
+    expect(dualMatsAt1[1]!.map!.offset.x).toBeCloseTo(0.6, 4); // wrap(0 - 0.4)
+
+    expect(runtime.seekTimelinePreview?.("tl-parallel", 2.5)).toBe(true);
+    const overlaysAt25 = findPipeOverlays();
+    expect(overlaysAt25).toHaveLength(1);
+    expect(overlaysAt25[0]!.userData.materialSlotKey).toBeUndefined();
+    expect((readOverlayShader(overlaysAt25[0]!).uniforms.uColor!.value as Color).getHexString()).toBe("a855f7");
+    expect(readOverlayShader(overlaysAt25[0]!).uniforms.uPhase!.value).toBeCloseTo(0.25, 4);
+    expect(dualMesh.material).toEqual([coldMat, hotMat]);
+
+    // Paused timeline preview updates immediately when real-time flow-color override arrives!
+    expect(runtime.seekTimelinePreview?.("tl-cold", 0.5)).toBe(true);
+    expect((readOverlayShader(findPipeOverlays()[0]!).uniforms.uColor!.value as Color).getHexString()).toBe("38bdf8");
+    runtime.setDataMotionMappings?.([
+      { nodeId: "pipe", property: "flow-color", flowMotionIndex: 0, value: null, colorValue: "#ef4444" }
+    ]);
+    expect((readOverlayShader(findPipeOverlays()[0]!).uniforms.uColor!.value as Color).getHexString()).toBe("ef4444");
+    runtime.setDataMotionMappings?.([]);
+    expect((readOverlayShader(findPipeOverlays()[0]!).uniforms.uColor!.value as Color).getHexString()).toBe("38bdf8");
+
+    runtime.stopTimelinePreview?.();
+    expect(findPipeOverlays()).toHaveLength(0);
+    expect(dualMesh.material).toEqual([coldMat, hotMat]);
+
+    // 2. Presentation mode: two timelines run ColdSlot and HotSlot in parallel, then hand off overlapping scopes cleanly!
+    runtime.setPresentationMode?.(true);
+    expect(runtime.triggerPresentationTimeline?.("tl-cold")).toBe(true);
+    expect(runtime.triggerPresentationTimeline?.("tl-hot")).toBe(true);
+    flushFrame(0);
+    flushFrame(500); // t=0.5s: ColdSlot phase 0.25, HotSlot offset wrap(-0.2) = 0.8
+    expect(findPipeOverlays()).toHaveLength(1);
+    expect(readOverlayShader(findPipeOverlays()[0]!).uniforms.uPhase!.value).toBeCloseTo(0.25, 3);
+    expect((dualMesh.material as MeshStandardMaterial[])[1]!.map!.offset.x).toBeCloseTo(0.8, 3);
+
+    // Live flow-speed & flow-color real-time mappings override running timeline UV motion!
+    runtime.setDataMotionMappings?.([
+      { nodeId: "pipe", property: "flow-speed", flowMotionIndex: 0, value: 2.0 },
+      { nodeId: "pipe", property: "flow-color", flowMotionIndex: 0, value: null, colorValue: "#ef4444" },
+      // flow-color on texture-mode HotSlot (index 1) must be ignored while flow-speed applies!
+      { nodeId: "pipe", property: "flow-color", flowMotionIndex: 1, value: null, colorValue: "#ef4444" }
+    ]);
+    // Color updates immediately on ColdSlot overlay, while HotSlot material base color remains untouched!
+    expect((readOverlayShader(findPipeOverlays()[0]!).uniforms.uColor!.value as Color).getHexString()).toBe("ef4444");
+    expect((dualMesh.material as MeshStandardMaterial[])[1]!.color.getHexString()).toBe("cbd5e1");
+
+    flushFrame(750); // +0.25s at speed 2.0 => phase 0.25 + 0.50 = 0.75
+    expect(readOverlayShader(findPipeOverlays()[0]!).uniforms.uPhase!.value).toBeCloseTo(0.75, 3);
+    expect(readOverlayShader(findPipeOverlays()[0]!).uniforms.uFlowDir!.value).toBe(1);
+
+    // Zero flow-speed holds current phase in place without hiding overlay!
+    runtime.setDataMotionMappings?.([
+      { nodeId: "pipe", property: "flow-speed", flowMotionIndex: 0, value: 0 },
+      { nodeId: "pipe", property: "flow-color", flowMotionIndex: 0, value: null, colorValue: "#ef4444" }
+    ]);
+    flushFrame(1250); // +0.5s at speed 0 => still phase 0.75, visible, flowDir still 1
+    expect(findPipeOverlays()).toHaveLength(1);
+    expect(readOverlayShader(findPipeOverlays()[0]!).uniforms.uPhase!.value).toBeCloseTo(0.75, 3);
+    expect(readOverlayShader(findPipeOverlays()[0]!).uniforms.uFlowDir!.value).toBe(1);
+
+    // Negative flow-speed reverses smoothly from current phase and flips uFlowDir to -1!
+    runtime.setDataMotionMappings?.([
+      { nodeId: "pipe", property: "flow-speed", flowMotionIndex: 0, value: -1.0 }
+    ]);
+    expect((readOverlayShader(findPipeOverlays()[0]!).uniforms.uColor!.value as Color).getHexString()).toBe("38bdf8");
+    flushFrame(1500); // +0.25s at speed -1.0 => phase 0.75 - 0.25 = 0.50, uFlowDir = -1
+    expect(readOverlayShader(findPipeOverlays()[0]!).uniforms.uPhase!.value).toBeCloseTo(0.5, 3);
+    expect(readOverlayShader(findPipeOverlays()[0]!).uniforms.uFlowDir!.value).toBe(-1);
+
+    // Clearing mappings restores base speed & direction
+    runtime.setDataMotionMappings?.([]);
+    expect(readOverlayShader(findPipeOverlays()[0]!).uniforms.uFlowDir!.value).toBe(1);
+
+    // Triggering tl-cold-alt takes over ColdSlot from tl-cold while tl-hot keeps running in parallel!
+    expect(runtime.triggerPresentationTimeline?.("tl-cold-alt")).toBe(true);
+    flushFrame(1500);
+    flushFrame(1750);
+    const altOverlays = findPipeOverlays();
+    expect(altOverlays).toHaveLength(1);
+    expect((readOverlayShader(altOverlays[0]!).uniforms.uColor!.value as Color).getHexString()).toBe("f97316");
+    expect((dualMesh.material as MeshStandardMaterial[])[1]!.map).not.toBe(hotTexture);
+
+    // Standalone presentation 'stop' trigger on ColdSlot yields tl-cold-alt while tl-hot STILL keeps running!
+    expect(runtime.triggerPresentationNode?.("pipe", "uv-cold-stop")).toBe(true);
+    flushFrame(2000);
+    expect(findPipeOverlays()).toHaveLength(0);
+    expect((dualMesh.material as MeshStandardMaterial[])[1]!.map).not.toBe(hotTexture);
+
+    // Standalone whole-node UV trigger yields tl-hot as well!
+    expect(runtime.triggerPresentationNode?.("pipe", "uv-all")).toBe(true);
+    flushFrame(2000);
+    flushFrame(2500);
+    const wholeOverlays = findPipeOverlays();
+    expect(wholeOverlays).toHaveLength(1);
+    expect(wholeOverlays[0]!.userData.materialSlotKey).toBeUndefined();
+    expect((readOverlayShader(wholeOverlays[0]!).uniforms.uColor!.value as Color).getHexString()).toBe("a855f7");
+    expect(dualMesh.material).toEqual([coldMat, hotMat]);
+
+    runtime.setPresentationMode?.(false);
+    expect(runtime.scene.getObjectByName("runtime-uv-motion-effects")).toBeUndefined();
+    expect(dualMesh.material).toEqual([coldMat, hotMat]);
+    editor.dispose();
+  });
+
+  it("handles single-slot yield isolation, back-to-back window toggle, explicitEnd overrides, cross-source texture handoff, and post-end data colors", async () => {
+    const manifest = createGlbImportManifest({
+      gltf: {
+        parser: {
+          json: {
+            nodes: [{ name: "DualPipe", mesh: 0 }],
+            meshes: [
+              {
+                name: "DualPipeMesh",
+                primitives: [
+                  { attributes: { POSITION: 0, TEXCOORD_0: 1 }, material: 0 },
+                  { attributes: { POSITION: 0, TEXCOORD_0: 1 }, material: 1 }
+                ]
+              }
+            ],
+            materials: [{ name: "ColdSlot" }, { name: "HotSlot" }]
+          }
+        }
+      }
+    });
+
+    const editor = createEditor();
+    expect(editor.dispatch({
+      type: "import-glb",
+      objectId: "pipe",
+      name: "Pipe",
+      asset: { id: "pipe-asset", metadata: attachGlbImportManifestMetadata(undefined, manifest) },
+      expandImportedTargets: true
+    }).ok).toBe(true);
+
+    const slots = getNodeAvailableMaterialSlots(editor.getSnapshot(), "pipe");
+    const coldSlotKey = slots[0]!.slotKey;
+    const hotSlotKey = slots[1]!.slotKey;
+
+    editor.dispatch({
+      type: "set-node-motions",
+      nodeId: "pipe",
+      motions: [
+        {
+          id: "uv-all",
+          kind: "uv-motion",
+          source: "preset",
+          preset: "water",
+          color: "#a855f7",
+          opacity: 0.85,
+          axis: "u",
+          direction: "forward",
+          speed: 0.5,
+          repeatAlong: 4,
+          repeatAcross: 1,
+          action: "start"
+        },
+        {
+          id: "uv-cold",
+          kind: "uv-motion",
+          source: "preset",
+          preset: "arrows",
+          materialSlotKey: coldSlotKey,
+          color: "#38bdf8",
+          opacity: 0.85,
+          axis: "u",
+          direction: "forward",
+          speed: 0.5,
+          repeatAlong: 4,
+          repeatAcross: 1,
+          action: "start"
+        },
+        {
+          id: "uv-hot-tex",
+          kind: "uv-motion",
+          source: "texture",
+          preset: "water",
+          materialSlotKey: hotSlotKey,
+          textureSlot: "map",
+          color: "#38bdf8",
+          opacity: 0.85,
+          axis: "u",
+          direction: "forward",
+          speed: 0.5,
+          repeatAlong: 1,
+          repeatAcross: 1,
+          action: "start"
+        },
+        {
+          id: "uv-hot-toggle",
+          kind: "uv-motion",
+          source: "texture",
+          preset: "water",
+          materialSlotKey: hotSlotKey,
+          textureSlot: "map",
+          color: "#38bdf8",
+          opacity: 0.85,
+          axis: "u",
+          direction: "forward",
+          speed: 0.5,
+          repeatAlong: 1,
+          repeatAcross: 1,
+          action: "toggle"
+        },
+        {
+          id: "uv-hot-stop",
+          kind: "uv-motion",
+          source: "texture",
+          preset: "water",
+          materialSlotKey: hotSlotKey,
+          textureSlot: "map",
+          color: "#38bdf8",
+          opacity: 0.85,
+          axis: "u",
+          direction: "forward",
+          speed: 0.5,
+          repeatAlong: 1,
+          repeatAcross: 1,
+          action: "stop"
+        },
+        {
+          id: "uv-cold-toggle",
+          kind: "uv-motion",
+          source: "preset",
+          preset: "arrows",
+          materialSlotKey: coldSlotKey,
+          color: "#22c55e",
+          opacity: 0.85,
+          axis: "u",
+          direction: "forward",
+          speed: 0.5,
+          repeatAlong: 4,
+          repeatAcross: 1,
+          action: "toggle"
+        }
+      ]
+    });
+
+    expect(editor.dispatch({
+      type: "set-timelines",
+      timelines: [
+        // 1. Back-to-back window [0, 1] + toggle at t=1.0
+        {
+          id: "tl-back-to-back",
+          name: "Back-to-back Toggle",
+          durationSeconds: 2,
+          tracks: [],
+          actions: [
+            { id: "b1", kind: "node-motion", nodeId: "pipe", motionId: "uv-cold", startTimeSeconds: 0, durationSeconds: 1 },
+            { id: "b2", kind: "node-motion", nodeId: "pipe", motionId: "uv-cold-toggle", startTimeSeconds: 1 }
+          ]
+        },
+        // 2. Windowed start [0, 1] extended by indefinite same-motion start at t=0.5
+        {
+          id: "tl-extend",
+          name: "Extend Window",
+          durationSeconds: 1.5,
+          tracks: [],
+          actions: [
+            { id: "e1", kind: "node-motion", nodeId: "pipe", motionId: "uv-cold", startTimeSeconds: 0, durationSeconds: 1 },
+            { id: "e2", kind: "node-motion", nodeId: "pipe", motionId: "uv-cold", startTimeSeconds: 0.5 }
+          ]
+        },
+        // 3. Whole-node UV at t=0 + HotSlot texture UV at t=0.5 (single-slot ColdSlot claim must NOT kill HotSlot!)
+        {
+          id: "tl-whole-and-hot",
+          name: "Whole and Hot",
+          durationSeconds: 2,
+          tracks: [],
+          actions: [
+            { id: "wh-all", kind: "node-motion", nodeId: "pipe", motionId: "uv-all", startTimeSeconds: 0 },
+            { id: "wh-hot", kind: "node-motion", nodeId: "pipe", motionId: "uv-hot-tex", startTimeSeconds: 0.5 }
+          ]
+        },
+        // 4. HotSlot texture timeline for standalone stop/toggle/handoff tests
+        {
+          id: "tl-hot-only",
+          name: "Hot Only",
+          durationSeconds: 1,
+          tracks: [],
+          actions: [
+            { id: "ho-1", kind: "node-motion", nodeId: "pipe", motionId: "uv-hot-tex", startTimeSeconds: 0 }
+          ]
+        },
+        // 5. Second HotSlot texture timeline to test cross-timeline texture phase handoff
+        {
+          id: "tl-hot-handoff",
+          name: "Hot Handoff",
+          durationSeconds: 2,
+          tracks: [],
+          actions: [
+            { id: "hh-1", kind: "node-motion", nodeId: "pipe", motionId: "uv-hot-tex", startTimeSeconds: 0 }
+          ]
+        }
+      ]
+    }).ok).toBe(true);
+
+    const hotTexture = new Texture();
+    hotTexture.wrapS = ClampToEdgeWrapping;
+    hotTexture.wrapT = ClampToEdgeWrapping;
+    const coldMat = new MeshStandardMaterial({ name: "ColdSlot", color: "#94a3b8" });
+    const hotMat = new MeshStandardMaterial({ name: "HotSlot", color: "#cbd5e1", map: hotTexture });
+    const dualGeom = new BoxGeometry(2, 1, 1);
+    dualGeom.clearGroups();
+    dualGeom.addGroup(0, 18, 0);
+    dualGeom.addGroup(18, 18, 1);
+    const dualMesh = new Mesh(dualGeom, [coldMat, hotMat]);
+    dualMesh.name = "DualPipe";
+
+    const frames = new Map<number, FrameRequestCallback>();
+    let nextHandle = 1;
+    const runtime = editor.mountRuntime({
+      container: document.createElement("div"),
+      resolver: new AssetResolverBridge((asset) => ({ uri: `/${asset.id}.glb` })),
+      loader: {
+        load: async () => {
+          const group = new Group();
+          group.add(dualMesh);
+          return group;
+        }
+      },
+      rendererFactory: (): RendererLike => ({
+        domElement: document.createElement("canvas"),
+        setSize() {},
+        render() {},
+        dispose() {}
+      }),
+      scheduleFrame: (cb) => {
+        const id = nextHandle++;
+        frames.set(id, cb);
+        return id;
+      },
+      cancelFrame: (id) => {
+        frames.delete(id);
+      }
+    });
+    const flushFrame = (timeMs: number) => {
+      const pending = [...frames.entries()];
+      frames.clear();
+      for (const [, cb] of pending) cb(timeMs);
+    };
+    const findPipeOverlays = () => {
+      const matches: Mesh[] = [];
+      runtime.scene.traverse((obj) => {
+        if (obj instanceof Mesh && obj.userData?.runtimeMotionEffect === "uv-motion" && obj.userData?.nodeId === "pipe") {
+          matches.push(obj);
+        }
+      });
+      return matches;
+    };
+    const readOverlayShader = (overlay: Mesh): ShaderMaterial => (
+      Array.isArray(overlay.material)
+        ? overlay.material.find((mat): mat is ShaderMaterial => mat instanceof ShaderMaterial)!
+        : overlay.material as ShaderMaterial
+    );
+
+    await runtime.project();
+
+    // 1. Back-to-back window [0, 1] + toggle at t=1.0 -> toggle turns ON at t=1.5 (phase 0.25, color #22c55e)
+    expect(runtime.seekTimelinePreview?.("tl-back-to-back", 1.5)).toBe(true);
+    const b2bOverlays = findPipeOverlays();
+    expect(b2bOverlays).toHaveLength(1);
+    expect((readOverlayShader(b2bOverlays[0]!).uniforms.uColor!.value as Color).getHexString()).toBe("22c55e");
+    expect(readOverlayShader(b2bOverlays[0]!).uniforms.uPhase!.value).toBeCloseTo(0.25, 4);
+    runtime.stopTimelinePreview?.();
+
+    // 2. Extending windowed start with indefinite same-motion start flows continuously past durationSeconds
+    runtime.setPresentationMode?.(true);
+    expect(runtime.triggerPresentationTimeline?.("tl-extend")).toBe(true);
+    flushFrame(0);
+    flushFrame(2000); // t=2.0s (past duration=1.5s) -> elapsed 2.0s * 0.5 = 1.0 -> wrap 0, then at 2.4s -> 0.2
+    flushFrame(2400);
+    expect(findPipeOverlays()).toHaveLength(1);
+    expect(readOverlayShader(findPipeOverlays()[0]!).uniforms.uPhase!.value).toBeCloseTo(0.2, 3);
+    runtime.setPresentationMode?.(false);
+
+    // 3. Single-slot ColdSlot claim against tl-whole-and-hot yields whole-node WITHOUT killing sibling HotSlot!
+    runtime.setPresentationMode?.(true);
+    expect(runtime.triggerPresentationTimeline?.("tl-whole-and-hot")).toBe(true);
+    flushFrame(0);
+    // Standalone ColdSlot claims uv-motion:coldSlot at t=0.25 -> yields whole-node action, leaves HotSlot scheduled at t=0.5 intact!
+    expect(runtime.triggerPresentationNode?.("pipe", "uv-cold")).toBe(true);
+    flushFrame(0);
+    flushFrame(1000); // t=1.0s: ColdSlot standalone active AND tl-whole-and-hot's HotSlot texture active (elapsed 0.5s -> offset 0.75)!
+    expect(findPipeOverlays()).toHaveLength(1);
+    expect(findPipeOverlays()[0]!.userData.materialSlotKey).toBe(coldSlotKey);
+    expect((dualMesh.material as MeshStandardMaterial[])[1]!.map).not.toBe(hotTexture);
+    expect((dualMesh.material as MeshStandardMaterial[])[1]!.map!.offset.x).toBeCloseTo(0.75, 3);
+    runtime.setPresentationMode?.(false);
+
+    // 4. Standalone stop freezes timeline texture in place; cross-timeline & post-end setDataColors preserve phase!
+    runtime.setPresentationMode?.(true);
+    expect(runtime.triggerPresentationTimeline?.("tl-hot-only")).toBe(true);
+    flushFrame(0);
+    flushFrame(1400); // t=1.4s (post-end of 1s timeline!) -> phase 0.7 -> offset 0.3
+    expect((dualMesh.material as MeshStandardMaterial[])[1]!.map!.offset.x).toBeCloseTo(0.3, 3);
+
+    // setDataColors mid post-end playback must NOT snap phase back to t=1.0s!
+    runtime.setDataColors?.([{ objectNodeId: "pipe", color: "#ef4444" }]);
+    expect((dualMesh.material as MeshStandardMaterial[])[1]!.map!.offset.x).toBeCloseTo(0.3, 3);
+    runtime.setDataColors?.([]);
+
+    // Triggering tl-hot-handoff continues smoothly from live phase 0.7 (not snapping to 0)!
+    expect(runtime.triggerPresentationTimeline?.("tl-hot-handoff")).toBe(true);
+    flushFrame(1400);
+    flushFrame(1600); // +0.2s * 0.5 = +0.1 -> phase 0.8 -> offset 0.2!
+    expect((dualMesh.material as MeshStandardMaterial[])[1]!.map!.offset.x).toBeCloseTo(0.2, 3);
+
+    // Standalone 'stop' freezes timeline texture in place at offset 0.2 instead of snapping to 0!
+    expect(runtime.triggerPresentationNode?.("pipe", "uv-hot-stop")).toBe(true);
+    flushFrame(2200);
+    expect((dualMesh.material as MeshStandardMaterial[])[1]!.map!.offset.x).toBeCloseTo(0.2, 3);
+
+    // Restarting tl-hot-only continues smoothly from frozen standalone phase 0.2 -> phase 0.8 + 0.1 = 0.9 -> offset 0.1!
+    expect(runtime.triggerPresentationTimeline?.("tl-hot-only")).toBe(true);
+    flushFrame(2200);
+    flushFrame(2400);
+    expect((dualMesh.material as MeshStandardMaterial[])[1]!.map!.offset.x).toBeCloseTo(0.1, 3);
+
+    // Standalone 'toggle' on running timeline toggles it OFF in place at offset 0.1!
+    expect(runtime.triggerPresentationNode?.("pipe", "uv-hot-toggle")).toBe(true);
+    flushFrame(3000);
+    expect((dualMesh.material as MeshStandardMaterial[])[1]!.map!.offset.x).toBeCloseTo(0.1, 3);
+
+    runtime.setPresentationMode?.(false);
+    expect(dualMesh.material).toEqual([coldMat, hotMat]);
+    expect(hotTexture.offset.x).toBeCloseTo(0, 5);
     editor.dispose();
   });
 });

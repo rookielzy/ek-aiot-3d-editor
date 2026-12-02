@@ -1,9 +1,12 @@
 import { act, fireEvent, waitFor, within } from "@testing-library/react";
-import { BoxGeometry, Color, Group, Mesh, MeshStandardMaterial } from "three";
+import { BoxGeometry, ClampToEdgeWrapping, Color, Group, Mesh, MeshStandardMaterial, ShaderMaterial, Texture } from "three";
 import { expect } from "vitest";
 import {
   AssetResolverBridge,
+  attachGlbImportManifestMetadata,
   createEditor,
+  createGlbImportManifest,
+  getNodeAvailableMaterialSlots,
   getSceneTimelines,
   getTimelineActions,
   type Editor,
@@ -555,5 +558,383 @@ export async function verifyWorkbenchTimelineActionSequencing(
     view.unmount();
     host.remove();
     editor.dispose();
+  }
+}
+
+export async function verifyWorkbenchTimelineUvMotion(
+  locale: SupportedLocale,
+  mountWorkbench: (props: {
+    editor: Editor;
+    resolver: AssetResolverBridge;
+    loader: GltfLoaderAdapter;
+    rendererFactory(container: HTMLElement): RendererLike;
+    defaultLocale: SupportedLocale;
+  }, host: HTMLElement) => { unmount(): void },
+  selectOption: (trigger: HTMLElement, value: string) => void | Promise<void>
+) {
+  window.localStorage?.removeItem?.("ek-aiot.workbench.locale");
+  const manifest = createGlbImportManifest({
+    gltf: {
+      parser: {
+        json: {
+          nodes: [{ name: "DualPipe", mesh: 0 }],
+          meshes: [
+            {
+              name: "DualPipeMesh",
+              primitives: [
+                { attributes: { POSITION: 0, TEXCOORD_0: 1 }, material: 0 },
+                { attributes: { POSITION: 0, TEXCOORD_0: 1 }, material: 1 }
+              ]
+            }
+          ],
+          materials: [{ name: "ColdSlot" }, { name: "HotSlot" }]
+        }
+      }
+    }
+  });
+
+  const editor = createEditor();
+  editor.dispatch({
+    type: "import-glb",
+    objectId: "pipe",
+    name: "Pipe",
+    asset: {
+      id: "pipe-asset",
+      source: { bytes: new Uint8Array([1, 2, 3, 4]) },
+      metadata: attachGlbImportManifestMetadata(undefined, manifest)
+    },
+    expandImportedTargets: true
+  });
+  editor.dispatch({
+    type: "import-glb",
+    objectId: "belt",
+    name: "Belt",
+    asset: { id: "belt-asset", source: { bytes: new Uint8Array([5, 6, 7, 8]) } }
+  });
+
+  const slots = getNodeAvailableMaterialSlots(editor.getSnapshot(), "pipe");
+  const coldSlotKey = slots[0]!.slotKey;
+  const hotSlotKey = slots[1]!.slotKey;
+
+  editor.dispatch({
+    type: "set-node-motions",
+    nodeId: "pipe",
+    motions: [
+      {
+        id: "uv-cold",
+        kind: "uv-motion",
+        source: "preset",
+        preset: "arrows",
+        materialSlotKey: coldSlotKey,
+        color: "#38bdf8",
+        opacity: 0.85,
+        axis: "u",
+        direction: "forward",
+        speed: 0.5,
+        repeatAlong: 4,
+        repeatAcross: 1,
+        action: "start"
+      },
+      {
+        id: "uv-hot",
+        kind: "uv-motion",
+        source: "preset",
+        preset: "stripes",
+        materialSlotKey: hotSlotKey,
+        color: "#f97316",
+        opacity: 0.85,
+        axis: "u",
+        direction: "forward",
+        speed: 0.4,
+        repeatAlong: 4,
+        repeatAcross: 1,
+        action: "start"
+      },
+      {
+        id: "uv-cold-stop",
+        kind: "uv-motion",
+        source: "preset",
+        preset: "arrows",
+        materialSlotKey: coldSlotKey,
+        color: "#38bdf8",
+        opacity: 0.85,
+        axis: "u",
+        direction: "forward",
+        speed: 0.5,
+        repeatAlong: 4,
+        repeatAcross: 1,
+        action: "stop"
+      }
+    ]
+  });
+  editor.dispatch({
+    type: "set-node-motion",
+    nodeId: "belt",
+    motion: {
+      id: "uv-belt",
+      kind: "uv-motion",
+      source: "texture",
+      preset: "water",
+      textureSlot: "map",
+      color: "#38bdf8",
+      opacity: 0.85,
+      axis: "u",
+      direction: "forward",
+      speed: 0.5,
+      repeatAlong: 1,
+      repeatAcross: 1,
+      action: "start"
+    }
+  });
+
+  const createSceneFixture = () => {
+    const beltTex = new Texture();
+    beltTex.wrapS = ClampToEdgeWrapping;
+    beltTex.wrapT = ClampToEdgeWrapping;
+    const coldMat = new MeshStandardMaterial({ name: "ColdSlot", color: "#94a3b8" });
+    const hotMat = new MeshStandardMaterial({ name: "HotSlot", color: "#cbd5e1" });
+    const beltMat = new MeshStandardMaterial({ color: "#64748b", map: beltTex });
+    const pipeGeom = new BoxGeometry(2, 0.6, 0.6);
+    pipeGeom.clearGroups();
+    pipeGeom.addGroup(0, 18, 0);
+    pipeGeom.addGroup(18, 18, 1);
+    const pipeMesh = new Mesh(pipeGeom, [coldMat, hotMat]);
+    pipeMesh.name = "DualPipe";
+    const beltMesh = new Mesh(new BoxGeometry(3, 0.2, 1), beltMat);
+    beltMesh.name = "BeltMesh";
+    let loadIndex = 0;
+    const loader: GltfLoaderAdapter = {
+      load: async () => {
+        const group = new Group();
+        const isPipe = loadIndex % 2 === 0;
+        loadIndex += 1;
+        group.add(isPipe ? pipeMesh : beltMesh);
+        return group;
+      }
+    };
+    return {
+      beltTex,
+      beltMat,
+      beltMesh,
+      loader,
+      dispose: () => {
+        beltTex.dispose();
+        coldMat.dispose();
+        hotMat.dispose();
+        beltMat.dispose();
+        pipeGeom.dispose();
+        beltMesh.geometry.dispose();
+      }
+    };
+  };
+
+  const createFakeRenderer = (container: HTMLElement): RendererLike => {
+    container.getBoundingClientRect = () => new DOMRect(0, 0, 240, 240);
+    const canvas = container.ownerDocument.createElement("canvas");
+    canvas.setPointerCapture = () => {};
+    canvas.releasePointerCapture = () => {};
+    return {
+      domElement: canvas,
+      setSize() {},
+      render() {},
+      dispose() {}
+    };
+  };
+
+  const labels = locale === "en"
+    ? {
+      toggleTimeline: "Timeline",
+      panel: "Timeline",
+      createTimeline: "Create timeline",
+      actionMotion: "Action motion",
+      addMotionAction: "Add motion action",
+      actionDuration: "Action duration (s)",
+      playhead: "Playhead",
+      stopPreview: "Stop preview",
+      enterPresentation: "Presentation mode",
+      exitPresentation: "Exit presentation",
+      playTimeline: "Play: Timeline 1",
+      coldTitle: "UV motion (ColdSlot)",
+      hotTitle: "UV motion (HotSlot)",
+      coldStopTitle: "UV motion (ColdSlot · Stop flow)",
+      beltTitle: "UV motion"
+    }
+    : {
+      toggleTimeline: "时间轴",
+      panel: "时间轴",
+      createTimeline: "新建时间轴",
+      actionMotion: "动作动效",
+      addMotionAction: "添加动效动作",
+      actionDuration: "动作时长 (秒)",
+      playhead: "播放头",
+      stopPreview: "停止预览",
+      enterPresentation: "展示模式",
+      exitPresentation: "退出展示",
+      playTimeline: "播放：Timeline 1",
+      coldTitle: "UV 动效 (ColdSlot)",
+      hotTitle: "UV 动效 (HotSlot)",
+      coldStopTitle: "UV 动效 (ColdSlot · 停止)",
+      beltTitle: "UV 动效"
+    };
+
+  const findSlotOverlay = (targetEditor: Editor, slotKey: string): Mesh | null => {
+    let found: Mesh | null = null;
+    targetEditor.getRuntime()?.scene.traverse((obj) => {
+      if (obj instanceof Mesh && obj.userData?.runtimeMotionEffect === "uv-motion" && obj.userData?.materialSlotKey === slotKey) {
+        found = obj;
+      }
+    });
+    return found;
+  };
+  const readOverlayShader = (overlay: Mesh): ShaderMaterial => (
+    Array.isArray(overlay.material)
+      ? overlay.material.find((mat): mat is ShaderMaterial => mat instanceof ShaderMaterial)!
+      : overlay.material as ShaderMaterial
+  );
+
+  const fixture = createSceneFixture();
+  const host = document.createElement("div");
+  document.body.append(host);
+  const view = mountWorkbench({
+    editor,
+    resolver: new AssetResolverBridge((asset) => ({ uri: `/${asset.id}.glb` })),
+    loader: fixture.loader,
+    rendererFactory: createFakeRenderer,
+    defaultLocale: locale
+  }, host);
+
+  try {
+    await waitFor(() => expect(editor.getRuntime()?.getNodeTarget("pipe")).toBeTruthy());
+    await waitFor(() => expect(editor.getRuntime()?.getNodeTarget("belt")).toBeTruthy());
+
+    const ui = within(host);
+    fireEvent.click(ui.getByRole("button", { name: labels.toggleTimeline, exact: true }));
+    const panelEl = await ui.findByRole("region", { name: labels.panel, exact: true });
+    const timeline = within(panelEl);
+
+    fireEvent.click(timeline.getByRole("button", { name: labels.createTimeline, exact: true }));
+    await waitFor(() => expect(getSceneTimelines(editor.getSnapshot())).toHaveLength(1));
+
+    const motionSelect = () => timeline.getByRole<HTMLElement>("combobox", { name: labels.actionMotion, exact: true });
+    const addMotionBtn = () => timeline.getByRole<HTMLButtonElement>("button", { name: labels.addMotionAction, exact: true });
+    const playhead = () => timeline.getByRole<HTMLInputElement>("slider", { name: labels.playhead, exact: true });
+
+    // Schedule ColdSlot & HotSlot UV motions at t=0
+    await selectOption(motionSelect(), "pipe\0id:uv-cold");
+    fireEvent.click(addMotionBtn());
+    await waitFor(() => expect(getTimelineActions(getSceneTimelines(editor.getSnapshot())[0])).toHaveLength(1));
+    expect(timeline.getAllByText(labels.coldTitle).length).toBeGreaterThan(0);
+
+    await selectOption(motionSelect(), "pipe\0id:uv-hot");
+    fireEvent.click(addMotionBtn());
+    await waitFor(() => expect(getTimelineActions(getSceneTimelines(editor.getSnapshot())[0])).toHaveLength(2));
+    expect(timeline.getAllByText(labels.hotTitle).length).toBeGreaterThan(0);
+
+    // Scrub to t=1 and schedule Belt texture UV motion with explicit duration = 1s
+    fireEvent.input(playhead(), { target: { value: "1" } });
+    fireEvent.change(playhead(), { target: { value: "1" } });
+    await selectOption(motionSelect(), "belt\0id:uv-belt");
+    fireEvent.click(addMotionBtn());
+    await waitFor(() => expect(getTimelineActions(getSceneTimelines(editor.getSnapshot())[0])).toHaveLength(3));
+    expect(timeline.getAllByText(labels.beltTitle).length).toBeGreaterThan(0);
+
+    const durationInput = timeline.getByRole<HTMLInputElement>("spinbutton", { name: labels.actionDuration, exact: true });
+    fireEvent.input(durationInput, { target: { value: "1" } });
+    fireEvent.keyDown(durationInput, { key: "Enter" });
+    await waitFor(() => expect(getTimelineActions(getSceneTimelines(editor.getSnapshot())[0])[2]!.durationSeconds).toBe(1));
+
+    // Undo / redo duration edit cleanly
+    act(() => { editor.undo(); });
+    await waitFor(() => expect(getTimelineActions(getSceneTimelines(editor.getSnapshot())[0])[2]!.durationSeconds).toBeUndefined());
+    act(() => { editor.redo(); });
+    await waitFor(() => expect(getTimelineActions(getSceneTimelines(editor.getSnapshot())[0])[2]!.durationSeconds).toBe(1));
+
+    // Scrub to t=2 and schedule ColdSlot Stop action
+    fireEvent.input(playhead(), { target: { value: "2" } });
+    fireEvent.change(playhead(), { target: { value: "2" } });
+    await selectOption(motionSelect(), "pipe\0id:uv-cold-stop");
+    fireEvent.click(addMotionBtn());
+    await waitFor(() => expect(getTimelineActions(getSceneTimelines(editor.getSnapshot())[0])).toHaveLength(4));
+    expect(timeline.getAllByText(labels.coldStopTitle).length).toBeGreaterThan(0);
+
+    await waitFor(() => expect(editor.getRuntime()?.getNodeTarget("pipe")).toBeTruthy());
+
+    // Scrub to t=1.5: ColdSlot (phase 0.75) + HotSlot (phase 0.60) + Belt texture (offset 0.75) all active!
+    fireEvent.input(playhead(), { target: { value: "1.5" } });
+    fireEvent.change(playhead(), { target: { value: "1.5" } });
+    await waitFor(() => expect(findSlotOverlay(editor, coldSlotKey)).not.toBeNull());
+    expect(readOverlayShader(findSlotOverlay(editor, coldSlotKey)!).uniforms.uPhase!.value).toBeCloseTo(0.75, 3);
+    expect(readOverlayShader(findSlotOverlay(editor, hotSlotKey)!).uniforms.uPhase!.value).toBeCloseTo(0.6, 3);
+    expect((fixture.beltMesh.material as MeshStandardMaterial).map!.offset.x).toBeCloseTo(0.75, 3);
+
+    // Scrub to t=2.5: ColdSlot stopped (hidden), HotSlot still flowing, Belt outside [1,2] restored to base material!
+    fireEvent.input(playhead(), { target: { value: "2.5" } });
+    fireEvent.change(playhead(), { target: { value: "2.5" } });
+    await waitFor(() => expect(findSlotOverlay(editor, coldSlotKey)).toBeNull());
+    expect(findSlotOverlay(editor, hotSlotKey)).not.toBeNull();
+    expect(fixture.beltMesh.material).toBe(fixture.beltMat);
+    expect(fixture.beltTex.offset.x).toBeCloseTo(0, 5);
+
+    // Scrub backward to t=1.5 -> exact deterministic phases restored!
+    fireEvent.input(playhead(), { target: { value: "1.5" } });
+    fireEvent.change(playhead(), { target: { value: "1.5" } });
+    await waitFor(() => expect(findSlotOverlay(editor, coldSlotKey)).not.toBeNull());
+    expect(readOverlayShader(findSlotOverlay(editor, coldSlotKey)!).uniforms.uPhase!.value).toBeCloseTo(0.75, 3);
+    expect((fixture.beltMesh.material as MeshStandardMaterial).map!.offset.x).toBeCloseTo(0.75, 3);
+
+    // Stop preview restores clean edit state
+    fireEvent.click(timeline.getByRole("button", { name: labels.stopPreview, exact: true }));
+    await waitFor(() => expect(editor.getRuntime()?.getTimelinePreviewState?.()).toBeNull());
+    expect(findSlotOverlay(editor, coldSlotKey)).toBeNull();
+    expect(findSlotOverlay(editor, hotSlotKey)).toBeNull();
+    expect(fixture.beltMesh.material).toBe(fixture.beltMat);
+
+    // Export .ek3d, reopen in fresh workbench, enter Presentation Mode, trigger timeline, apply live flow-color override, and exit!
+    const exported = editor.exportProject();
+    expect(exported.ok).toBe(true);
+    const reopened = createEditor();
+    expect(reopened.importProject(exported.packageBytes!).ok).toBe(true);
+    expect(getTimelineActions(getSceneTimelines(reopened.getSnapshot())[0])).toHaveLength(4);
+
+    const reopenedFixture = createSceneFixture();
+    const reopenedHost = document.createElement("div");
+    document.body.append(reopenedHost);
+    const reopenedView = mountWorkbench({
+      editor: reopened,
+      resolver: new AssetResolverBridge((asset) => ({ uri: `/${asset.id}.glb` })),
+      loader: reopenedFixture.loader,
+      rendererFactory: createFakeRenderer,
+      defaultLocale: locale
+    }, reopenedHost);
+    try {
+      await waitFor(() => expect(reopened.getRuntime()?.getNodeTarget("pipe")).toBeTruthy());
+      const reopenedUi = within(reopenedHost);
+      fireEvent.click(reopenedUi.getByRole("button", { name: labels.enterPresentation, exact: true }));
+      const playTimelineBtn = await reopenedUi.findByRole("button", { name: labels.playTimeline, exact: true });
+      fireEvent.click(playTimelineBtn);
+      await waitFor(() => expect(findSlotOverlay(reopened, coldSlotKey)).not.toBeNull());
+      expect(findSlotOverlay(reopened, hotSlotKey)).not.toBeNull();
+
+      // Live real-time mapping override updates running timeline overlay color in presentation mode
+      reopened.getRuntime()!.setDataMotionMappings?.([
+        { nodeId: "pipe", property: "flow-color", flowMotionIndex: 0, value: null, colorValue: "#ef4444" }
+      ]);
+      expect((readOverlayShader(findSlotOverlay(reopened, coldSlotKey)!).uniforms.uColor!.value as Color).getHexString()).toBe("ef4444");
+
+      fireEvent.click(reopenedUi.getByRole("button", { name: labels.exitPresentation, exact: true }));
+      await waitFor(() => expect(reopened.getRuntime()?.isPresentationMode?.()).toBe(false));
+      expect(findSlotOverlay(reopened, coldSlotKey)).toBeNull();
+      expect(reopenedFixture.beltMesh.material).toBe(reopenedFixture.beltMat);
+    } finally {
+      reopenedView.unmount();
+      reopenedHost.remove();
+      reopened.dispose();
+      reopenedFixture.dispose();
+    }
+  } finally {
+    view.unmount();
+    host.remove();
+    editor.dispose();
+    fixture.dispose();
   }
 }

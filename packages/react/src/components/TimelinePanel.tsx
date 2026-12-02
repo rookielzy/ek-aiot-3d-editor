@@ -20,6 +20,7 @@ import {
   removeTimelineAction,
   removeTimelineKeyframe,
   removeTimelineTrack,
+  resolveNodeUvMaterialSlot,
   resolveTimelineActionNaturalDurationSeconds,
   resolveTimelineCameraActionView,
   resolveTimelineNodeMotionAction,
@@ -39,7 +40,8 @@ import {
   type SceneSnapshot,
   type SceneTimeline,
   type TimelineAction,
-  type TimelineKeyframeProperty
+  type TimelineKeyframeProperty,
+  type TriggerableNodeMotion
 } from "@ek-aiot/3d-editor-core";
 import { InspectorNumberInput } from "./InspectorNumberInput";
 import { InspectorSelect } from "./InspectorSelect";
@@ -457,6 +459,27 @@ export function TimelinePanel({ editor, snapshot, runtime, i18n }: TimelinePanel
     return node ? (node.name || node.id) : t("reactWorkbench.timeline.track.missingNode", { nodeId });
   }
 
+  function formatMotionKindLabel(nodeId: string, motion: TriggerableNodeMotion): string {
+    const baseKindLabel = t(`inspector.option.motion.kind.${motion.kind}.label` as TimelineMessageKey);
+    if (motion.kind === "glb-clip" && motion.clipName) {
+      return `${baseKindLabel} (${motion.clipName})`;
+    }
+    if (motion.kind === "uv-motion") {
+      const details: string[] = [];
+      if (motion.materialSlotKey) {
+        const slot = resolveNodeUvMaterialSlot(snapshot, nodeId, motion.materialSlotKey);
+        details.push(slot?.label ?? motion.materialSlotKey);
+      }
+      if (motion.action === "stop") {
+        details.push(t("inspector.option.motion.uvAction.stop.label"));
+      } else if (motion.action === "toggle") {
+        details.push(t("inspector.option.motion.uvAction.toggle.label"));
+      }
+      return details.length > 0 ? `${baseKindLabel} (${details.join(" · ")})` : baseKindLabel;
+    }
+    return baseKindLabel;
+  }
+
   function describeAction(action: TimelineAction): { targetLabel: string; kindLabel: string; missing: boolean } {
     if (action.kind === "camera-transition") {
       const view = resolveTimelineCameraActionView(snapshot, action);
@@ -474,14 +497,9 @@ export function TimelinePanel({ editor, snapshot, runtime, i18n }: TimelinePanel
         missing: true
       };
     }
-    const kindKey = `inspector.option.motion.kind.${resolved.motion.kind}.label` as TimelineMessageKey;
-    const baseKindLabel = t(kindKey);
-    const clipSuffix = resolved.motion.kind === "glb-clip" && resolved.motion.clipName
-      ? ` (${resolved.motion.clipName})`
-      : "";
     return {
       targetLabel: nodeDisplayName(action.nodeId),
-      kindLabel: `${baseKindLabel}${clipSuffix}`,
+      kindLabel: formatMotionKindLabel(action.nodeId, resolved.motion),
       missing: false
     };
   }
@@ -654,16 +672,10 @@ export function TimelinePanel({ editor, snapshot, runtime, i18n }: TimelinePanel
             value={resolvedMotionKey}
             disabled={motionCandidates.length === 0}
             i18n={i18n}
-            options={motionCandidates.map((candidate) => {
-              const kindLabel = t(`inspector.option.motion.kind.${candidate.motionKind}.label` as TimelineMessageKey);
-              const clipSuffix = candidate.motion.kind === "glb-clip" && candidate.motion.clipName
-                ? ` (${candidate.motion.clipName})`
-                : "";
-              return {
-                value: candidate.key,
-                label: `${candidate.nodeName} · ${kindLabel}${clipSuffix}`
-              };
-            })}
+            options={motionCandidates.map((candidate) => ({
+              value: candidate.key,
+              label: `${candidate.nodeName} · ${formatMotionKindLabel(candidate.nodeId, candidate.motion)}`
+            }))}
             onCommit={(value) => {
               setDraftMotionKey(value);
               return true;
@@ -850,19 +862,19 @@ export function TimelinePanel({ editor, snapshot, runtime, i18n }: TimelinePanel
                   />
                 </label>
               </>
-            ) : activeAction.durationSeconds !== undefined ? (
+            ) : (
               <label className="ek-timeline__inline-field">
                 <span>{t("reactWorkbench.timeline.action.duration")}</span>
                 <InspectorNumberInput
                   key={`${activeAction.id}:duration`}
                   aria-label={t("reactWorkbench.timeline.action.duration")}
-                  value={activeAction.durationSeconds}
+                  value={activeAction.durationSeconds ?? ""}
                   min={0.1}
                   step={0.1}
                   onCommit={handleCommitActionDuration}
                 />
               </label>
-            ) : null}
+            )}
             <button type="button" className="ek-workbench__command-button" onClick={() => handleRemoveAction(activeAction.id)}>
               {t("reactWorkbench.timeline.action.delete")}
             </button>

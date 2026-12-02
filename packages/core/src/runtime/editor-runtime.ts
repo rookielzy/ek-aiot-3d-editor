@@ -26,6 +26,7 @@ import {
   isNodeMotionFollowTargetResolved,
   isTargetConstraintMotion,
   isUvMotion,
+  isUvMotionPropertyChannel,
   resolveGlbAnimationClip,
   resolveNodeMotionCameraView,
   resolveNodeMotionExplodeAction,
@@ -70,12 +71,14 @@ import {
   disposeTimelineSessionActions,
   resolveTimelinePlayback,
   stepActiveTimelineSession,
+  timelineChannelKey,
   yieldTimelineSessionCamera,
   yieldTimelineSessionChannels,
   type ActiveTimelineSession,
   type RuntimeTimelinePreviewState,
   type TimelineActionActivationClaim,
-  type TimelineRuntimeNodeBase
+  type TimelineRuntimeNodeBase,
+  type TimelineUvActionTrackEntry
 } from "./timeline-runtime";
 import {
   applyCameraTransitionFrame,
@@ -108,7 +111,12 @@ import { NodeMotionParticleController, type ActiveParticleTrack } from "./node-m
 import { computePathOrientationQuaternion } from "./node-motion-path";
 import { computeLocalScalePivot, computeScaleLocalOffset, rotateScaleLocalOffset } from "./node-motion-scale";
 import { NodeMotionScanLightController, type ActiveScanLightTrack } from "./node-motion-scan-light";
-import { NodeMotionUvController, type ActiveUvMotionTrack, type UvMotionTargetStatus } from "./node-motion-uv";
+import {
+  NodeMotionUvController,
+  normalizeUvMotionLiveOverrides,
+  type ActiveUvMotionTrack,
+  type UvMotionTargetStatus
+} from "./node-motion-uv";
 import { createMotionExplodePartUnresolvedProblem, createMotionGlbClipMissingProblem, createMotionUvUnsupportedProblem } from "./problems";
 import type { AuthoredCameraView, AuthoredCameraViewInput } from "../cameras/types";
 import type { GltfLoaderAdapter } from "./gltf-loader-adapter";
@@ -382,6 +390,7 @@ export class ThreeEditorRuntime implements EditorRuntime {
   #timelinePreview: ActiveTimelineSession | null = null;
   #timelinePreviewSnapshot: RuntimeTimelinePreviewState | null = null;
   #timelinePreviewMaterials: NodeMotionMaterialController;
+  #timelinePreviewUvMotions: NodeMotionUvController;
   #timelinePreviewSubscribers = new Set<RuntimeProjectionSubscriber>();
   #presentationTimelines = new Map<string, ActiveTimelineSession>();
   #previewCameraBase: RuntimeCameraBrowseState | null = null;
@@ -570,6 +579,7 @@ export class ThreeEditorRuntime implements EditorRuntime {
     this.#dataColors = new DataColorProjector({ objects: this.projector.objects });
     this.#previewMaterials = new NodeMotionMaterialController(this.projector.objects);
     this.#timelinePreviewMaterials = new NodeMotionMaterialController(this.projector.objects);
+    this.#timelinePreviewUvMotions = new NodeMotionUvController(this.scene, this.projector.objects, this.#timelinePreviewMaterials);
     this.#previewGlbClips = new NodeMotionGlbClipController(this.projector.objects);
     this.#previewScanLights = new NodeMotionScanLightController(this.scene, this.projector.objects);
     this.#previewFlowIndicators = new NodeMotionFlowIndicatorController(this.scene, this.projector.objects);
@@ -649,6 +659,7 @@ export class ThreeEditorRuntime implements EditorRuntime {
     // Restore transient motion materials before DataColorProjector inspects or
     // replaces authored materials, then re-attach non-conflicting motion tracks.
     this.#previewUvMotions.suspendTextureTracks();
+    this.#timelinePreviewUvMotions.suspendTextureTracks();
     this.#presentationUvMotions.suspendTextureTracks();
     this.#previewMaterials.restoreAll();
     this.#timelinePreviewMaterials.restoreAll();
@@ -659,6 +670,7 @@ export class ThreeEditorRuntime implements EditorRuntime {
     const capabilities = this.#dataColors.set(assignments);
     this.#resyncMotionMaterialTracks();
     this.#previewUvMotions.rebindTextureTracks(this.#projectedSnapshot);
+    this.#timelinePreviewUvMotions.rebindTextureTracks(this.#projectedSnapshot);
     this.#presentationUvMotions.rebindTextureTracks(this.#projectedSnapshot);
     this.invalidateRender();
     return capabilities;
@@ -736,7 +748,27 @@ export class ThreeEditorRuntime implements EditorRuntime {
           flowUpdated = true;
         }
       }
-    } else if (!this.#timelinePreview) {
+      for (const session of this.#presentationTimelines.values()) {
+        if (this.#syncTimelineSessionFlowOverrides(session, this.#presentationFlowIndicators, this.#presentationUvMotions)) {
+          flowUpdated = true;
+        }
+      }
+    } else if (this.#timelinePreview) {
+      if (this.#timelinePreview.playing) {
+        flowUpdated = this.#syncTimelineSessionFlowOverrides(
+          this.#timelinePreview,
+          this.#previewFlowIndicators,
+          this.#timelinePreviewUvMotions
+        );
+      } else {
+        applyTimelineSnapshotAtTime(
+          this.#timelinePreview.timeline,
+          this.#timelinePreview.timeSeconds,
+          this.#timelinePreviewApplyOptions(this.#timelinePreview)
+        );
+        flowUpdated = true;
+      }
+    } else {
       flowUpdated = this.#syncEditFlowDataTracks(editFlowTargetKeys);
     }
     if (!this.#presentationMode && next.size === 0) {
@@ -817,6 +849,28 @@ export class ThreeEditorRuntime implements EditorRuntime {
     } else if (flowUpdated) {
       this.invalidateRender();
     }
+  }
+
+  #syncTimelineSessionFlowOverrides(
+    session: ActiveTimelineSession,
+    flowIndicators: NodeMotionFlowIndicatorController,
+    uvMotions: NodeMotionUvController
+  ): boolean {
+    let updated = false;
+    for (const track of session.actionFlowTracks.values()) {
+      const override = this.#flowDataOverrides.get(`${track.nodeId}\0${track.motionIndex}`);
+      flowIndicators.updateOverrides(track, {
+        speed: override?.speed ?? null,
+        color: override?.color ?? null
+      });
+      updated = true;
+    }
+    for (const entry of session.actionUvTracks.values()) {
+      const override = this.#flowDataOverrides.get(`${entry.nodeId}\0${entry.motionIndex}`);
+      uvMotions.updateOverrides(entry.track, normalizeUvMotionLiveOverrides(override));
+      updated = true;
+    }
+    return updated;
   }
 
   #yieldOrEvictPresentationTracks(
@@ -1209,7 +1263,11 @@ export class ThreeEditorRuntime implements EditorRuntime {
         applyTimelineSnapshotAtTime(
           session.timeline,
           session.timeSeconds,
-          this.#presentationTimelineApplyOptions(session)
+          {
+            ...this.#presentationTimelineApplyOptions(session),
+            continuousTimeSeconds: session.timeSeconds + session.postEndElapsedSeconds,
+            isPlaybackStep: true
+          }
         );
       }
     }
@@ -1871,6 +1929,7 @@ export class ThreeEditorRuntime implements EditorRuntime {
     this.#previewGlbClips.restoreAll();
     this.#previewScanLights.restoreAll();
     this.#previewFlowIndicators.restoreAll();
+    this.#timelinePreviewUvMotions.restoreAll();
     this.#previewUvMotions.restoreAll();
     this.#previewParticles.restoreAll();
     for (const base of session.nodeBases.values()) {
@@ -1946,7 +2005,19 @@ export class ThreeEditorRuntime implements EditorRuntime {
         }
       }
     }
+    const activatingSession = this.#presentationTimelines.get(timelineId);
     for (const [nodeId, channels] of claim.channelsByNode) {
+      if (activatingSession) {
+        for (const channel of channels) {
+          if (!isUvMotionPropertyChannel(channel)) continue;
+          const entryKey = timelineChannelKey(nodeId, channel);
+          if (activatingSession.uvEntryPhases.has(entryKey)) continue;
+          const liveUv = this.#findLivePresentationTextureUvForChannel(nodeId, channel, timelineId);
+          if (liveUv) {
+            activatingSession.uvEntryPhases.set(entryKey, liveUv);
+          }
+        }
+      }
       this.#yieldOrEvictPresentationTracks(nodeId, channels);
       this.#yieldPresentationTimelines(nodeId, channels, timelineId);
     }
@@ -1978,6 +2049,7 @@ export class ThreeEditorRuntime implements EditorRuntime {
       glbClips: isPreview ? this.#previewGlbClips : this.#presentationGlbClips,
       scanLights: isPreview ? this.#previewScanLights : this.#presentationScanLights,
       flowIndicators: isPreview ? this.#previewFlowIndicators : this.#presentationFlowIndicators,
+      uvMotions: isPreview ? this.#timelinePreviewUvMotions : this.#presentationUvMotions,
       particles: isPreview ? this.#previewParticles : this.#presentationParticles,
       camera: this.camera,
       controls: this.#controls,
@@ -2010,6 +2082,43 @@ export class ThreeEditorRuntime implements EditorRuntime {
     return this.#buildTimelineApplyOptions(session, "presentation");
   }
 
+  #findLivePresentationTextureUvForChannel(
+    nodeId: string,
+    channel: NodeMotionPropertyChannel,
+    excludeTimelineId?: string
+  ): { phase: number; motion: UvMotion } | null {
+    const exactStandalone = this.#presentationTracks.get(`${nodeId}\0${channel}`);
+    if (exactStandalone?.uvTrack?.source === "texture") {
+      return { phase: exactStandalone.uvTrack.phase, motion: exactStandalone.uvTrack.motion };
+    }
+    const overlappingStandalone: ActiveUvMotionTrack[] = [];
+    for (const track of this.#presentationTracks.values()) {
+      if (track.nodeId === nodeId && track.uvTrack?.source === "texture" && doChannelListsOverlap(track.channels, [channel])) {
+        overlappingStandalone.push(track.uvTrack);
+      }
+    }
+    if (overlappingStandalone.length === 1) {
+      return { phase: overlappingStandalone[0]!.phase, motion: overlappingStandalone[0]!.motion };
+    }
+    const overlappingTimeline: ActiveUvMotionTrack[] = [];
+    for (const [otherId, session] of this.#presentationTimelines) {
+      if (otherId === excludeTimelineId) continue;
+      for (const entry of session.actionUvTracks.values()) {
+        if (entry.nodeId !== nodeId || entry.track.source !== "texture") continue;
+        if (entry.channel === channel) {
+          return { phase: entry.track.phase, motion: entry.track.motion };
+        }
+        if (doNodeMotionPropertyChannelsOverlap(entry.channel, channel)) {
+          overlappingTimeline.push(entry.track);
+        }
+      }
+    }
+    if (overlappingTimeline.length === 1) {
+      return { phase: overlappingTimeline[0]!.phase, motion: overlappingTimeline[0]!.motion };
+    }
+    return null;
+  }
+
   #yieldPresentationTimelines(
     nodeId: string,
     claimedChannels: readonly NodeMotionPropertyChannel[],
@@ -2021,6 +2130,7 @@ export class ThreeEditorRuntime implements EditorRuntime {
       glbClips: this.#presentationGlbClips,
       scanLights: this.#presentationScanLights,
       flowIndicators: this.#presentationFlowIndicators,
+      uvMotions: this.#presentationUvMotions,
       particles: this.#presentationParticles,
       resolveNodeObject: (id: string) => this.getNodeTarget(id),
       resolveGlbClip: (id: string, motion: GlbClipMotion) => this.#resolveRuntimeGlbClip(id, motion)
@@ -2336,14 +2446,56 @@ export class ThreeEditorRuntime implements EditorRuntime {
       this.#presentationUvMotions.disposeTrack(track.uvTrack);
       this.#presentationTracks.delete(key);
     };
+    const overlappingTimelineEntries: TimelineUvActionTrackEntry[] = [];
+    for (const session of this.#presentationTimelines.values()) {
+      for (const entry of session.actionUvTracks.values()) {
+        if (entry.nodeId === nodeId && doNodeMotionPropertyChannelsOverlap(entry.channel, channel)) {
+          overlappingTimelineEntries.push(entry);
+        }
+      }
+    }
+    const exactTimelineEntry = overlappingTimelineEntries.find((entry) => entry.channel === channel) ?? null;
+    const parkPausedTimelineTextureTrack = (entry: TimelineUvActionTrackEntry): void => {
+      if (entry.track.source !== "texture") return;
+      const parkedKey = `${nodeId}\0${entry.channel}`;
+      if (this.#presentationTracks.has(parkedKey)) return;
+      const base = this.#getOrCreatePresentationNodeBase(nodeId, object);
+      const parked = createRuntimeMotionTrack(
+        nodeId,
+        entry.motionIndex,
+        base,
+        entry.track.motion,
+        {
+          materials: this.#presentationMaterials,
+          uvMotions: this.#presentationUvMotions,
+          uvInitialPhase: entry.track.phase,
+          uvSnapshot: this.#projectedSnapshot,
+          objects: this.projector.objects,
+          isChannelHandoff: false,
+          node,
+          flowOverrides: this.#flowDataOverrides.get(`${nodeId}\0${entry.motionIndex}`)
+        }
+      );
+      if (parked?.uvTrack) {
+        this.#presentationUvMotions.setTrackPaused(parked.uvTrack, true);
+        parked.active = false;
+        this.#presentationTracks.set(parkedKey, parked);
+      }
+    };
 
     if (action === "stop") {
-      let changed = false;
+      const timelineTextureSnapshots = overlappingTimelineEntries
+        .filter((entry) => entry.track.source === "texture")
+        .map((entry) => ({ ...entry, track: { ...entry.track } }));
+      let changed = this.#yieldPresentationTimelines(nodeId, [channel]);
       for (const [overlapKey, overlapTrack] of overlappingEntries) {
         if (!setPaused(overlapTrack, true)) {
           disposeTrackEntry(overlapKey, overlapTrack);
           changed = true;
         }
+      }
+      for (const snapshotEntry of timelineTextureSnapshots) {
+        parkPausedTimelineTextureTrack(snapshotEntry);
       }
       if (changed) {
         this.invalidateRender();
@@ -2364,7 +2516,21 @@ export class ThreeEditorRuntime implements EditorRuntime {
       }
     }
 
+    if (action === "toggle" && !existing?.uvTrack && exactTimelineEntry && !exactTimelineEntry.paused) {
+      const snapshotEntry: TimelineUvActionTrackEntry = {
+        ...exactTimelineEntry,
+        track: { ...exactTimelineEntry.track }
+      };
+      this.#yieldPresentationTimelines(nodeId, [channel]);
+      parkPausedTimelineTextureTrack(snapshotEntry);
+      this.invalidateRender();
+      return true;
+    }
+
     if (action === "start" && existing?.uvTrack && existing.motionIndex === motionIndex) {
+      if (this.#yieldPresentationTimelines(nodeId, [channel])) {
+        this.invalidateRender();
+      }
       if (this.#presentationUvMotions.isTrackPaused(existing.uvTrack)) {
         setPaused(existing, false);
       }
@@ -2373,13 +2539,16 @@ export class ThreeEditorRuntime implements EditorRuntime {
 
     let initialPhase = 0;
     const handoffSource = existing?.uvTrack
-      ?? (overlappingEntries.length === 1 ? overlappingEntries[0]![1].uvTrack : null);
+      ?? (overlappingEntries.length === 1 ? overlappingEntries[0]![1].uvTrack : null)
+      ?? exactTimelineEntry?.track
+      ?? (overlappingTimelineEntries.length === 1 ? overlappingTimelineEntries[0]!.track : null);
     if (handoffSource) {
       initialPhase = this.#presentationUvMotions.getHandoffPhase(handoffSource, motion);
     }
     for (const [overlapKey, overlapTrack] of overlappingEntries) {
       disposeTrackEntry(overlapKey, overlapTrack);
     }
+    this.#yieldPresentationTimelines(nodeId, [channel]);
 
     const base = this.#getOrCreatePresentationNodeBase(nodeId, object);
     const nextTrack = createRuntimeMotionTrack(
@@ -3277,6 +3446,7 @@ export class ThreeEditorRuntime implements EditorRuntime {
     this.#restorePresentationMotions();
     this.#previewScanLights.dispose();
     this.#previewFlowIndicators.dispose();
+    this.#timelinePreviewUvMotions.dispose();
     this.#previewUvMotions.dispose();
     this.#previewParticles.dispose();
     this.#presentationScanLights.dispose();

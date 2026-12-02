@@ -8,11 +8,16 @@ import Input from "./ui/Input.vue";
 import { useInspectorDraft } from "../composables/use-inspector-draft";
 
 const props = defineProps<{
-  value: number;
+  value: number | string;
   onCommit(value: string): boolean;
 }>();
 const emit = defineEmits<{ cancel: [] }>();
 const { draft, edit, commit, keydown, compositionStart, compositionEnd } = useInspectorDraft(
-  () => String(props.value), (next) => props.onCommit(next), () => emit("cancel")
+  () => String(props.value),
+  (next) => {
+    if (String(props.value).trim() === "" && next.trim() === "") { emit("cancel"); return true; }
+    return props.onCommit(next);
+  },
+  () => emit("cancel")
 );
 </script>

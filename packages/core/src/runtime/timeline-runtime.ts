@@ -8,22 +8,29 @@ import {
 } from "three";
 import type { AuthoredCameraView } from "../cameras/types";
 import {
+  doNodeMotionPropertyChannelsOverlap,
   evaluateBoundedMotionFrame,
   evaluatePathMotionSample,
+  evaluateUvMotionPhaseDelta,
+  getNodeMotionPropertyChannel,
   getNodeMotionPropertyChannels,
   isTargetConstraintMotion,
+  isUvMotionPropertyChannel,
   resolveNodeMotionExplodeAction,
   resolveNodeMotionParticleAction,
   resolveNodeMotionPlayback,
+  resolveNodeMotionUvAction,
   resolvePathMotionDurationSeconds,
   supportsNodeMotionPlayback,
+  wrapUvMotionPhase,
   type ExplodeMotion,
   type GlbClipMotion,
   type NodeMotionAxis,
   type NodeMotionEasing,
   type NodeMotionPlayback,
   type NodeMotionPropertyChannel,
-  type TriggerableNodeMotion
+  type TriggerableNodeMotion,
+  type UvMotion
 } from "../snapshot/node-motion";
 import {
   evaluateTimelineAtTime,
@@ -74,6 +81,12 @@ import {
   NodeMotionScanLightController,
   type ActiveScanLightTrack
 } from "./node-motion-scan-light";
+import {
+  canUvMotionHandoffPhase,
+  NodeMotionUvController,
+  normalizeUvMotionLiveOverrides,
+  type ActiveUvMotionTrack
+} from "./node-motion-uv";
 import type { ThreeObjectMap } from "./three-object-map";
 import type { ViewportCameraControls } from "./viewport-controls";
 
@@ -126,6 +139,16 @@ interface TimelineChannelEntryState {
   materialOpacity?: number;
 }
 
+export interface TimelineUvActionTrackEntry {
+  track: ActiveUvMotionTrack;
+  actionId: string;
+  nodeId: string;
+  motionIndex: number;
+  channel: NodeMotionPropertyChannel;
+  lastEvalTime: number;
+  paused: boolean;
+}
+
 export interface ActiveTimelineSession {
   timeline: SceneTimeline;
   durationSeconds: number;
@@ -138,9 +161,11 @@ export interface ActiveTimelineSession {
   yieldedChannels: Set<string>;
   startedActionIds: Set<string>;
   channelEntryStates: Map<string, TimelineChannelEntryState>;
+  uvEntryPhases: Map<string, { phase: number; motion: UvMotion }>;
   cameraBase: RuntimeCameraBrowseState | null;
   cameraTouched: boolean;
   actionFlowTracks: Map<string, ActiveFlowIndicatorTrack>;
+  actionUvTracks: Map<string, TimelineUvActionTrackEntry>;
   actionScanLightTracks: Map<string, ActiveScanLightTrack>;
   actionParticleTracks: Map<string, ActiveParticleTrack>;
   actionGlbTracks: Map<string, { track: ActiveGlbClipTrack; signature: string }>;
@@ -159,6 +184,7 @@ export interface ApplyTimelineOptions {
   glbClips?: NodeMotionGlbClipController;
   scanLights?: NodeMotionScanLightController;
   flowIndicators?: NodeMotionFlowIndicatorController;
+  uvMotions?: NodeMotionUvController;
   particles?: NodeMotionParticleController;
   camera?: PerspectiveCamera;
   controls?: ViewportCameraControls | null;
@@ -173,6 +199,7 @@ export interface ApplyTimelineOptions {
   yieldedChannels?: ReadonlySet<string>;
   resetUncontrolledTrackedChannels?: boolean;
   continuousTimeSeconds?: number;
+  isPlaybackStep?: boolean;
 }
 
 interface ResolvedCameraActionItem {
@@ -203,6 +230,32 @@ type ResolvedTimelineActionItem = ResolvedCameraActionItem | ResolvedNodeMotionA
 
 export function timelineChannelKey(nodeId: string, channel: NodeMotionPropertyChannel): string {
   return `${nodeId}\0${channel}`;
+}
+
+function doesChannelOverlapClaimed(
+  channel: NodeMotionPropertyChannel,
+  claimedChannels: readonly NodeMotionPropertyChannel[]
+): boolean {
+  return claimedChannels.some((claimed) => doNodeMotionPropertyChannelsOverlap(channel, claimed));
+}
+
+function isTimelineChannelYielded(
+  yielded: ReadonlySet<string> | undefined,
+  nodeId: string,
+  channel: NodeMotionPropertyChannel
+): boolean {
+  if (!yielded || yielded.size === 0) return false;
+  if (yielded.has(timelineChannelKey(nodeId, channel))) return true;
+  if (!isUvMotionPropertyChannel(channel)) return false;
+  const prefix = `${nodeId}\0`;
+  for (const key of yielded) {
+    if (!key.startsWith(prefix)) continue;
+    const yieldedChannel = key.slice(prefix.length) as NodeMotionPropertyChannel;
+    if (doNodeMotionPropertyChannelsOverlap(channel, yieldedChannel)) {
+      return true;
+    }
+  }
+  return false;
 }
 
 export function resolveTimelinePlayback(timeline: SceneTimeline): NodeMotionPlayback {
@@ -305,6 +358,9 @@ function isActionIndefiniteContinuous(item: ResolvedNodeMotionActionItem): boole
   }
   if (motion.kind === "particle") {
     return resolveNodeMotionParticleAction(motion) !== "stop";
+  }
+  if (motion.kind === "uv-motion") {
+    return resolveNodeMotionUvAction(motion) !== "stop";
   }
   if (motion.kind === "glb-clip") {
     const playback = resolveNodeMotionPlayback(motion);
@@ -448,11 +504,12 @@ function collectActionActivationClaim(
 ): TimelineActionActivationClaim {
   const channelsByNode = new Map<string, NodeMotionPropertyChannel[]>();
   const glbClipTargets: { targetObject: Object3D; channel: "position" | "rotation" | "scale"; linkedNodeIds: readonly string[] }[] = [];
+  const yielded = options.yieldedChannels ?? options.session?.yieldedChannels;
   if (item.kind === "camera") {
     return { channelsByNode, glbClipTargets, claimsCamera: true };
   }
   const addChannel = (nodeId: string, channel: NodeMotionPropertyChannel) => {
-    if (options.isChannelBlocked(nodeId, channel)) return;
+    if (options.isChannelBlocked(nodeId, channel) || isTimelineChannelYielded(yielded, nodeId, channel)) return;
     const list = channelsByNode.get(nodeId) ?? [];
     if (!list.includes(channel)) list.push(channel);
     channelsByNode.set(nodeId, list);
@@ -785,7 +842,7 @@ function disposeGlbActionTrack(session: ActiveTimelineSession, actionId: string,
 
 export function disposeTimelineSessionActions(
   session: ActiveTimelineSession,
-  options: Pick<ApplyTimelineOptions, "glbClips" | "scanLights" | "flowIndicators" | "particles" | "camera" | "controls" | "applyCameraWithGuard">,
+  options: Pick<ApplyTimelineOptions, "glbClips" | "scanLights" | "flowIndicators" | "uvMotions" | "particles" | "camera" | "controls" | "applyCameraWithGuard">,
   restoreCamera: boolean
 ): void {
   for (const cached of session.actionGlbTracks.values()) {
@@ -802,6 +859,11 @@ export function disposeTimelineSessionActions(
     options.flowIndicators?.disposeTrack(track);
   }
   session.actionFlowTracks.clear();
+
+  for (const entry of session.actionUvTracks.values()) {
+    options.uvMotions?.disposeTrack(entry.track);
+  }
+  session.actionUvTracks.clear();
 
   for (const track of session.actionParticleTracks.values()) {
     options.particles?.disposeTrack(track);
@@ -820,6 +882,7 @@ export function disposeTimelineSessionActions(
   session.cameraTouched = false;
   session.startedActionIds.clear();
   session.channelEntryStates.clear();
+  session.uvEntryPhases.clear();
 }
 
 export function applyTimelineSnapshotAtTime(
@@ -1599,12 +1662,20 @@ function applyTimelineOverlayActions(
         track = options.flowIndicators.beginTrack(item.nodeId, item.motionIndex, base.object, item.motion, overrides);
         if (!track) continue;
         session.actionFlowTracks.set(item.actionId, track);
-      } else if (overrides) {
-        options.flowIndicators.updateOverrides(track, overrides);
+      } else {
+        options.flowIndicators.updateOverrides(track, {
+          speed: overrides?.speed ?? null,
+          color: overrides?.color ?? null
+        });
       }
       const localElapsed = getEffectiveActionEvalSeconds(item, clampedTime, continuousTime);
       options.flowIndicators.setTrackElapsedSeconds(track, localElapsed);
     }
+  }
+
+  // Sync UV motion tracks (supports multi-slot parallel playback, stop/toggle, explicit windows, and live overrides)
+  if (options.uvMotions) {
+    applyTimelineUvActions(session, actionItems, clampedTime, continuousTime, yielded, options);
   }
 
   // Sync particle tracks
@@ -1627,6 +1698,273 @@ function applyTimelineOverlayActions(
       }
       const localElapsed = getEffectiveActionEvalSeconds(item, clampedTime, continuousTime);
       options.particles.setTrackElapsedSeconds(track, localElapsed, true);
+    }
+  }
+}
+
+interface DesiredTimelineUvState {
+  item: ResolvedNodeMotionActionItem;
+  motion: UvMotion;
+  channel: NodeMotionPropertyChannel;
+  activeSince: number;
+  explicitEnd: number | null;
+  handoffPhase: number;
+  paused: boolean;
+  stoppedAtTime?: number;
+}
+
+function evaluateDesiredUvPhaseAtTime(
+  state: DesiredTimelineUvState,
+  timeSeconds: number,
+  options: Pick<ApplyTimelineOptions, "getFlowOverrides">
+): number {
+  if (state.paused) return state.handoffPhase;
+  const overrides = options.getFlowOverrides?.(state.item.nodeId, state.item.motionIndex);
+  const effectiveSpeed = typeof overrides?.speed === "number" && Number.isFinite(overrides.speed)
+    ? overrides.speed
+    : state.motion.speed;
+  const clampedTarget = state.explicitEnd !== null ? Math.min(timeSeconds, state.explicitEnd) : timeSeconds;
+  const elapsed = Math.max(0, clampedTarget - state.activeSince);
+  return wrapUvMotionPhase(
+    state.handoffPhase + evaluateUvMotionPhaseDelta(elapsed, effectiveSpeed, state.motion.direction)
+  );
+}
+
+function resolveDesiredTimelineUvStates(
+  actionItems: readonly ResolvedTimelineActionItem[],
+  clampedTime: number,
+  yielded: ReadonlySet<string> | undefined,
+  options: Pick<ApplyTimelineOptions, "isChannelBlocked" | "getFlowOverrides">
+): Map<string, DesiredTimelineUvState> {
+  const statesByNode = new Map<string, DesiredTimelineUvState[]>();
+
+  for (const item of actionItems) {
+    if (item.kind !== "node-motion" || item.motion.kind !== "uv-motion") continue;
+    if (item.startTimeSeconds > clampedTime) continue;
+
+    const motion = item.motion;
+    const channel = getNodeMotionPropertyChannel(motion);
+    if (isTimelineChannelYielded(yielded, item.nodeId, channel) || options.isChannelBlocked(item.nodeId, channel)) {
+      continue;
+    }
+
+    let states = statesByNode.get(item.nodeId);
+    if (!states) {
+      states = [];
+      statesByNode.set(item.nodeId, states);
+    }
+
+    for (let i = states.length - 1; i >= 0; i -= 1) {
+      const candidate = states[i]!;
+      if (candidate.explicitEnd !== null && candidate.explicitEnd <= item.startTimeSeconds) {
+        states.splice(i, 1);
+      }
+    }
+
+    const actionMode = resolveNodeMotionUvAction(motion);
+    const explicitEnd = item.explicitDurationSeconds !== undefined
+      ? item.startTimeSeconds + item.explicitDurationSeconds
+      : null;
+
+    const stopOrPauseState = (stateIndex: number, stopTime: number): void => {
+      const target = states![stateIndex]!;
+      if (target.motion.source === "texture") {
+        if (!target.paused) {
+          target.handoffPhase = evaluateDesiredUvPhaseAtTime(target, stopTime, options);
+          target.paused = true;
+          target.stoppedAtTime = stopTime;
+        }
+      } else {
+        states!.splice(stateIndex, 1);
+      }
+    };
+    const resumePausedState = (stateIndex: number): void => {
+      const target = states![stateIndex]!;
+      states!.splice(stateIndex, 1);
+      states!.push({
+        item,
+        motion,
+        channel,
+        activeSince: item.startTimeSeconds,
+        explicitEnd,
+        handoffPhase: target.handoffPhase,
+        paused: false
+      });
+    };
+
+    const exactIndex = states.findIndex((entry) => entry.channel === channel);
+    const exactState = exactIndex >= 0 ? states[exactIndex]! : null;
+    const overlappingIndices: number[] = [];
+    for (let i = 0; i < states.length; i += 1) {
+      if (doNodeMotionPropertyChannelsOverlap(states[i]!.channel, channel)) {
+        overlappingIndices.push(i);
+      }
+    }
+
+    if (actionMode === "stop") {
+      for (let idx = overlappingIndices.length - 1; idx >= 0; idx -= 1) {
+        stopOrPauseState(overlappingIndices[idx]!, item.startTimeSeconds);
+      }
+      continue;
+    }
+
+    if (actionMode === "toggle" && exactState) {
+      if (!exactState.paused) {
+        stopOrPauseState(exactIndex, item.startTimeSeconds);
+        continue;
+      }
+      if (exactState.item.motionIndex === item.motionIndex) {
+        resumePausedState(exactIndex);
+        continue;
+      }
+    }
+
+    if (actionMode === "start" && exactState && exactState.item.motionIndex === item.motionIndex) {
+      if (exactState.paused) {
+        resumePausedState(exactIndex);
+      } else {
+        exactState.explicitEnd = explicitEnd;
+      }
+      continue;
+    }
+
+    let handoffPhase = 0;
+    const handoffSource = exactState ?? (overlappingIndices.length === 1 ? states[overlappingIndices[0]!]! : null);
+    if (handoffSource && canUvMotionHandoffPhase(handoffSource.motion, motion)) {
+      handoffPhase = evaluateDesiredUvPhaseAtTime(handoffSource, item.startTimeSeconds, options);
+    }
+    for (let idx = overlappingIndices.length - 1; idx >= 0; idx -= 1) {
+      states.splice(overlappingIndices[idx]!, 1);
+    }
+    states.push({
+      item,
+      motion,
+      channel,
+      activeSince: item.startTimeSeconds,
+      explicitEnd,
+      handoffPhase,
+      paused: false
+    });
+  }
+
+  const desiredByActionId = new Map<string, DesiredTimelineUvState>();
+  for (const states of statesByNode.values()) {
+    for (const state of states) {
+      if (state.explicitEnd !== null && state.explicitEnd < clampedTime) {
+        continue;
+      }
+      desiredByActionId.set(state.item.actionId, state);
+    }
+  }
+  return desiredByActionId;
+}
+
+function applyTimelineUvActions(
+  session: ActiveTimelineSession,
+  actionItems: readonly ResolvedTimelineActionItem[],
+  clampedTime: number,
+  continuousTime: number,
+  yielded: ReadonlySet<string> | undefined,
+  options: ApplyTimelineOptions
+): void {
+  const uvMotions = options.uvMotions;
+  if (!uvMotions) return;
+
+  const desiredByActionId = resolveDesiredTimelineUvStates(actionItems, clampedTime, yielded, options);
+
+  // During continuous forward playback, preserve live accumulated phase across compatible texture handoffs/resumes.
+  const liveHandoffPhases = new Map<string, number>();
+  if (options.isPlaybackStep) {
+    for (const [actionId, desired] of desiredByActionId) {
+      if (session.actionUvTracks.has(actionId) || desired.motion.source !== "texture") continue;
+      for (const [staleActionId, staleEntry] of session.actionUvTracks) {
+        if (desiredByActionId.has(staleActionId)) continue;
+        if (staleEntry.nodeId !== desired.item.nodeId) continue;
+        if (!doNodeMotionPropertyChannelsOverlap(staleEntry.channel, desired.channel)) continue;
+        if (canUvMotionHandoffPhase(staleEntry.track.motion, desired.motion)) {
+          liveHandoffPhases.set(actionId, uvMotions.getHandoffPhase(staleEntry.track, desired.motion));
+          break;
+        }
+      }
+    }
+  }
+
+  // Dispose inactive or superseded UV tracks before acquiring new texture bindings.
+  for (const [actionId, entry] of [...session.actionUvTracks]) {
+    if (!desiredByActionId.has(actionId)) {
+      uvMotions.disposeTrack(entry.track);
+      session.actionUvTracks.delete(actionId);
+    }
+  }
+
+  for (const [actionId, desired] of desiredByActionId) {
+    const normalizedOverrides = normalizeUvMotionLiveOverrides(
+      options.getFlowOverrides?.(desired.item.nodeId, desired.item.motionIndex)
+    );
+    const evalClock = desired.paused
+      ? (desired.stoppedAtTime ?? clampedTime)
+      : (desired.explicitEnd === null ? continuousTime : clampedTime);
+    const clampedEvalClock = desired.explicitEnd !== null ? Math.min(evalClock, desired.explicitEnd) : evalClock;
+    const localElapsed = desired.paused ? 0 : Math.max(0, clampedEvalClock - desired.activeSince);
+    const entryKey = timelineChannelKey(desired.item.nodeId, desired.channel);
+    let handoffPhase = liveHandoffPhases.get(actionId) ?? desired.handoffPhase;
+    if (!options.resetUncontrolledTrackedChannels && !session.actionUvTracks.has(actionId)) {
+      const capturedEntry = session.uvEntryPhases.get(entryKey);
+      if (capturedEntry) {
+        session.uvEntryPhases.delete(entryKey);
+        if (!liveHandoffPhases.has(actionId) && canUvMotionHandoffPhase(capturedEntry.motion, desired.motion)) {
+          handoffPhase = wrapUvMotionPhase(capturedEntry.phase + desired.handoffPhase);
+        }
+      }
+    }
+
+    let entry = session.actionUvTracks.get(actionId);
+    if (!entry) {
+      const base = options.resolveNodeBase(desired.item.nodeId);
+      if (!base) continue;
+      const track = uvMotions.beginTrack(
+        desired.item.nodeId,
+        desired.item.motionIndex,
+        base.object,
+        desired.motion,
+        {
+          initialPhase: handoffPhase,
+          snapshot: options.snapshot,
+          overrides: normalizedOverrides
+        }
+      );
+      if (!track) continue;
+      uvMotions.setTrackElapsedSeconds(track, localElapsed, handoffPhase);
+      entry = {
+        track,
+        actionId,
+        nodeId: desired.item.nodeId,
+        motionIndex: desired.item.motionIndex,
+        channel: desired.channel,
+        lastEvalTime: clampedEvalClock,
+        paused: desired.paused
+      };
+      session.actionUvTracks.set(actionId, entry);
+      continue;
+    }
+
+    uvMotions.updateOverrides(entry.track, normalizedOverrides);
+    if (options.isPlaybackStep && clampedEvalClock >= entry.lastEvalTime) {
+      if (desired.paused) {
+        if (!entry.paused && desired.stoppedAtTime !== undefined && desired.stoppedAtTime > entry.lastEvalTime) {
+          uvMotions.applyTrack(entry.track, desired.stoppedAtTime - entry.lastEvalTime);
+        }
+        entry.paused = true;
+        entry.lastEvalTime = clampedEvalClock;
+      } else {
+        entry.paused = false;
+        uvMotions.applyTrack(entry.track, clampedEvalClock - entry.lastEvalTime);
+        entry.lastEvalTime = clampedEvalClock;
+      }
+    } else {
+      uvMotions.setTrackElapsedSeconds(entry.track, localElapsed, handoffPhase);
+      entry.paused = desired.paused;
+      entry.lastEvalTime = clampedEvalClock;
     }
   }
 }
@@ -1706,8 +2044,15 @@ function hasIndefiniteActiveActions(
 ): boolean {
   const items = resolveTimelineActionItems(session.timeline, options.snapshot);
   const yielded = options.yieldedChannels ?? session.yieldedChannels;
+  const desiredUvStates = resolveDesiredTimelineUvStates(items, session.durationSeconds, yielded, options);
+  for (const state of desiredUvStates.values()) {
+    if (!state.paused && state.explicitEnd === null) {
+      return true;
+    }
+  }
   for (const item of items) {
     if (item.kind !== "node-motion") continue;
+    if (item.motion.kind === "uv-motion") continue;
     if (item.startTimeSeconds > session.durationSeconds) continue;
     if (!isActionIndefiniteContinuous(item)) continue;
     if (item.motion.kind === "glb-clip") {
@@ -1715,7 +2060,7 @@ function hasIndefiniteActiveActions(
     }
     const channels = getActionPrimaryChannels(item);
     const anyActiveChannel = channels.some(
-      (channel) => !yielded.has(timelineChannelKey(item.nodeId, channel)) && !options.isChannelBlocked(item.nodeId, channel)
+      (channel) => !isTimelineChannelYielded(yielded, item.nodeId, channel) && !options.isChannelBlocked(item.nodeId, channel)
     );
     if (anyActiveChannel) return true;
   }
@@ -1810,7 +2155,8 @@ export function stepActiveTimelineSession(
   const updatedObjects = applyTimelineSnapshotAtTime(session.timeline, effectiveTime, {
     ...options,
     session,
-    continuousTimeSeconds: continuousTime
+    continuousTimeSeconds: continuousTime,
+    isPlaybackStep: true
   });
   return {
     continueMotion,
@@ -1898,6 +2244,7 @@ export function yieldTimelineSessionChannels(
     glbClips?: NodeMotionGlbClipController;
     scanLights?: NodeMotionScanLightController;
     flowIndicators?: NodeMotionFlowIndicatorController;
+    uvMotions?: NodeMotionUvController;
     particles?: NodeMotionParticleController;
     resolveNodeObject?: (nodeId: string) => Object3D | undefined;
     resolveGlbClip?: (nodeId: string, motion: GlbClipMotion) => AnimationClip | null;
@@ -2003,32 +2350,47 @@ export function yieldTimelineSessionChannels(
     }
 
     for (const channel of getActionPrimaryChannels(item)) {
-      const key = timelineChannelKey(item.nodeId, channel);
-      if (item.nodeId === nodeId && claimedChannels.includes(channel)) {
-        if (!session.yieldedChannels.has(key)) {
-          session.yieldedChannels.add(key);
-          yieldedAny = true;
+      if (item.nodeId === nodeId && doesChannelOverlapClaimed(channel, claimedChannels)) {
+        // Record the specifically claimed overlapping channel(s) rather than widening to a whole-node
+        // action channel, so a single-slot claim never poisons non-overlapping sibling slots.
+        for (const claimed of claimedChannels) {
+          if (!doNodeMotionPropertyChannelsOverlap(channel, claimed)) continue;
+          const claimedKey = timelineChannelKey(nodeId, claimed);
+          if (!session.yieldedChannels.has(claimedKey)) {
+            session.yieldedChannels.add(claimedKey);
+            yieldedAny = true;
+          }
         }
         if (channel === "scan-light") {
           const track = session.actionScanLightTracks.get(item.actionId);
           if (track) {
             context?.scanLights?.disposeTrack(track);
             session.actionScanLightTracks.delete(item.actionId);
+            yieldedAny = true;
           }
         } else if (channel === "flow-indicator") {
           const track = session.actionFlowTracks.get(item.actionId);
           if (track) {
             context?.flowIndicators?.disposeTrack(track);
             session.actionFlowTracks.delete(item.actionId);
+            yieldedAny = true;
+          }
+        } else if (isUvMotionPropertyChannel(channel)) {
+          const entry = session.actionUvTracks.get(item.actionId);
+          if (entry) {
+            context?.uvMotions?.disposeTrack(entry.track);
+            session.actionUvTracks.delete(item.actionId);
+            yieldedAny = true;
           }
         } else if (channel === "particle") {
           const track = session.actionParticleTracks.get(item.actionId);
           if (track) {
             context?.particles?.disposeTrack(track);
             session.actionParticleTracks.delete(item.actionId);
+            yieldedAny = true;
           }
         }
-      } else if (!session.yieldedChannels.has(key)) {
+      } else if (!isTimelineChannelYielded(session.yieldedChannels, item.nodeId, channel)) {
         remaining = true;
       }
     }
@@ -2059,9 +2421,11 @@ export function createActiveTimelineSession(
     yieldedChannels: new Set(),
     startedActionIds: new Set(),
     channelEntryStates: new Map(),
+    uvEntryPhases: new Map(),
     cameraBase: null,
     cameraTouched: false,
     actionFlowTracks: new Map(),
+    actionUvTracks: new Map(),
     actionScanLightTracks: new Map(),
     actionParticleTracks: new Map(),
     actionGlbTracks: new Map()

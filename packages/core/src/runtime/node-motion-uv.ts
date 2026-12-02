@@ -121,6 +121,24 @@ export interface UvMotionTargetInspection {
 
 export type UvMotionLiveOverrides = FlowIndicatorLiveOverrides;
 
+export function normalizeUvMotionLiveOverrides(
+  overrides: UvMotionLiveOverrides | undefined
+): { speed: number | null; color: string | null } {
+  return {
+    speed: normalizeOverrideSpeed(overrides?.speed),
+    color: normalizeOverrideColor(overrides?.color)
+  };
+}
+
+export function canUvMotionHandoffPhase(existing: UvMotion, next: UvMotion): boolean {
+  return (
+    existing.source === "texture" &&
+    next.source === "texture" &&
+    resolveNodeMotionUvTextureSlot(existing) === resolveNodeMotionUvTextureSlot(next) &&
+    existing.axis === next.axis
+  );
+}
+
 function normalizeOverrideSpeed(speed: number | null | undefined): number | null {
   return typeof speed === "number" && Number.isFinite(speed) ? speed : null;
 }
@@ -468,10 +486,15 @@ export class NodeMotionUvController {
   applyTrack(track: ActiveUvMotionTrack, dtSeconds: number): boolean {
     if (track.source === "texture" && track.paused) return false;
     const delta = evaluateUvMotionPhaseDelta(dtSeconds, track.effectiveSpeed, track.motion.direction);
-    track.phase = wrapUvMotionPhase(track.phase + delta);
+    this.setTrackPhase(track, track.phase + delta);
+    return true;
+  }
+
+  setTrackPhase(track: ActiveUvMotionTrack, phase: number): void {
+    track.phase = wrapUvMotionPhase(phase);
     if (track.source === "texture") {
       applyTextureTrackOffset(track);
-      return true;
+      return;
     }
     track.material.uniforms.uPhase!.value = track.phase;
     track.material.uniforms.uFlowDir!.value = track.flowDir;
@@ -481,7 +504,12 @@ export class NodeMotionUvController {
       entry.overlay.matrix.copy(entry.source.matrixWorld);
       entry.overlay.matrixWorldNeedsUpdate = true;
     }
-    return true;
+  }
+
+  setTrackElapsedSeconds(track: ActiveUvMotionTrack, elapsedSeconds: number, initialPhase = 0): void {
+    const safeElapsed = Number.isFinite(elapsedSeconds) && elapsedSeconds > 0 ? elapsedSeconds : 0;
+    const delta = evaluateUvMotionPhaseDelta(safeElapsed, track.effectiveSpeed, track.motion.direction);
+    this.setTrackPhase(track, initialPhase + delta);
   }
 
   isTrackPaused(track: ActiveUvMotionTrack): boolean {
@@ -495,12 +523,7 @@ export class NodeMotionUvController {
   }
 
   getHandoffPhase(existing: ActiveUvMotionTrack, nextMotion: UvMotion): number {
-    if (
-      existing.source === "texture" &&
-      nextMotion.source === "texture" &&
-      existing.textureSlot === resolveNodeMotionUvTextureSlot(nextMotion) &&
-      existing.motion.axis === nextMotion.axis
-    ) {
+    if (existing.source === "texture" && canUvMotionHandoffPhase(existing.motion, nextMotion)) {
       return existing.phase;
     }
     return 0;
@@ -520,6 +543,7 @@ export class NodeMotionUvController {
       if (snapshot !== undefined) {
         track.snapshot = snapshot;
       }
+      this.#releaseTrackBindings(track);
       const inspection = this.inspectTarget(track.nodeId, track.root, track.motion, track.snapshot);
       if (inspection.status !== "ready" || inspection.targets.length === 0) {
         track.bindings = [];

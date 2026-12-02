@@ -7619,10 +7619,10 @@ describe("uv motions", () => {
       expect(editor.getSnapshot()).toBe(committed);
       expect(validateSceneSnapshot(committed).ok).toBe(true);
 
-      // Issue 01 scope boundary: uv-motion is not exposed as a Timeline action until Issue 05
-      expect(getTimelineActionNodeMotionCandidates(committed).filter((c) => c.motionKind === "uv-motion")).toEqual([]);
-      expect(resolveTimelineNodeMotionAction(committed, { nodeId: "pipe", motionId: "uv-1" })).toBeNull();
-      expect(resolveTimelineNodeMotionAction(committed, { nodeId: "pipe", motionIndex: 0 })).toBeNull();
+      // UV motions are exposed as timeline action candidates and resolvable by ID or index
+      expect(getTimelineActionNodeMotionCandidates(committed).filter((c) => c.motionKind === "uv-motion")).toHaveLength(2);
+      expect(resolveTimelineNodeMotionAction(committed, { nodeId: "pipe", motionId: "uv-1" })?.motion.kind).toBe("uv-motion");
+      expect(resolveTimelineNodeMotionAction(committed, { nodeId: "pipe", motionIndex: 0 })?.motion.kind).toBe("uv-motion");
 
       // Undo & redo
       expect(editor.undo().ok).toBe(true);

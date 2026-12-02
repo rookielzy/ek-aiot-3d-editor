@@ -277,12 +277,12 @@
             />
           </label>
         </template>
-        <label v-else-if="activeAction.durationSeconds !== undefined" class="ek-timeline__inline-field">
+        <label v-else class="ek-timeline__inline-field">
           <span>{{ t("reactWorkbench.timeline.action.duration") }}</span>
           <InspectorNumberInput
             :key="`${activeAction.id}:duration`"
             :aria-label="t('reactWorkbench.timeline.action.duration')"
-            :value="activeAction.durationSeconds"
+            :value="activeAction.durationSeconds ?? ''"
             min="0.1"
             step="0.1"
             :on-commit="handleCommitActionDuration"
@@ -387,6 +387,7 @@ import {
   removeTimelineAction,
   removeTimelineKeyframe,
   removeTimelineTrack,
+  resolveNodeUvMaterialSlot,
   resolveTimelineActionNaturalDurationSeconds,
   resolveTimelineCameraActionView,
   resolveTimelineNodeMotionAction,
@@ -406,7 +407,8 @@ import {
   type SceneSnapshot,
   type SceneTimeline,
   type TimelineAction,
-  type TimelineKeyframeProperty
+  type TimelineKeyframeProperty,
+  type TriggerableNodeMotion
 } from "@ek-aiot/3d-editor-core";
 import InspectorNumberInput from "./InspectorNumberInput.vue";
 import InspectorSelect from "./InspectorSelect.vue";
@@ -492,16 +494,10 @@ const resolvedMotionKey = computed(() => {
   }
   return motionCandidates.value[0]?.key ?? "";
 });
-const motionCandidateOptions = computed(() => motionCandidates.value.map((candidate) => {
-  const kindLabel = t(`inspector.option.motion.kind.${candidate.motionKind}.label` as TimelineMessageKey);
-  const clipSuffix = candidate.motion.kind === "glb-clip" && candidate.motion.clipName
-    ? ` (${candidate.motion.clipName})`
-    : "";
-  return {
-    value: candidate.key,
-    label: `${candidate.nodeName} · ${kindLabel}${clipSuffix}`
-  };
-}));
+const motionCandidateOptions = computed(() => motionCandidates.value.map((candidate) => ({
+  value: candidate.key,
+  label: `${candidate.nodeName} · ${formatMotionKindLabel(candidate.nodeId, candidate.motion)}`
+})));
 
 const cameraCandidates = computed(() => getTimelineCameraViewCandidates(props.snapshot));
 const resolvedCameraViewId = computed(() => {
@@ -885,6 +881,27 @@ function nodeDisplayName(nodeId: string): string {
   return node ? (node.name || node.id) : t("reactWorkbench.timeline.track.missingNode", { nodeId });
 }
 
+function formatMotionKindLabel(nodeId: string, motion: TriggerableNodeMotion): string {
+  const baseKindLabel = t(`inspector.option.motion.kind.${motion.kind}.label` as TimelineMessageKey);
+  if (motion.kind === "glb-clip" && motion.clipName) {
+    return `${baseKindLabel} (${motion.clipName})`;
+  }
+  if (motion.kind === "uv-motion") {
+    const details: string[] = [];
+    if (motion.materialSlotKey) {
+      const slot = resolveNodeUvMaterialSlot(props.snapshot, nodeId, motion.materialSlotKey);
+      details.push(slot?.label ?? motion.materialSlotKey);
+    }
+    if (motion.action === "stop") {
+      details.push(t("inspector.option.motion.uvAction.stop.label"));
+    } else if (motion.action === "toggle") {
+      details.push(t("inspector.option.motion.uvAction.toggle.label"));
+    }
+    return details.length > 0 ? `${baseKindLabel} (${details.join(" · ")})` : baseKindLabel;
+  }
+  return baseKindLabel;
+}
+
 function describeAction(action: TimelineAction): { targetLabel: string; kindLabel: string; missing: boolean } {
   if (action.kind === "camera-transition") {
     const view = resolveTimelineCameraActionView(props.snapshot, action);
@@ -902,14 +919,9 @@ function describeAction(action: TimelineAction): { targetLabel: string; kindLabe
       missing: true
     };
   }
-  const kindKey = `inspector.option.motion.kind.${resolved.motion.kind}.label` as TimelineMessageKey;
-  const baseKindLabel = t(kindKey);
-  const clipSuffix = resolved.motion.kind === "glb-clip" && resolved.motion.clipName
-    ? ` (${resolved.motion.clipName})`
-    : "";
   return {
     targetLabel: nodeDisplayName(action.nodeId),
-    kindLabel: `${baseKindLabel}${clipSuffix}`,
+    kindLabel: formatMotionKindLabel(action.nodeId, resolved.motion),
     missing: false
   };
 }
