@@ -16,6 +16,7 @@
       :matches="matches"
       :collapsed="collapsed"
       :toggle="toggle"
+      :expand-model-nodes="expandModelNodes"
       :tab-stop="tabStop"
       :set-focus="setFocus"
       :navigate="navigate"
@@ -32,10 +33,31 @@ import WorkbenchNodeRow from "./WorkbenchNodeRow.vue";
 const props = defineProps<{ context: ResolvedWorkbenchContext; focus?: { nodeId: string } | null }>();
 const emit = defineEmits<{ focusHandled: [] }>();
 const query = ref("");
-const collapsed = ref(new Set<string>());
+const hierarchy = computed(() => props.context.model.hierarchy);
+const initialGlbRowIds = hierarchy.value.rows.filter((row) => row.hasImportedChildren).map((row) => row.id);
+const collapsed = ref(new Set<string>(initialGlbRowIds));
+const seenGlbRows = new Set<string>(initialGlbRowIds);
+const pendingExplicitExpand = new Set<string>();
 const tree = ref<HTMLUListElement | null>(null);
 const focusId = ref<string | null>(null);
-const hierarchy = computed(() => props.context.model.hierarchy);
+const glbRowsKey = computed(() =>
+  hierarchy.value.rows.filter((row) => row.hasImportedChildren).map((row) => row.id).join("\u0000")
+);
+
+watch(glbRowsKey, (key) => {
+  const currentGlbIds = new Set(key ? key.split("\u0000") : []);
+  for (const seenId of [...seenGlbRows]) {
+    if (!currentGlbIds.has(seenId)) {
+      seenGlbRows.delete(seenId);
+    }
+  }
+  for (const glbId of currentGlbIds) {
+    if (seenGlbRows.has(glbId)) continue;
+    seenGlbRows.add(glbId);
+    if (pendingExplicitExpand.delete(glbId)) continue;
+    collapsed.value.add(glbId);
+  }
+}, { flush: "sync" });
 const search = computed(() => query.value.trim().toLocaleLowerCase());
 const matches = computed(() => {
   const result = new Set<string>();
@@ -86,7 +108,19 @@ watch(visibleIds, (ids) => {
 });
 
 watch(() => props.focus?.nodeId, async (nodeId) => {
-  if (!nodeId || !visibleIds.value.includes(nodeId)) return;
+  if (!nodeId) return;
+  const rows = props.context.hierarchyRowsById;
+  const row = rows.get(nodeId);
+  if (!row) {
+    emit("focusHandled");
+    return;
+  }
+  if (search.value && !matches.value.has(row.id)) query.value = "";
+  let parent = row.parentId ? rows.get(row.parentId) : undefined;
+  while (parent) {
+    collapsed.value.delete(parent.id);
+    parent = parent.parentId ? rows.get(parent.parentId) : undefined;
+  }
   focusId.value = nodeId;
   await nextTick();
   [...(tree.value?.querySelectorAll<HTMLElement>("[data-tree-row-id]") ?? [])]
@@ -97,6 +131,18 @@ watch(() => props.focus?.nodeId, async (nodeId) => {
 
 function toggle(id: string): void {
   if (!collapsed.value.delete(id)) collapsed.value.add(id);
+}
+
+function expandModelNodes(row: WorkbenchHierarchyRow): void {
+  if (!row.objectId) return;
+  pendingExplicitExpand.add(row.id);
+  void props.context.assets.expandImportedGlbTargets?.({ ownerObjectId: row.objectId }).then((result) => {
+    if (result?.ok) {
+      collapsed.value.delete(row.id);
+    } else {
+      pendingExplicitExpand.delete(row.id);
+    }
+  });
 }
 
 function setFocus(id: string | null): void {

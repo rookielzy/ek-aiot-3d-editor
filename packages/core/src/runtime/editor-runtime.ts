@@ -1,12 +1,13 @@
 import { PerspectiveCamera, Quaternion, Scene, Vector3, WebGLRenderer, type AnimationClip, type Object3D, type WebGLRenderer as ThreeWebGLRenderer } from "three";
 import { AssetResolverBridge } from "../assets/resolver";
+import type { GlbImportManifest } from "../assets/import-pipeline";
 import type { Problem } from "../assets/problems";
 import type { CommandDispatcher } from "../commands/dispatcher";
 import type { CommandResult } from "../commands/types";
 import type { SelectionMode } from "../selection/selection";
 import type { EditorStore } from "../editor/store";
 import type { SceneNode, SceneSnapshot } from "../snapshot/types";
-import { isDataDisplayAnchor } from "../snapshot/nodes";
+import { findObjectNodeId, isDataDisplayAnchor } from "../snapshot/nodes";
 import {
   cloneNodeMotion,
   doNodeMotionPropertyChannelsOverlap,
@@ -206,6 +207,7 @@ export interface EditorRuntime {
   selectFromPointer(input: RuntimePointerSelectionInput): CommandResult;
   getNodeTarget(nodeId: string): Object3D | undefined;
   getObject(objectId: string): Object3D | undefined;
+  getLoadedGlbManifest?(objectId: string): GlbImportManifest | null;
   getProblems(): Problem[];
   subscribeProblems(subscriber: RuntimeProblemSubscriber): Unsubscribe;
   invalidateRender(): void;
@@ -517,6 +519,22 @@ export class ThreeEditorRuntime implements EditorRuntime {
       mode: resolvePointerSelectionMode(event, options.defaultMode)
     });
   };
+  #handleDoubleClick = (event: MouseEvent) => {
+    if (this.#presentationMode) {
+      return;
+    }
+    const options = this.#interactions.pointerSelection;
+    if (!options || event.button !== options.button) {
+      return;
+    }
+    this.selectFromPointer({
+      clientX: event.clientX,
+      clientY: event.clientY,
+      modifiers: event,
+      mode: resolvePointerSelectionMode(event, options.defaultMode),
+      drillIn: true
+    });
+  };
   #handlePointerMove = (event: PointerEvent) => {
     const pointerOptions = this.#effectivePointerClickOptions();
     if (pointerOptions && this.#pointerStart && !this.#pointerStart.moved) {
@@ -540,7 +558,8 @@ export class ThreeEditorRuntime implements EditorRuntime {
     if (!this.#viewportHelperState || !this.#currentHelperSnapshot?.visibility.hover) {
       return;
     }
-    const nodeId = this.#hitNodeFromPointer(event.clientX, event.clientY);
+    const rawNodeId = this.#hitNodeFromPointer(event.clientX, event.clientY);
+    const nodeId = this.#resolveViewportPickNodeId(rawNodeId, { drillIn: false });
     this.#viewportHelperState.setHover(nodeId);
   };
   #handlePointerCancel = () => {
@@ -3178,7 +3197,8 @@ export class ThreeEditorRuntime implements EditorRuntime {
   selectFromPointer(input: RuntimePointerSelectionInput): CommandResult {
     this.#assertActive();
     if (this.#anchorPick) {
-      const nodeId = this.#hitNodeFromPointer(input.clientX, input.clientY);
+      const rawNodeId = this.#hitNodeFromPointer(input.clientX, input.clientY);
+      const nodeId = this.#resolveViewportPickNodeId(rawNodeId, { anchorPick: true });
       if (nodeId) this.#finishAnchorPick(nodeId);
       return { ok: true, snapshot: this.#store.getSnapshot() };
     }
@@ -3188,7 +3208,9 @@ export class ThreeEditorRuntime implements EditorRuntime {
     const candidates = [...this.projector.objects.targetEntries()]
       .filter(([, target]) => target.pickable && !target.object.userData.problem)
       .map(([, target]) => target.object);
-    return this.picker.pickNodeFromClientPoint(this.#container, input.clientX, input.clientY, candidates, mode);
+    const rawNodeId = this.picker.hitNodeFromClientPoint(this.#container, input.clientX, input.clientY, candidates);
+    const nodeId = this.#resolveViewportPickNodeId(rawNodeId, { drillIn: input.drillIn });
+    return this.picker.selectNode(nodeId, mode);
   }
 
   getNodeTarget(nodeId: string): Object3D | undefined {
@@ -3197,6 +3219,10 @@ export class ThreeEditorRuntime implements EditorRuntime {
 
   getObject(objectId: string): Object3D | undefined {
     return this.projector.objects.getObject(objectId);
+  }
+
+  getLoadedGlbManifest(objectId: string): GlbImportManifest | null {
+    return this.projector.getLoadedManifest(objectId);
   }
 
   getProblems(): Problem[] {
@@ -3596,6 +3622,9 @@ export class ThreeEditorRuntime implements EditorRuntime {
       this.#renderer.domElement.addEventListener("pointercancel", this.#handlePointerCancel);
       this.#renderer.domElement.ownerDocument?.addEventListener("keydown", this.#handleKeyDown);
     }
+    if (this.#interactions.pointerSelection) {
+      this.#renderer.domElement.addEventListener("dblclick", this.#handleDoubleClick);
+    }
 
     if (this.#interactions.viewportHelpers || this.#interactions.marqueeSelection || this.#interactions.pointerSelection) {
       this.#renderer.domElement.addEventListener("pointermove", this.#handlePointerMove);
@@ -3620,6 +3649,7 @@ export class ThreeEditorRuntime implements EditorRuntime {
     this.#renderer.domElement.removeEventListener("pointerdown", this.#handlePointerDown, true);
     this.#renderer.domElement.removeEventListener("pointerup", this.#handlePointerUp);
     this.#renderer.domElement.removeEventListener("pointercancel", this.#handlePointerCancel);
+    this.#renderer.domElement.removeEventListener("dblclick", this.#handleDoubleClick);
     this.#renderer.domElement.removeEventListener("pointermove", this.#handlePointerMove);
     this.#renderer.domElement.removeEventListener("pointerleave", this.#handlePointerLeave);
     this.#renderer.domElement.ownerDocument?.removeEventListener("keydown", this.#handleKeyDown);
@@ -3655,6 +3685,36 @@ export class ThreeEditorRuntime implements EditorRuntime {
       .map(([, target]) => target.object);
     return this.picker.hitNodeFromClientPoint(this.#container, clientX, clientY, candidates,
       this.#anchorPick ? (target) => isDataDisplayAnchor(this.#store.getSnapshot().nodes[target.nodeId]) : undefined);
+  }
+
+  #resolveViewportPickNodeId(
+    rawNodeId: string | null,
+    options: { drillIn?: boolean; anchorPick?: boolean } = {}
+  ): string | null {
+    if (!rawNodeId) {
+      return null;
+    }
+    const snapshot = this.#store.getSnapshot();
+    const rawNode = snapshot.nodes[rawNodeId];
+    if (!rawNode || rawNode.kind !== "imported") {
+      return rawNodeId;
+    }
+
+    const ownerObjectId = rawNode.ownerObjectId;
+    const ownerObjectNodeId = findObjectNodeId(snapshot, ownerObjectId) ?? ownerObjectId;
+    const visibleImportedNodeId = resolveVisibleImportedNodeId(snapshot, rawNode.id, ownerObjectId);
+    if (options.anchorPick) {
+      return visibleImportedNodeId ?? ownerObjectNodeId;
+    }
+
+    const isInsideOwner = snapshot.selection.nodeIds.some((selectedId) => {
+      const selected = snapshot.nodes[selectedId];
+      return selected?.kind === "imported" && selected.ownerObjectId === ownerObjectId;
+    });
+    if (options.drillIn || isInsideOwner) {
+      return visibleImportedNodeId ?? ownerObjectNodeId;
+    }
+    return ownerObjectNodeId;
   }
 
   #updateMarquee(event: PointerEvent): void {
@@ -3745,11 +3805,25 @@ export class ThreeEditorRuntime implements EditorRuntime {
   }
 
   #selectMarqueeRect(rect: MarqueeSelectionRect, viewport: RuntimeViewportMetrics = this.#viewportMetrics()): { nodeIds: string[]; primaryNodeId: string | null } {
-    return new RuntimeMarqueeSelection({
+    const raw = new RuntimeMarqueeSelection({
       camera: this.camera,
       objects: this.projector.objects,
       viewport
     }).select(rect);
+    const seen = new Set<string>();
+    const nodeIds: string[] = [];
+    for (const rawNodeId of raw.nodeIds) {
+      const resolved = this.#resolveViewportPickNodeId(rawNodeId, { drillIn: false });
+      if (resolved && !seen.has(resolved)) {
+        seen.add(resolved);
+        nodeIds.push(resolved);
+      }
+    }
+    const resolvedPrimary = this.#resolveViewportPickNodeId(raw.primaryNodeId, { drillIn: false });
+    const primaryNodeId = resolvedPrimary && seen.has(resolvedPrimary)
+      ? resolvedPrimary
+      : nodeIds[0] ?? null;
+    return { nodeIds, primaryNodeId };
   }
 
   #clientPointToContainerPoint(clientX: number, clientY: number, viewport: RuntimeViewportMetrics = this.#viewportMetrics()): MarqueeSelectionPoint {
@@ -4795,4 +4869,28 @@ function applyFlowPreviewFrame(
       uvMotions.applyTrack(track.uvTrack, dtSeconds);
     }
   }
+}
+
+function resolveVisibleImportedNodeId(
+  snapshot: SceneSnapshot,
+  startNodeId: string,
+  ownerObjectId: string
+): string | null {
+  const hasNodeTargets = Object.values(snapshot.nodes).some(
+    (node) => node.kind === "imported" && node.ownerObjectId === ownerObjectId && node.source.kind === "node"
+  );
+  const visited = new Set<string>();
+  let currentId: string | null = startNodeId;
+  while (currentId && !visited.has(currentId)) {
+    visited.add(currentId);
+    const current: SceneNode | undefined = snapshot.nodes[currentId];
+    if (!current || current.kind !== "imported" || current.ownerObjectId !== ownerObjectId) {
+      return null;
+    }
+    if (hasNodeTargets ? current.source.kind === "node" : current.source.kind !== "scene") {
+      return current.id;
+    }
+    currentId = current.parentId;
+  }
+  return null;
 }

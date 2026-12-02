@@ -63,10 +63,14 @@ export function resolveImportedGlbTargets(input: ResolveImportedGlbTargetsInput)
 
     const aliases = byObject.get(match.object) ?? [];
     const aliased = aliases.length > 1;
-    const transformable = !aliased && match.transformable;
+    const nodeAliases = aliases.filter((alias) => alias.source.kind === "node");
+    const isSoleAuthoritativeNode = match.source.kind === "node" && nodeAliases.length === 1;
+    const transformable = isSoleAuthoritativeNode
+      ? match.transformable
+      : !aliased && match.transformable;
     return {
       ...match,
-      status: aliased ? "aliased" : "matched",
+      status: aliased && !isSoleAuthoritativeNode ? "aliased" : "matched",
       transformable,
       aliasNodeIds: aliases
         .map((alias) => alias.node.id)
@@ -335,13 +339,19 @@ function selectNodeTraversal(
 function scoreTraversal(objects: readonly Object3D[], manifest: GlbImportManifest): number {
   let score = objects.length === manifest.nodes.length ? 1000 : 0;
   const comparableCount = Math.min(objects.length, manifest.nodes.length);
+  let namedCount = 0;
+  let matchedNameCount = 0;
   for (let index = 0; index < comparableCount; index += 1) {
     const descriptor = manifest.nodes[index];
     if (!descriptor) {
       continue;
     }
-    if (descriptor.name && objects[index]?.name === descriptor.name) {
-      score += 10;
+    if (descriptor.name) {
+      namedCount += 1;
+      if (objects[index]?.name === descriptor.name) {
+        matchedNameCount += 1;
+        score += 10;
+      }
     }
     if (descriptor.meshIndex !== undefined && isMeshLike(objects[index])) {
       score += 5;
@@ -349,6 +359,9 @@ function scoreTraversal(objects: readonly Object3D[], manifest: GlbImportManifes
     if (descriptor.cameraIndex !== undefined && isCameraLike(objects[index])) {
       score += 5;
     }
+  }
+  if (namedCount > 0 && matchedNameCount === namedCount) {
+    score += 2000;
   }
   return score;
 }

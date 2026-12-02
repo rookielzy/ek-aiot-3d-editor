@@ -180,6 +180,57 @@ describe("workbench asset import bridge", () => {
     expect(editor.getSnapshot().assets["bad-a"]).toBeUndefined();
     expect(editor.getSnapshot().objects[results[0]!.objectId!]).toBeDefined();
   });
+
+  it("expands imported GLB targets by default and honors expandImportedTargets: false", async () => {
+    const editor = createEditor();
+    const urls = mockObjectUrls();
+    const manifest = createGlbImportManifest({
+      gltf: {
+        parser: {
+          json: {
+            scenes: [{ name: "Scene", nodes: [0] }],
+            nodes: [
+              { name: "Chassis", children: [1] },
+              { name: "Wheel", mesh: 0 }
+            ],
+            meshes: [{ name: "WheelMesh", primitives: [{ attributes: { POSITION: 0 }, material: 0 }] }],
+            materials: [{ name: "Rubber" }]
+          }
+        }
+      }
+    });
+    const loader = {
+      load: vi.fn(async () => new Group()),
+      analyze: vi.fn(async () => ({
+        scene: new Group(),
+        manifest
+      }))
+    };
+
+    const [defaultExpanded] = await editor.importWorkbenchAssets({
+      files: [{ id: "car-a", name: "car.glb", source: new Uint8Array([1, 2, 3]), mimeType: "model/gltf-binary" }],
+      loader
+    });
+    const [optedOut] = await editor.importWorkbenchAssets({
+      files: [{ id: "car-b", name: "car-flat.glb", source: new Uint8Array([4, 5, 6]), mimeType: "model/gltf-binary" }],
+      loader,
+      expandImportedTargets: false
+    });
+    urls.restore();
+
+    const snapshot = editor.getSnapshot();
+    const expandedImportedNodes = Object.values(snapshot.nodes).filter(
+      (node) => node.kind === "imported" && node.ownerObjectId === defaultExpanded!.objectId
+    );
+    const flatImportedNodes = Object.values(snapshot.nodes).filter(
+      (node) => node.kind === "imported" && node.ownerObjectId === optedOut!.objectId
+    );
+
+    expect(expandedImportedNodes.some((node) => node.source.kind === "node" && node.name === "Chassis")).toBe(true);
+    expect(expandedImportedNodes.some((node) => node.source.kind === "node" && node.name === "Wheel")).toBe(true);
+    expect(expandedImportedNodes.some((node) => node.source.kind === "primitive")).toBe(true);
+    expect(flatImportedNodes).toEqual([]);
+  });
 });
 
 function mockObjectUrls(): {

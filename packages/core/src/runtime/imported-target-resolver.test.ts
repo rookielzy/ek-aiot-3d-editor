@@ -32,16 +32,42 @@ describe("runtime imported target resolver", () => {
       ]
     });
 
-    expect(matches.map((match) => [match.node.id, match.object, match.status])).toEqual([
-      ["node-a", mesh, "aliased"],
-      ["mesh-a", mesh, "aliased"],
-      ["primitive-a", mesh, "aliased"]
+    expect(matches.map((match) => [match.node.id, match.object, match.status, match.transformable])).toEqual([
+      ["node-a", mesh, "matched", true],
+      ["mesh-a", mesh, "aliased", false],
+      ["primitive-a", mesh, "aliased", false]
     ]);
+    expect(matches.find((match) => match.node.id === "node-a")).toMatchObject({
+      pickable: true,
+      transformable: true,
+      aliasNodeIds: ["mesh-a", "primitive-a"]
+    });
     expect(matches.find((match) => match.node.id === "primitive-a")).toMatchObject({
       pickable: true,
       transformable: false,
       aliasNodeIds: ["mesh-a", "node-a"]
     });
+  });
+
+  it("keeps distinct glTF node targets aliased and non-transformable when they share one runtime object", () => {
+    const root = new Group();
+    const shared = new Mesh(new BoxGeometry(), new MeshBasicMaterial());
+    shared.name = "Shared";
+    root.add(shared);
+
+    const matches = resolveImportedGlbTargets({
+      ownerObjectId: "object-a",
+      ownerRoot: root,
+      importedNodes: [
+        createImportedNode("node-a", "node", "nodes/1", { index: 1 }),
+        createImportedNode("node-b", "node", "nodes/1", { index: 1 })
+      ]
+    });
+
+    expect(matches.map((match) => [match.node.id, match.status, match.transformable])).toEqual([
+      ["node-a", "aliased", false],
+      ["node-b", "aliased", false]
+    ]);
   });
 
   it("returns missing matches without mutating durable imported nodes", () => {

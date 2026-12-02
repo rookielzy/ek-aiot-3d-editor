@@ -8,6 +8,7 @@ import type { RendererLike } from "../runtime/editor-runtime";
 import { BoxGeometry, Group, Mesh, MeshBasicMaterial } from "three";
 import { defaultArchiveAdapter, decodeArchiveJson } from "../project/archive-adapter";
 import { PROJECT_MANIFEST_PATH, PROJECT_SCENE_PATH } from "../project/package-types";
+import { AssetResolverBridge } from "../assets/resolver";
 
 describe("editor lifecycle", () => {
   it("mounts runtime and disposes runtime plus store subscriptions idempotently", () => {
@@ -544,6 +545,140 @@ describe("editor lifecycle", () => {
     expect(result.snapshot).toBe(before);
     expect(editor.getSnapshot()).toBe(before);
     expect(editor.getAssetWorkspacePayloads()).toEqual(beforePayloads);
+  });
+
+  it("expands imported GLB targets by default in importGlbAsset and allows opting out", async () => {
+    const editor = createEditor();
+    const urls = mockObjectUrls();
+
+    const expanded = await editor.importGlbAsset({
+      objectId: "object-expanded",
+      asset: { id: "asset-expanded", source: new Uint8Array([1, 2, 3]) },
+      loader: createManifestLoader(createManifest())
+    });
+    const flat = await editor.importGlbAsset({
+      objectId: "object-flat",
+      asset: { id: "asset-flat", source: new Uint8Array([4, 5, 6]) },
+      loader: createManifestLoader(createManifest()),
+      expandImportedTargets: false
+    });
+    urls.restore();
+
+    expect(expanded.ok).toBe(true);
+    expect(flat.ok).toBe(true);
+    const snapshot = editor.getSnapshot();
+    expect(Object.values(snapshot.nodes).some(
+      (node) => node.kind === "imported" && node.ownerObjectId === "object-expanded" && node.source.kind === "node"
+    )).toBe(true);
+    expect(Object.values(snapshot.nodes).some(
+      (node) => node.kind === "imported" && node.ownerObjectId === "object-flat"
+    )).toBe(false);
+  });
+
+  it("manually expands an unexpanded GLB from metadata manifest, project payload, or loaded runtime manifest with undo/redo", async () => {
+    // 1. From stored asset metadata manifest
+    const editor = createEditor();
+    const manifest = createManifest();
+    editor.dispatch({
+      type: "import-glb",
+      objectId: "from-meta",
+      asset: {
+        id: "asset-meta",
+        metadata: { glbImportManifest: manifest }
+      }
+    });
+    const metaResult = await editor.expandImportedGlbTargets({ ownerObjectId: "from-meta" });
+
+    expect(metaResult).toMatchObject({ ok: true, committed: true });
+    expect(metaResult.commandResult?.ok).toBe(true);
+    expect(Object.values(editor.getSnapshot().nodes).some(
+      (node) => node.kind === "imported" && node.ownerObjectId === "from-meta" && node.source.kind === "node"
+    )).toBe(true);
+
+    editor.undo();
+    expect(Object.values(editor.getSnapshot().nodes).some(
+      (node) => node.kind === "imported" && node.ownerObjectId === "from-meta"
+    )).toBe(false);
+    editor.redo();
+    expect(Object.values(editor.getSnapshot().nodes).some(
+      (node) => node.kind === "imported" && node.ownerObjectId === "from-meta"
+    )).toBe(true);
+
+    // 2. Without metadata manifest: analyzes stored project payload and attaches manifest + targets in one undo step
+    const payloadEditor = createEditor();
+    const urls = mockObjectUrls();
+    payloadEditor.dispatch({
+      type: "import-glb",
+      objectId: "from-payload",
+      asset: {
+        id: "asset-payload",
+        source: { bytes: new Uint8Array([1, 2, 3]), mimeType: "model/gltf-binary" }
+      }
+    });
+    const historyBefore = payloadEditor.getHistoryState().undoCount;
+    const payloadResult = await payloadEditor.expandImportedGlbTargets({
+      ownerObjectId: "from-payload",
+      loader: createManifestLoader(manifest)
+    });
+    urls.restore();
+
+    expect(payloadResult).toMatchObject({ ok: true, committed: true });
+    expect(payloadEditor.getHistoryState().undoCount).toBe(historyBefore + 1);
+    expect(payloadEditor.getSnapshot().assets["asset-payload"].metadata?.glbImportManifest).toEqual(manifest);
+    expect(Object.values(payloadEditor.getSnapshot().nodes).some(
+      (node) => node.kind === "imported" && node.ownerObjectId === "from-payload" && node.source.kind === "node"
+    )).toBe(true);
+    expect(JSON.stringify(payloadEditor.serialize())).not.toContain("blob:");
+    expect(JSON.stringify(payloadEditor.serialize())).not.toContain("isObject3D");
+
+    payloadEditor.undo();
+    expect(payloadEditor.getSnapshot().assets["asset-payload"].metadata?.glbImportManifest).toBeUndefined();
+    expect(Object.values(payloadEditor.getSnapshot().nodes).some(
+      (node) => node.kind === "imported" && node.ownerObjectId === "from-payload"
+    )).toBe(false);
+
+    // 3. From mounted runtime's loaded GLB manifest when neither metadata nor project payload exists
+    const runtimeEditor = createEditor();
+    const loadedScene = new Group();
+    loadedScene.add(new Mesh(new BoxGeometry(1, 1, 1), new MeshBasicMaterial()));
+    const runtime = runtimeEditor.mountRuntime({
+      container: document.createElement("div"),
+      rendererFactory: createFakeRenderer,
+      resolver: new AssetResolverBridge(() => ({ uri: "/external.glb" })),
+      loader: {
+        load: async () => loadedScene,
+        analyze: async () => ({ scene: loadedScene, manifest })
+      }
+    });
+    runtimeEditor.dispatch({
+      type: "import-glb",
+      objectId: "from-runtime",
+      asset: { id: "asset-runtime" }
+    });
+    await runtime.project();
+
+    const runtimeResult = await runtimeEditor.expandImportedGlbTargets({ ownerObjectId: "from-runtime" });
+    expect(runtimeResult).toMatchObject({ ok: true, committed: true });
+    expect(Object.values(runtimeEditor.getSnapshot().nodes).some(
+      (node) => node.kind === "imported" && node.ownerObjectId === "from-runtime" && node.source.kind === "node"
+    )).toBe(true);
+    runtimeEditor.dispose();
+
+    // 4. Clean failure when no manifest, runtime manifest, or project payload exists
+    const emptyEditor = createEditor();
+    emptyEditor.dispatch({
+      type: "import-glb",
+      objectId: "no-source",
+      asset: { id: "asset-missing" }
+    });
+    const beforeMissing = emptyEditor.getSnapshot();
+    const missingResult = await emptyEditor.expandImportedGlbTargets({ ownerObjectId: "no-source" });
+
+    expect(missingResult).toMatchObject({
+      ok: false,
+      committed: false
+    });
+    expect(emptyEditor.getSnapshot()).toBe(beforeMissing);
   });
 });
 

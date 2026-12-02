@@ -4268,8 +4268,20 @@ async function clickTreeItem(host: HTMLElement, label: string): Promise<void> {
   const find = () => [...host.querySelectorAll<HTMLElement>("[role='treeitem']")].find(
     (element) => (element.getAttribute("title") ?? element.textContent ?? "").trim() === label
   );
-  await waitForCondition(() => find() !== undefined, `treeitem "${label}"`);
-  await userEvent.click(find()!);
+  const startedAt = performance.now();
+  while (performance.now() - startedAt < 10_000) {
+    const found = find();
+    if (found) {
+      await userEvent.click(found);
+      return;
+    }
+    const collapsedToggle = host.querySelector<HTMLButtonElement>(".ek-workbench__tree-toggle[aria-expanded='false']");
+    if (collapsedToggle) {
+      await userEvent.click(collapsedToggle);
+    }
+    await waitFrames(1);
+  }
+  throw new Error(`Timed out waiting for treeitem "${label}"`);
 }
 
 function findSpinbutton(host: HTMLElement, labelText: string): HTMLInputElement {

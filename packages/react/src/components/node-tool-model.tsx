@@ -58,6 +58,8 @@ export interface NodeToolOptions {
    * rules rather than the toolbar, which answers for whatever the scene selection happens to be.
    */
   target?: WorkbenchNodeCapability;
+  /** Optional handler invoked when expanding an unexpanded GLB object's internal model nodes. */
+  onExpandModelNodes?(): void;
 }
 
 /**
@@ -101,16 +103,11 @@ export function nodeCommand(action: NodeCommandAction, snapshot: SceneSnapshot, 
  */
 export function nodeClipboardPayload(snapshot: SceneSnapshot, nodeId: string): EditorClipboardPayload | null {
   const node = snapshot.nodes[nodeId];
-  if (!node) return null;
-  // Imported targets act on their owning object, including its expanded targets and overrides.
-  const root = node.kind === "imported"
-    ? Object.values(snapshot.nodes).find((candidate) => candidate.kind === "object" && candidate.objectId === node.ownerObjectId)
-    : node;
-  if (!root) return null;
-  const objectOnly = collectNodeSubtreeIds(snapshot, root.id).every((id) => snapshot.nodes[id].kind === "object");
-  return root.kind === "object" && objectOnly
-    ? createClipboardPayload(snapshot, [root.objectId])
-    : createNodeClipboardPayload(snapshot, [root.id]);
+  if (!node || node.kind === "imported") return null;
+  const objectOnly = collectNodeSubtreeIds(snapshot, node.id).every((id) => snapshot.nodes[id].kind === "object");
+  return node.kind === "object" && objectOnly
+    ? createClipboardPayload(snapshot, [node.objectId])
+    : createNodeClipboardPayload(snapshot, [node.id]);
 }
 
 /**
@@ -161,6 +158,15 @@ export function nodeToolGroup(
   });
 
   const commands: ViewportToolCommand[] = [
+    ...(options.target?.showExpandModelNodes ? [{
+      key: "expand-model-nodes",
+      icon: "group" as const,
+      label: "reactWorkbench.leftPanel.hierarchy.expandModelNodes.label" as const,
+      title: "reactWorkbench.leftPanel.hierarchy.expandModelNodes.title" as const,
+      disabledReason: describe(options.target.reasons.expandModelNodes),
+      disabled: !options.target.canExpandModelNodes,
+      onClick: () => options.onExpandModelNodes?.()
+    }] : []),
     command("copy", "Ctrl+C"),
     ...(sceneCommands() ? [{
       key: "paste",
@@ -234,7 +240,6 @@ function capitalized(action: NodeTargetCommand): Capitalize<NodeTargetCommand> {
  */
 function targetObjectIds(node: SceneNode): string[] {
   if (node.kind === "object") return [node.objectId];
-  if (node.kind === "imported") return [node.ownerObjectId];
   return [];
 }
 

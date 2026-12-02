@@ -188,6 +188,8 @@ import {
   type InspectorCommandResult,
   type ImportGlbAssetOptions,
   type ImportGlbAssetResult,
+  type ExpandImportedGlbTargetsOptions,
+  type ExpandImportedGlbTargetsResult,
   type ReimportGlbAssetOptions,
   type ReimportGlbAssetResult,
   type ReimportGlbCommand,
@@ -217,6 +219,7 @@ import {
   type AssetOption,
   type BuildInspectorModelOptions,
   type BuildWorkbenchModelOptions,
+  type BuildWorkbenchNodeCapabilityOptions,
   type ClipboardSceneNode,
   type EditorNodeClipboardPayload,
   type EditorObjectClipboardPayload,
@@ -264,6 +267,7 @@ import {
   type ScenePresentationState,
   type WorkbenchAssetImportOptions,
   type WorkbenchAssetImportResult,
+  type WorkbenchImportedNodeRole,
   type WorkbenchModel,
   type WorkbenchRasterImportKind,
   type DirectionalLightShadowSettings,
@@ -604,6 +608,15 @@ describe("core public API", () => {
       committed: false
     };
     const reimportOptions: ReimportGlbAssetOptions = { assetId: "asset-a", source: new Uint8Array([1]) };
+    const expandOptions: ExpandImportedGlbTargetsOptions = { ownerObjectId: "object-a" };
+    const expandResult: ExpandImportedGlbTargetsResult = {
+      ok: true,
+      diagnostics: [],
+      snapshot: createEmptySnapshot("scene-expand"),
+      committed: true
+    };
+    const nodeCapOptions: BuildWorkbenchNodeCapabilityOptions = { hasAssetSource: () => true };
+    const importedRole: WorkbenchImportedNodeRole = "mesh";
     const reimportResult: ReimportGlbAssetResult = {
       ok: true,
       manifest: importManifest,
@@ -857,6 +870,10 @@ describe("core public API", () => {
     expect(GLB_IMPORT_MANIFEST_METADATA_KEY).toBe("glbImportManifest");
     expect(importOptions.loader).toBe(loaderAdapter);
     expect(importResult.committed).toBe(false);
+    expect(expandOptions.ownerObjectId).toBe("object-a");
+    expect(expandResult.committed).toBe(true);
+    expect(nodeCapOptions.hasAssetSource?.("asset-a", "object-a")).toBe(true);
+    expect(importedRole).toBe("mesh");
     expect(reimportOptions.assetId).toBe("asset-a");
     expect(reimportResult.remap?.summary.exactTargetCount).toBe(0);
     expect(legacyLoaderAdapter.analyze).toBeUndefined();

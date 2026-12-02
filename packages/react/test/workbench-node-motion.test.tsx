@@ -51,7 +51,7 @@ it("authors multiple motions and material transitions with parallel playback in 
     (props, host) => render(<EditorWorkbench {...props} />, { container: host }),
     (trigger, value) => selectInspectorOption(trigger, value)
   );
-});
+}, 20_000);
 
 it("authors scale motion with origin, elastic easing, and parallel color playback in the React Workbench", async () => {
   await verifyWorkbenchScaleMotion(

@@ -68,6 +68,23 @@ export interface ReimportGlbAssetResult {
   committed: boolean;
 }
 
+export interface ExpandImportedGlbTargetsOptions {
+  ownerObjectId: string;
+  loader?: EditorRuntimeOptions["loader"];
+  replaceExisting?: boolean;
+}
+
+export interface ExpandImportedGlbTargetsResult {
+  ok: boolean;
+  manifest?: GlbImportManifest;
+  diagnostics: GlbImportDiagnostic[];
+  commandResult?: CommandResult;
+  snapshot: SceneSnapshot;
+  committed: boolean;
+  alreadyExpanded?: boolean;
+  error?: string;
+}
+
 export interface Editor {
   getSnapshot(): SceneSnapshot;
   subscribe(subscriber: SnapshotSubscriber): () => void;
@@ -107,5 +124,6 @@ export interface Editor {
 export interface EditorWithGlbImport extends Editor {
   importGlbAsset(options: ImportGlbAssetOptions): Promise<ImportGlbAssetResult>;
   reimportGlbAsset(options: ReimportGlbAssetOptions): Promise<ReimportGlbAssetResult>;
+  expandImportedGlbTargets?(options: ExpandImportedGlbTargetsOptions): Promise<ExpandImportedGlbTargetsResult>;
   importWorkbenchAssets(options: WorkbenchAssetImportOptions): Promise<WorkbenchAssetImportResult[]>;
 }

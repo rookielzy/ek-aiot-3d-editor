@@ -7,7 +7,9 @@ import {
   attachGlbImportManifestMetadata,
   createGlbImportDiagnosticsFromError,
   createGlbImportManifest,
+  getGlbImportManifestFromMetadata,
   type GlbImportDiagnostic,
+  type GlbImportManifest,
   normalizeGltfLoaderOutput,
   sanitizeGlbImportManifestForMetadata
 } from "../assets/import-pipeline";
@@ -38,7 +40,7 @@ import { EditorSnapState, type SnapSubscriber } from "./snap-state";
 import { EditorViewportHelperState, IDLE_VIEWPORT_SNAP_FEEDBACK, type ViewportHelperSubscriber } from "./viewport-helper-state";
 import { restoreSnapshot, serializeSnapshot } from "./serialization";
 import { EditorStore } from "./store";
-import type { AssetWorkspaceSubscriber, EditorOptions, EditorWithGlbImport, ImportGlbAssetOptions, ImportGlbAssetResult, MountRuntimeOptions, ReimportGlbAssetOptions, ReimportGlbAssetResult, RuntimeSubscriber, SnapshotSubscriber } from "./editor-api";
+import type { AssetWorkspaceSubscriber, EditorOptions, EditorWithGlbImport, ExpandImportedGlbTargetsOptions, ExpandImportedGlbTargetsResult, ImportGlbAssetOptions, ImportGlbAssetResult, MountRuntimeOptions, ReimportGlbAssetOptions, ReimportGlbAssetResult, RuntimeSubscriber, SnapshotSubscriber } from "./editor-api";
 
 export class CoreEditor implements EditorWithGlbImport {
   readonly assets = new AssetRegistry();
@@ -344,7 +346,7 @@ export class CoreEditor implements EditorWithGlbImport {
         name: options.name,
         parentId: options.parentId,
         transform: options.transform,
-        expandImportedTargets: options.expandImportedTargets,
+        expandImportedTargets: options.expandImportedTargets ?? true,
         asset: {
           ...options.asset,
           kind: "glb",
@@ -528,6 +530,166 @@ export class CoreEditor implements EditorWithGlbImport {
       }
       revoke?.();
     }
+  }
+
+  async expandImportedGlbTargets(options: ExpandImportedGlbTargetsOptions): Promise<ExpandImportedGlbTargetsResult> {
+    this.#assertActive();
+    const snapshot = this.store.getSnapshot();
+    const object = snapshot.objects[options.ownerObjectId];
+    if (!object) {
+      const error = `Owner object ${options.ownerObjectId} does not exist.`;
+      return {
+        ok: false,
+        diagnostics: [createSourceInvalidDiagnostic(error)],
+        snapshot,
+        committed: false,
+        error
+      };
+    }
+    if (object.kind !== "glb") {
+      const error = `Owner object ${options.ownerObjectId} must be GLB-backed.`;
+      return {
+        ok: false,
+        diagnostics: [createSourceInvalidDiagnostic(error)],
+        snapshot,
+        committed: false,
+        error
+      };
+    }
+
+    const ownerNode = Object.values(snapshot.nodes).find(
+      (node) => node.kind === "object" && node.objectId === options.ownerObjectId
+    );
+    if (!ownerNode) {
+      const error = `Owner object ${options.ownerObjectId} does not have an object node.`;
+      return {
+        ok: false,
+        diagnostics: [createSourceInvalidDiagnostic(error)],
+        snapshot,
+        committed: false,
+        error
+      };
+    }
+    const hasImportedChildren = ownerNode.children.some((childId) => snapshot.nodes[childId]?.kind === "imported");
+    if (hasImportedChildren && !options.replaceExisting) {
+      return {
+        ok: true,
+        diagnostics: [],
+        snapshot,
+        committed: false,
+        alreadyExpanded: true
+      };
+    }
+
+    const existingManifest = getGlbImportManifestFromMetadata(object.asset.metadata)
+      ?? getGlbImportManifestFromMetadata(snapshot.assets[object.asset.id]?.metadata);
+    let manifest: GlbImportManifest | null = existingManifest;
+    let diagnostics: GlbImportDiagnostic[] = [];
+
+    if (!manifest) {
+      const runtimeManifest = this.#runtime?.getLoadedGlbManifest?.(options.ownerObjectId) ?? null;
+      if (runtimeManifest) {
+        manifest = sanitizeGlbImportManifestForMetadata(runtimeManifest);
+      }
+    }
+
+    if (!manifest) {
+      const stored = this.projectAssets.get(object.asset.id);
+      if (stored && (stored.blob || stored.bytes || stored.uri)) {
+        let resolved;
+        let revoke: (() => void) | undefined;
+        let loadResult;
+        try {
+          if (stored.blob || stored.bytes) {
+            ({ resolved, revoke } = await createResolvedAssetForImport({
+              id: object.asset.id,
+              kind: "glb",
+              source: {
+                ...(stored.blob ? { blob: stored.blob } : {}),
+                ...(stored.bytes ? { bytes: stored.bytes } : {}),
+                ...(stored.mimeType ? { mimeType: stored.mimeType } : {}),
+                ...(stored.label ? { label: stored.label } : {}),
+                ...(stored.metadata ? { metadata: stored.metadata } : {})
+              }
+            }));
+          } else if (stored.uri) {
+            resolved = {
+              uri: stored.uri,
+              ...(stored.mimeType ? { mimeType: stored.mimeType } : {}),
+              ...(stored.metadata ? { metadata: stored.metadata } : {})
+            };
+          }
+          if (resolved) {
+            const adapter = options.loader ?? new ThreeGltfLoaderAdapter();
+            loadResult = adapter.analyze
+              ? await adapter.analyze(resolved)
+              : normalizeGltfLoaderOutput(await adapter.load(resolved));
+            const analyzed = sanitizeGlbImportManifestForMetadata(loadResult.manifest ?? createGlbImportManifest({
+              scene: loadResult.scene,
+              animations: loadResult.animations,
+              resolved,
+              diagnostics: loadResult.diagnostics
+            }));
+            diagnostics = mergeDiagnostics(loadResult.diagnostics ?? [], analyzed.diagnostics);
+            if (diagnostics.some((diagnostic) => diagnostic.severity === "error")) {
+              return {
+                ok: false,
+                manifest: analyzed,
+                diagnostics,
+                snapshot: this.store.getSnapshot(),
+                committed: false,
+                error: diagnostics.find((diagnostic) => diagnostic.severity === "error")?.message
+              };
+            }
+            manifest = analyzed;
+          }
+        } catch (error) {
+          const loadDiagnostics = error instanceof GlbImportError
+            ? error.diagnostics
+            : createGlbImportDiagnosticsFromError(error);
+          return {
+            ok: false,
+            diagnostics: loadDiagnostics,
+            snapshot: this.store.getSnapshot(),
+            committed: false,
+            error: error instanceof Error ? error.message : String(error)
+          };
+        } finally {
+          if (loadResult) {
+            disposeObjectTree(loadResult.scene);
+          }
+          revoke?.();
+        }
+      }
+    }
+
+    if (!manifest) {
+      const error = `GLB asset ${object.asset.id} has no import manifest or local payload available.`;
+      return {
+        ok: false,
+        diagnostics: [createSourceInvalidDiagnostic(error)],
+        snapshot: this.store.getSnapshot(),
+        committed: false,
+        error
+      };
+    }
+
+    this.#stopDataRuntime();
+    const commandResult = this.dispatch({
+      type: "create-imported-glb-targets",
+      ownerObjectId: options.ownerObjectId,
+      ...(options.replaceExisting ? { replaceExisting: true } : {}),
+      ...(!existingManifest ? { manifest } : {})
+    });
+    return {
+      ok: commandResult.ok,
+      manifest,
+      diagnostics,
+      commandResult,
+      snapshot: commandResult.snapshot,
+      committed: commandResult.ok,
+      ...(commandResult.error ? { error: commandResult.error } : {})
+    };
   }
 
   importWorkbenchAssets(options: WorkbenchAssetImportOptions): Promise<WorkbenchAssetImportResult[]> {

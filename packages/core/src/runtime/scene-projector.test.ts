@@ -615,6 +615,13 @@ describe("scene projector", () => {
     expect(projector.objects.get(nodeTargetId)).toBe(loadedMesh);
     expect(projector.objects.get(primitiveTargetId)).toBe(loadedMesh);
     expect(loadedMesh.parent).toBe(loadedScene);
+    expect(projector.objects.getTarget(nodeTargetId)).toMatchObject({
+      kind: "imported",
+      ownerObjectId: "object-a",
+      importKey: "glb:object-a/node:nodes/0",
+      matchStatus: "matched",
+      transformable: true
+    });
     expect(projector.objects.getTarget(primitiveTargetId)).toMatchObject({
       kind: "imported",
       ownerObjectId: "object-a",
@@ -622,6 +629,14 @@ describe("scene projector", () => {
       matchStatus: "aliased",
       transformable: false
     });
+    expect(projector.problems).toEqual([]);
+
+    dispatcher.dispatch({
+      type: "set-node-transform",
+      nodeId: primitiveTargetId,
+      transform: { position: [2, 0, 0] }
+    });
+    await projector.project(store.getSnapshot());
     expect(projector.problems).toContainEqual(expect.objectContaining({
       code: "imported-target-non-transformable",
       target: { kind: "imported-target", objectId: "object-a", nodeId: primitiveTargetId, importKey: "glb:object-a/primitive:meshes/0/primitives/0" }
@@ -931,7 +946,7 @@ describe("scene projector", () => {
     });
 
     await projector.project(store.getSnapshot());
-    expect(loadedMesh.position.toArray()).toEqual([1, 2, 3]);
+    expect(loadedMesh.position.toArray()).toEqual([4, 5, 6]);
 
     dispatcher.dispatch({ type: "delete-nodes", nodeIds: [meshTargetId, primitiveTargetId] });
     await projector.project(store.getSnapshot());

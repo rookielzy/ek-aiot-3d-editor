@@ -1190,8 +1190,9 @@ describe("React EditorWorkbench", () => {
     }, expandImportedTargets: true });
     render(<EditorWorkbench editor={editor} rendererFactory={fakeRenderer} />);
     const hierarchy = within(screen.getByLabelText("Hierarchy"));
-    const imported = Object.values(editor.getSnapshot().nodes).find((node) => node.kind === "imported")!;
+    const imported = Object.values(editor.getSnapshot().nodes).find((node) => node.kind === "imported" && node.source.kind === "node")!;
     const importedButton = () => hierarchy.getByRole("treeitem", { name: imported.name });
+    fireEvent.click(hierarchy.getByLabelText("Expand Robot"));
     fireEvent.click(hierarchy.getByText("Robot"));
     fireEvent.click(importedButton(), { ctrlKey: true });
     expect(editor.getSnapshot().selection.nodeIds).toEqual(["object-a", imported.id]);

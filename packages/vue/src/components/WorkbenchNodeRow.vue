@@ -35,7 +35,7 @@
         @dblclick="frameNode"
       >
         <span>{{ row.label }}</span>
-        <small>{{ row.kind }}{{ row.problemCount ? ` · ${row.problemCount}` : "" }}</small>
+        <small>{{ rowKindLabel }}{{ row.problemCount ? ` · ${row.problemCount}` : "" }}</small>
       </button>
       <CommandMenu ref="menu" :label="moreLabel" :trigger-label="moreLabel" icon="more" compact
         :commands="() => commands" :return-focus="() => selectButton" :trigger-tab-index="tabStop === row.id ? 0 : -1" />
@@ -53,6 +53,7 @@
         :matches="matches"
         :collapsed="collapsed"
         :toggle="toggle"
+        :expand-model-nodes="expandModelNodes"
         :tab-stop="tabStop"
         :set-focus="setFocus"
         :navigate="navigate"
@@ -79,6 +80,7 @@ const props = defineProps<{
   matches: ReadonlySet<string>;
   collapsed: ReadonlySet<string>;
   toggle(nodeId: string): void;
+  expandModelNodes(row: WorkbenchHierarchyRow): void;
   tabStop?: string;
   setFocus(nodeId: string): void;
   navigate(nodeId: string, where: -1 | 1 | "first" | "last" | "parent"): void;
@@ -88,7 +90,13 @@ const expanded = computed(() => Boolean(props.search) || !props.collapsed.has(pr
 const selectButton = ref<HTMLButtonElement | null>(null);
 const menu = ref<InstanceType<typeof CommandMenu> | null>(null);
 const moreLabel = computed(() => props.context.i18n.t("reactWorkbench.leftPanel.hierarchy.more", { label: props.row.label }));
-const commands = computed(() => workbenchNodeCommands(props.context, { nodeId: props.row.id }).map((command) => ({
+const rowKindLabel = computed(() => props.row.kind === "imported"
+  ? props.context.i18n.t(`reactWorkbench.leftPanel.hierarchy.importedRole.${props.row.importedRole ?? "node"}`)
+  : props.row.kind);
+const commands = computed(() => workbenchNodeCommands(props.context, {
+  nodeId: props.row.id,
+  onExpandModelNodes: () => props.expandModelNodes(props.row)
+}).map((command) => ({
   ...command,
   label: props.context.i18n.t(command.label),
   title: props.context.i18n.t(command.title),

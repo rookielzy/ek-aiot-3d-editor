@@ -317,6 +317,8 @@ export type {
   Editor,
   EditorOptions,
   EditorWithGlbImport,
+  ExpandImportedGlbTargetsOptions,
+  ExpandImportedGlbTargetsResult,
   ImportGlbAssetOptions,
   ImportGlbAssetResult,
   MountRuntimeOptions,
@@ -510,10 +512,12 @@ export type {
 } from "./project/project-api";
 export type {
   BuildWorkbenchModelOptions,
+  BuildWorkbenchNodeCapabilityOptions,
   WorkbenchAssetItem,
   WorkbenchAssetModel,
   WorkbenchHierarchyModel,
   WorkbenchHierarchyRow,
+  WorkbenchImportedNodeRole,
   WorkbenchMissingAssetItem,
   WorkbenchModel,
   WorkbenchProblemsModel,

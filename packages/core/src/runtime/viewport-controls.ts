@@ -43,6 +43,7 @@ export interface RuntimePointerSelectionInput {
   clientY: number;
   mode?: SelectionMode;
   modifiers?: RuntimePointerSelectionModifiers;
+  drillIn?: boolean;
 }
 
 export interface RuntimeCameraFrameOptions {

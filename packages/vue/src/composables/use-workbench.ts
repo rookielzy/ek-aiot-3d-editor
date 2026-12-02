@@ -35,6 +35,8 @@ import {
   type RuntimeCameraFrameOptions,
   type ReplaceAssetInput,
   type ReplaceAssetResult,
+  type ExpandImportedGlbTargetsOptions,
+  type ExpandImportedGlbTargetsResult,
   type ReimportGlbAssetOptions,
   type ReimportGlbAssetResult,
   type SceneSnapshot,
@@ -109,6 +111,7 @@ export interface WorkbenchAssetContext {
   importFiles(options: Omit<WorkbenchAssetImportOptions, "loader"> & { loader?: WorkbenchAssetImportOptions["loader"] }): Promise<WorkbenchAssetImportResult[]>;
   replaceAsset(input: ReplaceAssetInput): Promise<ReplaceAssetResult>;
   reimportGlbAsset(input: Omit<ReimportGlbAssetOptions, "loader"> & { loader?: ReimportGlbAssetOptions["loader"] }): Promise<ReimportGlbAssetResult>;
+  expandImportedGlbTargets?(input: Omit<ExpandImportedGlbTargetsOptions, "loader"> & { loader?: ExpandImportedGlbTargetsOptions["loader"] }): Promise<ExpandImportedGlbTargetsResult>;
 }
 
 export interface WorkbenchProblemsContext {
@@ -472,6 +475,28 @@ export function useWorkbench(options: UseWorkbenchOptions = {}): UseWorkbenchRes
     });
   }
 
+  function expandImportedGlbTargets(input: Omit<ExpandImportedGlbTargetsOptions, "loader"> & { loader?: ExpandImportedGlbTargetsOptions["loader"] }): Promise<ExpandImportedGlbTargetsResult> {
+    if (currentEditor.value.expandImportedGlbTargets) {
+      return currentEditor.value.expandImportedGlbTargets({
+        ...input,
+        loader: input.loader ?? resolveLoader(options.loader)
+      });
+    }
+    const commandResult = currentEditor.value.dispatch({
+      type: "create-imported-glb-targets",
+      ownerObjectId: input.ownerObjectId,
+      ...(input.replaceExisting ? { replaceExisting: true } : {})
+    });
+    return Promise.resolve({
+      ok: commandResult.ok,
+      diagnostics: [],
+      commandResult,
+      snapshot: commandResult.snapshot,
+      committed: commandResult.ok,
+      ...(commandResult.error ? { error: commandResult.error } : {})
+    });
+  }
+
   function setLocale(nextLocale: WorkbenchLocale): void {
     const normalized = normalizeWorkbenchLocale(nextLocale);
     options.onLocaleChange?.(normalized);
@@ -597,7 +622,8 @@ export function useWorkbench(options: UseWorkbenchOptions = {}): UseWorkbenchRes
       workspaceVersion: assetWorkspaceVersion.value,
       importFiles: importAssetFiles,
       replaceAsset,
-      reimportGlbAsset
+      reimportGlbAsset,
+      expandImportedGlbTargets
     },
     problems: {
       items: model.value.problems.items,

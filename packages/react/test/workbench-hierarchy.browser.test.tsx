@@ -88,9 +88,12 @@ describe("React hierarchy browser verification", () => {
       row("Assembly").focus();
       await userEvent.keyboard("{ArrowDown}");
       await waitFor(() => expect(document.activeElement).toBe(row("Robot")));
-      // The real GLB adds its own scene nodes under the imported target, so walk to the next siblings.
+      expect(row("Robot").getAttribute("aria-expanded")).toBe("false");
+      // Expanding the GLB reveals its 1:1 glTF node child directly (without Scene/Primitive wrapper rows).
+      await userEvent.keyboard("{ArrowRight}");
+      await waitFor(() => expect(row("Robot").getAttribute("aria-expanded")).toBe("true"));
       await userEvent.keyboard("{ArrowDown}");
-      await waitFor(() => expect(document.activeElement).toBe(row("AuxScene")));
+      await waitFor(() => expect(document.activeElement).toBe(row(mesh.name)));
       await userEvent.keyboard("{End}");
       await waitFor(() => expect(document.activeElement).toBe(row("Front view")));
       await userEvent.keyboard("{Home}");

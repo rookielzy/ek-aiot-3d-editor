@@ -60,6 +60,70 @@ describe("material inspector commands", () => {
     });
   });
 
+  it("surfaces own subordinate material slots when selecting a glTF node without spilling into child glTF nodes", () => {
+    const editor = createEditor();
+    const manifest = createGlbImportManifest({
+      gltf: {
+        parser: {
+          json: {
+            scenes: [{ name: "Scene", nodes: [0] }],
+            nodes: [
+              { name: "Chassis", mesh: 0, children: [1] },
+              { name: "Wheel", mesh: 1 }
+            ],
+            meshes: [
+              {
+                name: "ChassisMesh",
+                primitives: [
+                  { attributes: { POSITION: 0 }, material: 0 },
+                  { attributes: { POSITION: 1 }, material: 1 }
+                ]
+              },
+              {
+                name: "WheelMesh",
+                primitives: [{ attributes: { POSITION: 2 }, material: 2 }]
+              }
+            ],
+            materials: [{ name: "Paint" }, { name: "Trim" }, { name: "Rubber" }]
+          }
+        }
+      }
+    });
+    editor.dispatch({
+      type: "import-glb",
+      objectId: "object-a",
+      asset: {
+        id: "asset-a",
+        metadata: attachGlbImportManifestMetadata(undefined, manifest)
+      },
+      expandImportedTargets: true
+    });
+    const snapshot = editor.getSnapshot();
+    const chassisNode = Object.values(snapshot.nodes).find(
+      (node) => node.kind === "imported" && node.source.kind === "node" && node.name === "Chassis"
+    )!;
+    const wheelNode = Object.values(snapshot.nodes).find(
+      (node) => node.kind === "imported" && node.source.kind === "node" && node.name === "Wheel"
+    )!;
+
+    editor.dispatch({ type: "select-node", nodeId: chassisNode.id });
+    const chassisSection = buildInspectorModel(editor.getSnapshot()).material;
+
+    expect(chassisSection.targets.map((target) => target.kind)).toEqual(["object", "material-slot", "material-slot"]);
+    expect(chassisSection.targets[1]!.label).toMatch(/^Paint\b/);
+    expect(chassisSection.targets[2]!.label).toMatch(/^Trim\b/);
+    expect(chassisSection.activeTargetKey).toBe(chassisSection.targets[1]!.key);
+    expect(chassisSection.targets[1]).toMatchObject({ selected: true, preferred: true });
+    expect(chassisSection.targets[2]).toMatchObject({ selected: true, preferred: false });
+
+    editor.dispatch({ type: "select-node", nodeId: wheelNode.id });
+    const wheelSection = buildInspectorModel(editor.getSnapshot()).material;
+
+    expect(wheelSection.targets.map((target) => target.kind)).toEqual(["object", "material-slot"]);
+    expect(wheelSection.targets[1]!.label).toMatch(/^Rubber\b/);
+    expect(wheelSection.targets[1]).toMatchObject({ selected: true, preferred: true });
+  });
+
   it("shows stale material slot assignments as unresolved selectable targets", () => {
     const editor = createExpandedMaterialSlotEditor();
     const slotId = getSlotIds(editor.getSnapshot())[0]!;

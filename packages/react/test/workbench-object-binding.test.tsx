@@ -203,10 +203,11 @@ describe("React object binding authoring", () => {
   it("explains imported, multi-selected, and grouped targets without silent rebinding", () => {
     const editor = createSeedEditor(undefined, true);
     const imported = Object.values(editor.getSnapshot().nodes).find((node) =>
-      node.kind === "imported" && node.ownerObjectId === "object-a"
+      node.kind === "imported" && node.ownerObjectId === "object-a" && node.source.kind === "node"
     );
     if (!imported) throw new Error("Expected an imported target.");
     const view = render(<EditorWorkbench editor={editor} rendererFactory={fakeRenderer} />);
+    fireEvent.click(screen.getByRole("button", { name: "Expand Pump object" }));
     fireEvent.click(screen.getByRole("tab", { name: "Device data" }));
 
     fireEvent.click(screen.getByTitle(imported.name));

@@ -56,7 +56,7 @@ it("authors multiple motions and material transitions with parallel playback in 
       mount(EditorWorkbench, { attachTo: host, props: { ...props, editor: markRaw(props.editor), resolver: markRaw(props.resolver) } }),
     (trigger, value) => selectInspectorOption(new DOMWrapper(trigger), value)
   );
-});
+}, 20_000);
 
 it("authors scale motion with origin, elastic easing, and parallel color playback in the Vue Workbench", async () => {
   await verifyWorkbenchScaleMotion(

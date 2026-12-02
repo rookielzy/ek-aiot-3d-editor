@@ -131,6 +131,8 @@ export async function verifyWorkbenchNodeMotion(
     const canvas = host.querySelector("canvas")!;
     fireEvent.pointerDown(canvas, { clientX: 120, clientY: 120, button: 0, pointerId: 1 });
     fireEvent.pointerUp(canvas, { clientX: 120, clientY: 120, button: 0, pointerId: 1 });
+    expect(editor.getSnapshot().selection.nodeId).toBe("fan");
+    fireEvent.dblClick(canvas, { clientX: 120, clientY: 120, button: 0 });
     expect(editor.getSnapshot().selection.nodeId).toBe(bladeId);
     const motionTab = await inspector.findByRole("tab", { name: labels.tab, exact: true });
     fireEvent.click(motionTab);
@@ -303,7 +305,8 @@ export async function verifyWorkbenchNodeMotion(
 
     // Unresolved GLB target retains its saved motion and can be removed; fixed-rotation and ping-pong can be added directly.
     const treeAfterExit = within(ui.getByRole("tree"));
-    fireEvent.click(treeAfterExit.getByRole("treeitem", { name: "Missing blade" }));
+    await expandTreeRow(treeAfterExit, "Incomplete model");
+    fireEvent.click(await treeAfterExit.findByRole("treeitem", { name: "Missing blade" }));
     const inspectorAfterExit = within(ui.getByRole("complementary", { name: labels.inspector, exact: true }));
     fireEvent.click(await inspectorAfterExit.findByRole("tab", { name: labels.tab, exact: true }));
     const motionAfterExit = within(await inspectorAfterExit.findByRole("tabpanel", { name: labels.tab, exact: true }));
@@ -722,7 +725,8 @@ export async function verifyWorkbenchOneWayMotionAndTriggers(
     const inspector = within(ui.getByRole("complementary", { name: labels.inspector, exact: true }));
     const tree = within(ui.getByRole("tree"));
     await waitFor(() => expect(editor.getRuntime()?.getNodeMotionPreviewState?.(cylinderId)).toBe("ready"));
-    fireEvent.click(tree.getByRole("treeitem", { name: "Cylinder" }));
+    await expandTreeRow(tree, "Station");
+    fireEvent.click(await tree.findByRole("treeitem", { name: "Cylinder" }));
     fireEvent.click(await inspector.findByRole("tab", { name: labels.tab, exact: true }));
     const motion = within(await inspector.findByRole("tabpanel", { name: labels.tab, exact: true }));
     const button = (name: string) => motion.getByRole<HTMLButtonElement>("button", { name, exact: true });
@@ -899,7 +903,8 @@ export async function verifyWorkbenchMultiMotionAndMaterial(
     const inspector = within(ui.getByRole("complementary", { name: labels.inspector, exact: true }));
     const tree = within(ui.getByRole("tree"));
     await waitFor(() => expect(editor.getRuntime()?.getNodeMotionPreviewState?.(bladeId)).toBe("ready"));
-    fireEvent.click(tree.getByRole("treeitem", { name: "Blade" }));
+    await expandTreeRow(tree, "Unit");
+    fireEvent.click(await tree.findByRole("treeitem", { name: "Blade" }));
     fireEvent.click(await inspector.findByRole("tab", { name: labels.tab, exact: true }));
     const motionPanel = await inspector.findByRole("tabpanel", { name: labels.tab, exact: true });
     const motion = within(motionPanel);
@@ -1113,7 +1118,8 @@ export async function verifyWorkbenchScaleMotion(
     const inspector = within(ui.getByRole("complementary", { name: labels.inspector, exact: true }));
     const tree = within(ui.getByRole("tree"));
     await waitFor(() => expect(editor.getRuntime()?.getNodeMotionPreviewState?.(beaconId)).toBe("ready"));
-    fireEvent.click(tree.getByRole("treeitem", { name: "Beacon" }));
+    await expandTreeRow(tree, "Markers");
+    fireEvent.click(await tree.findByRole("treeitem", { name: "Beacon" }));
     fireEvent.click(await inspector.findByRole("tab", { name: labels.tab, exact: true }));
     const motionPanel = await inspector.findByRole("tabpanel", { name: labels.tab, exact: true });
     const motion = within(motionPanel);
@@ -1399,7 +1405,8 @@ export async function verifyWorkbenchDeviceDataMotion(
     const inspector = within(ui.getByRole("complementary", { name: labels.inspector, exact: true }));
     const tree = within(ui.getByRole("tree"));
     await waitFor(() => expect(editor.getRuntime()?.getNodeMotionPreviewState?.(handleId)).toBe("ready"));
-    fireEvent.click(tree.getByRole("treeitem", { name: "ValveHandle" }));
+    await expandTreeRow(tree, "Valve");
+    fireEvent.click(await tree.findByRole("treeitem", { name: "ValveHandle" }));
     fireEvent.click(await inspector.findByRole("tab", { name: labels.tab, exact: true }));
     const motionPanel = await inspector.findByRole("tabpanel", { name: labels.tab, exact: true });
     const motion = within(motionPanel);
@@ -3529,7 +3536,8 @@ export async function verifyWorkbenchUvMotion(
     expect(getNodeMotions(editor.getSnapshot().nodes.pipe)[0]).toMatchObject({ trigger: { kind: "click", targetNodeId: "valve" } });
 
     // 2. Select renderable GLB child Elbow: add scene-load stripes UV motion + parallel material transition
-    fireEvent.click(tree.getByRole("treeitem", { name: "Elbow" }));
+    await expandTreeRow(tree, "Pipe");
+    fireEvent.click(await tree.findByRole("treeitem", { name: "Elbow" }));
     const childPanel = await inspector.findByRole("tabpanel", { name: labels.tab, exact: true });
     const childMotion = within(childPanel);
     fireEvent.click(childMotion.getByRole("button", { name: labels.addUvMotion, exact: true }));
@@ -4077,7 +4085,8 @@ export async function verifyWorkbenchMaterialSlotUvMotion(
     });
 
     // 3. Imported GLB child PipeBody: author ColdPipe (preset) + HotPipe (node texture) in parallel.
-    fireEvent.click(tree.getByRole("treeitem", { name: "PipeBody" }));
+    await expandTreeRow(tree, "DualPipe");
+    fireEvent.click(await tree.findByRole("treeitem", { name: "PipeBody" }));
     await waitFor(() => expect(editor.getSnapshot().selection.nodeId).toBe(pipeBodyNode.id));
     const motionPanel = await getInspector().findByRole("tabpanel", { name: labels.tab, exact: true });
     const motion = within(motionPanel);
@@ -4660,5 +4669,14 @@ export async function verifyWorkbenchUvRealtimeDataMapping(
     pipeMat.dispose();
     pipeMap.dispose();
     host.remove();
+  }
+}
+
+async function expandTreeRow(tree: ReturnType<typeof within>, label: string): Promise<void> {
+  const escaped = label.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+  const toggle = tree.queryByRole("button", { name: new RegExp(`^(Expand|展开) ${escaped}$`) });
+  if (toggle) {
+    fireEvent.click(toggle);
+    await waitFor(() => expect(toggle.getAttribute("aria-expanded")).toBe("true"));
   }
 }

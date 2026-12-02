@@ -122,9 +122,11 @@ describe("Vue object binding authoring", () => {
     const editor = createSeedEditor(undefined, true);
     const wrapper = mountWorkbench(editor);
     const imported = Object.values(editor.getSnapshot().nodes)
-      .find((node) => node.kind === "imported");
+      .find((node) => node.kind === "imported" && node.source.kind === "node");
     expect(imported).toBeTruthy();
 
+    await wrapper.get('[aria-label="Expand Pump object"]').trigger("click");
+    await settle();
     const row = wrapper.findAll("button.ek-workbench__tree-row")
       .find((candidate) => candidate.attributes("title") === imported!.name);
     expect(row, `tree row for ${imported!.name}`).toBeTruthy();

@@ -1,5 +1,5 @@
 import { BoxGeometry, Group, Mesh, MeshBasicMaterial, Object3D, PerspectiveCamera, Scene, type AnimationClip } from "three";
-import { getGlbImportManifestFromMetadata, glbImportDiagnosticToProblem, normalizeGltfLoaderOutput, type GlbImportDiagnostic, type GlbImportManifest } from "../assets/import-pipeline";
+import { createGlbImportManifest, getGlbImportManifestFromMetadata, glbImportDiagnosticToProblem, normalizeGltfLoaderOutput, type GlbImportDiagnostic, type GlbImportManifest } from "../assets/import-pipeline";
 import { AssetResolverBridge } from "../assets/resolver";
 import { createMissingAssetProblem, type Problem } from "../assets/problems";
 import type { ResolvedAsset } from "../assets/types";
@@ -90,6 +90,18 @@ export class SceneProjector {
 
   getLoadedAnimations(objectId: string): readonly AnimationClip[] {
     return this.#loadedAnimations.get(objectId) ?? [];
+  }
+
+  getLoadedManifest(objectId: string): GlbImportManifest | null {
+    const manifest = this.#loadedManifests.get(objectId);
+    if (manifest) {
+      return manifest;
+    }
+    const object = this.objects.getObject(objectId);
+    if (object && !object.userData.problem && !object.userData.runtimePlaceholder) {
+      return createGlbImportManifest({ scene: object });
+    }
+    return null;
   }
 
   setRendererShadowMapAvailable(available: boolean): void {
@@ -417,26 +429,13 @@ export class SceneProjector {
     return runtimeObject;
   }
 
-  #projectImportedNode(node: SceneImportedGlbNode, snapshot: SceneSnapshot): Object3D | null {
+  #projectImportedNode(node: SceneImportedGlbNode, _snapshot: SceneSnapshot): Object3D | null {
     const target = this.objects.getTarget(node.id);
     if (!target || target.kind !== "imported") {
       return null;
     }
 
-    const runtimeObject = target.object;
-    runtimeObject.name = node.name;
-    runtimeObject.userData = {
-      ...runtimeObject.userData,
-      sceneNodeId: node.id,
-      nodeKind: node.kind,
-      ownerObjectId: node.ownerObjectId,
-      importKey: node.importKey,
-      importedTargetMatchStatus: target.matchStatus,
-      importedTargetTransformable: target.transformable,
-      selected: snapshot.selection.nodeIds.includes(node.id),
-      primarySelected: snapshot.selection.nodeId === node.id
-    };
-    return runtimeObject;
+    return target.object;
   }
 
   #projectLightNode(
@@ -727,6 +726,21 @@ export class SceneProjector {
     const activeMatches = matches.filter((match) => match.object && match.status !== "missing" && match.status !== "ambiguous");
     const matchedNodeIds = new Set(activeMatches.map((match) => match.node.id));
     this.#releaseImportedTargetsForOwner(object.id, matchedNodeIds);
+    const authoritativeTransformableObjects = new Set(
+      activeMatches
+        .filter((match) => match.transformable && match.object)
+        .map((match) => match.object!)
+    );
+    const selectedObjects = new Set(
+      activeMatches
+        .filter((match) => match.object && snapshot.selection.nodeIds.includes(match.node.id))
+        .map((match) => match.object!)
+    );
+    const primarySelectedObjects = new Set(
+      activeMatches
+        .filter((match) => match.object && snapshot.selection.nodeId === match.node.id)
+        .map((match) => match.object!)
+    );
 
     for (const match of matches) {
       if (match.node.remap?.status === "unresolved") {
@@ -747,13 +761,13 @@ export class SceneProjector {
       // authored object, not to an imported descendant's cached GLB base pose.
       if (match.object !== ownerRoot) {
         const baseTransform = this.#baseTransformForMatch(match);
-        if (match.transformable && match.node.transform) {
-          applyTransform(match.object, match.node.transform);
-        } else {
+        if (match.transformable) {
+          applyTransform(match.object, match.node.transform ?? baseTransform);
+        } else if (!authoritativeTransformableObjects.has(match.object)) {
           applyTransform(match.object, baseTransform);
         }
       }
-      if (!match.transformable) {
+      if (!match.transformable && shouldReportNonTransformableProblem(match)) {
         this.#addProblem(createImportedTargetNonTransformableProblem(match));
       }
 
@@ -770,17 +784,19 @@ export class SceneProjector {
         selected: snapshot.selection.nodeIds.includes(match.node.id),
         primarySelected: snapshot.selection.nodeId === match.node.id
       });
-      match.object.userData = {
-        ...match.object.userData,
-        sceneNodeId: match.node.id,
-        nodeKind: "imported",
-        ownerObjectId: match.ownerObjectId,
-        importKey: match.importKey,
-        importedTargetMatchStatus: match.status,
-        importedTargetTransformable: match.transformable,
-        selected: snapshot.selection.nodeIds.includes(match.node.id),
-        primarySelected: snapshot.selection.nodeId === match.node.id
-      };
+      if (match.transformable || !authoritativeTransformableObjects.has(match.object)) {
+        match.object.userData = {
+          ...match.object.userData,
+          sceneNodeId: match.node.id,
+          nodeKind: "imported",
+          ownerObjectId: match.ownerObjectId,
+          importKey: match.importKey,
+          importedTargetMatchStatus: match.status,
+          importedTargetTransformable: match.transformable,
+          selected: selectedObjects.has(match.object),
+          primarySelected: primarySelectedObjects.has(match.object)
+        };
+      }
     }
   }
 
@@ -789,12 +805,9 @@ export class SceneProjector {
     if (!object) {
       throw new Error(`Imported target ${match.node.id} does not have a runtime object.`);
     }
-    const previousTarget = this.objects.getTarget(match.node.id);
-    if (previousTarget && previousTarget.object === object) {
-      const previousBase = object.userData.importedTargetBaseTransform;
-      if (isRuntimeTransform(previousBase)) {
-        return cloneTransform(previousBase);
-      }
+    const previousBase = object.userData.importedTargetBaseTransform;
+    if (isRuntimeTransform(previousBase)) {
+      return cloneTransform(previousBase);
     }
     const baseTransform = cloneTransform(match.baseTransform ?? readTransform(object));
     object.userData.importedTargetBaseTransform = cloneTransform(baseTransform);
@@ -811,13 +824,14 @@ export class SceneProjector {
 
   #releaseImportedTarget(nodeId: string): void {
     const target = this.objects.getTarget(nodeId);
+    this.objects.delete(nodeId);
     if (target?.kind === "imported") {
       const ownerRoot = target.ownerObjectId ? this.objects.getObject(target.ownerObjectId) : undefined;
-      if (target.object !== ownerRoot) {
+      const stillOwnedByAnotherTarget = this.objects.getLinkedNodeIds(target.object).length > 0;
+      if (target.object !== ownerRoot && !stillOwnedByAnotherTarget) {
         restoreImportedTargetBaseTransform(target.object);
       }
     }
-    this.objects.delete(nodeId);
   }
 
   #addProblem(problem: Problem): void {
@@ -1002,6 +1016,13 @@ function createProblemPlaceholder(objectId: string): Object3D {
   mesh.userData.sceneObjectId = objectId;
   mesh.userData.problem = true;
   return mesh;
+}
+
+function shouldReportNonTransformableProblem(match: RuntimeImportedTargetMatch): boolean {
+  if (match.node.transform) {
+    return true;
+  }
+  return match.source.kind === "node";
 }
 
 function assertNever(value: never): never {

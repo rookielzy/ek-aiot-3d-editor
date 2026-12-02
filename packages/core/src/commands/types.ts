@@ -92,6 +92,7 @@ export interface CreateImportedGlbTargetsCommand {
   type: "create-imported-glb-targets";
   ownerObjectId: string;
   replaceExisting?: boolean;
+  manifest?: GlbImportManifest;
 }
 
 export interface SelectObjectCommand {

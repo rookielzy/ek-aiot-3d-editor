@@ -369,7 +369,7 @@ describe("Vue EditorWorkbench", () => {
     editor.dispatch({ type: "import-glb", objectId: "object-a", name: "Robot", asset: {
       id: "asset-a", metadata: attachGlbImportManifestMetadata(undefined, createWorkbenchManifest({ twoSlots: true }))
     }, expandImportedTargets: true });
-    const imported = Object.values(editor.getSnapshot().nodes).find((node) => node.kind === "imported")!;
+    const imported = Object.values(editor.getSnapshot().nodes).find((node) => node.kind === "imported" && node.source.kind === "node")!;
     const wrapper = mount(EditorWorkbench, {
       props: { editor, rendererFactory: fakeRenderer },
       slots: { toolbar: ({ snapshot, dispatch }) => h("button", {
@@ -379,6 +379,7 @@ describe("Vue EditorWorkbench", () => {
     });
     const hierarchy = wrapper.get('[aria-label="Hierarchy"]');
     const importedButton = () => hierarchy.findAll(".ek-workbench__tree-row").find((row) => row.text().startsWith(imported.name))!;
+    await hierarchy.get('[aria-label="Expand Robot"]').trigger("click");
     await hierarchy.get('[title="Robot"]').trigger("click");
     await importedButton().trigger("click", { ctrlKey: true });
     expect(editor.getSnapshot().selection.nodeIds).toEqual(["object-a", imported.id]);
@@ -2129,6 +2130,142 @@ describe("Vue EditorWorkbench", () => {
     wrapper.unmount();
     editor.dispose();
   });
+
+  it("starts expanded GLB models collapsed, renders localized glTF node roles, and blocks structural actions on internal nodes", async () => {
+    const editor = markRaw(createEditor());
+    editor.dispatch({ type: "create-group", nodeId: "group-a", name: "Assembly" });
+    editor.dispatch({
+      type: "import-glb",
+      objectId: "car",
+      name: "ToyCar",
+      parentId: "group-a",
+      asset: {
+        id: "car-asset",
+        metadata: attachGlbImportManifestMetadata(undefined, createRichGlbManifest())
+      },
+      expandImportedTargets: true
+    });
+    const wrapper = mount(EditorWorkbench, { props: { editor, rendererFactory: fakeRenderer } });
+    await nextTick();
+
+    const treeRow = (label: string) => wrapper.find(`[role="treeitem"][aria-label="${label}"]`);
+    expect(treeRow("Assembly").attributes("aria-expanded")).toBe("true");
+    expect(treeRow("ToyCar").attributes("aria-expanded")).toBe("false");
+    expect(treeRow("RootAssembly").exists()).toBe(false);
+
+    await wrapper.get('[aria-label="Expand ToyCar"]').trigger("click");
+    await nextTick();
+    expect(treeRow("ToyCar").attributes("aria-expanded")).toBe("true");
+    expect(wrapper.findAll('[role="treeitem"]').map((item) => item.attributes("aria-label"))).toEqual([
+      "Assembly",
+      "ToyCar",
+      "RootAssembly",
+      "Chassis",
+      "HeroCam"
+    ]);
+    expect(treeRow("RootAssembly").text()).toContain("node");
+    expect(treeRow("Chassis").text()).toContain("mesh");
+    expect(treeRow("HeroCam").text()).toContain("camera");
+
+    await wrapper.find(".ek-workbench__locale-switcher select").setValue("zh-CN");
+    await nextTick();
+    expect(treeRow("RootAssembly").text()).toContain("节点");
+    expect(treeRow("Chassis").text()).toContain("网格");
+    expect(treeRow("HeroCam").text()).toContain("相机");
+
+    await wrapper.find(".ek-workbench__locale-switcher select").setValue("en");
+    await nextTick();
+    await treeRow("Chassis").trigger("click");
+    await nextTick();
+
+    const snapshotBefore = editor.getSnapshot();
+    await wrapper.trigger("keydown", { key: "Delete" });
+    await wrapper.trigger("keydown", { key: "d", ctrlKey: true });
+    await wrapper.trigger("keydown", { key: "c", ctrlKey: true });
+    await nextTick();
+    expect(editor.getSnapshot()).toBe(snapshotBefore);
+    expect(editor.clipboard.get()).toBeNull();
+
+    await menuTrigger(wrapper, "Actions for Chassis").trigger("click");
+    await nextTick();
+    for (const command of ["Copy", "Duplicate", "Delete", "Group", "Ungroup"]) {
+      const item = menuItem(command);
+      expect(item.attributes("aria-disabled")).toBe("true");
+      expect(item.attributes("aria-description")).toMatch(/GLB/i);
+    }
+    document.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape" }));
+    wrapper.unmount();
+  });
+
+  it("supports manual undoable Expand model nodes and auto-expands GLBs imported through Assets with material slots", async () => {
+    const editor = markRaw(createEditor());
+    editor.dispatch({
+      type: "import-glb",
+      objectId: "legacy-car",
+      name: "LegacyCar",
+      asset: {
+        id: "legacy-asset",
+        metadata: attachGlbImportManifestMetadata(undefined, createRichGlbManifest())
+      }
+    });
+    editor.dispatch({
+      type: "import-glb",
+      objectId: "bare-glb",
+      name: "BareModel",
+      asset: { id: "bare-asset" }
+    });
+    const urls = mockObjectUrls();
+    const loader: EditorRuntimeOptions["loader"] = {
+      load: vi.fn(async () => new Group()),
+      analyze: vi.fn(async () => ({ scene: new Group(), manifest: createRichGlbManifest() }))
+    };
+    const wrapper = mount(EditorWorkbench, { props: { editor, loader, rendererFactory: fakeRenderer } });
+    await nextTick();
+
+    // Bare GLB without manifest/payload disables Expand model nodes with reason.
+    await menuTrigger(wrapper, "Actions for BareModel").trigger("click");
+    await nextTick();
+    const disabledExpand = menuItem("Expand model nodes");
+    expect(disabledExpand.attributes("aria-disabled")).toBe("true");
+    expect(disabledExpand.attributes("aria-description")).toMatch(/payload|manifest|source/i);
+    document.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape" }));
+    await nextTick();
+
+    // Legacy GLB with manifest expands undoably and opens immediately.
+    await menuTrigger(wrapper, "Actions for LegacyCar").trigger("click");
+    await nextTick();
+    await menuItem("Expand model nodes").trigger("click");
+    await waitForAssertion(() => {
+      expect(wrapper.find('[role="treeitem"][aria-label="LegacyCar"]').attributes("aria-expanded")).toBe("true");
+      expect(wrapper.find('[role="treeitem"][aria-label="Chassis"]').exists()).toBe(true);
+    });
+    editor.undo();
+    await nextTick();
+    expect(wrapper.find('[role="treeitem"][aria-label="Chassis"]').exists()).toBe(false);
+
+    // Importing a GLB via Assets auto-expands internal nodes (starting collapsed) and surfaces material slots.
+    await openPanelView(wrapper, "Assets");
+    const input = wrapper.find('[aria-label="Import assets"]').element as HTMLInputElement;
+    const file = new File([new Uint8Array([1, 2, 3])], "toycar.glb", { type: "model/gltf-binary" });
+    Object.defineProperty(input, "files", { configurable: true, value: [file] });
+    await wrapper.find('[aria-label="Import assets"]').trigger("change");
+    await waitForAssertion(() => {
+      expect(Object.values(editor.getSnapshot().objects).some((obj) => obj.name === "toycar")).toBe(true);
+    });
+
+    await openPanelView(wrapper, "Scene");
+    expect(wrapper.find('[role="treeitem"][aria-label="toycar"]').attributes("aria-expanded")).toBe("false");
+    await wrapper.get('[aria-label="Expand toycar"]').trigger("click");
+    await nextTick();
+    await wrapper.get('[role="treeitem"][aria-label="Chassis"]').trigger("click");
+    await nextTick();
+
+    const targetGroup = wrapper.get('[aria-label="Material target"]');
+    expect(targetGroup.text()).toContain("Paint");
+    expect(targetGroup.text()).toContain("Glass");
+    urls.restore();
+    wrapper.unmount();
+  });
 });
 
 function fakeRenderer(container: HTMLElement): RendererLike {
@@ -2221,6 +2358,32 @@ function createWorkbenchManifest(options: { twoSlots?: boolean } = {}) {
               : [{ attributes: { POSITION: 0 }, material: 0 }]
           }],
           materials: options.twoSlots ? [{ name: "Body" }, { name: "Screen" }] : [{ name: "Red" }]
+        }
+      }
+    }
+  });
+}
+
+function createRichGlbManifest() {
+  return createGlbImportManifest({
+    gltf: {
+      parser: {
+        json: {
+          scenes: [{ name: "Scene", nodes: [0, 2] }],
+          nodes: [
+            { name: "RootAssembly", children: [1] },
+            { name: "Chassis", mesh: 0 },
+            { name: "HeroCam", camera: 0 }
+          ],
+          meshes: [{
+            name: "ChassisMesh",
+            primitives: [
+              { attributes: { POSITION: 0 }, material: 0 },
+              { attributes: { POSITION: 1 }, material: 1 }
+            ]
+          }],
+          materials: [{ name: "Paint" }, { name: "Glass" }],
+          cameras: [{ name: "CamData", type: "perspective" }]
         }
       }
     }

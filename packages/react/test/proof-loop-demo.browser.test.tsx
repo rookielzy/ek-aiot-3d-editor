@@ -547,6 +547,8 @@ describe("proof-loop starter demo browser verification", () => {
         expand.focus();
         await userEvent.keyboard("{Enter}");
         expect(document.activeElement).toBe(expand);
+        const expandRobot = hierarchy.querySelector<HTMLButtonElement>('[aria-label="Expand Robot"]');
+        if (expandRobot) await userEvent.click(expandRobot);
         const row = hierarchy.querySelector<HTMLButtonElement>(`button.ek-workbench__tree-row[title="${mesh.name}"]`)!;
         editor.getRuntime()!.resetCamera();
         const cameraBefore = editor.getRuntime()!.captureCameraView();
@@ -558,7 +560,7 @@ describe("proof-loop starter demo browser verification", () => {
         });
         expect(editor.getRuntime()!.captureCameraView()).not.toEqual(cameraBefore);
         expect(findFieldInput(host, "Position X", 'input[type="number"]')).toBeTruthy();
-        expect(text(hierarchy)).toContain("cannot be transformed independently");
+        expect(text(hierarchy)).not.toContain("cannot be transformed independently");
         if (import.meta.env.VITE_CAPTURE_HIERARCHY) {
           await page.screenshot({ path: `__screenshots__/hierarchy/${framework}-${width}-en.png` });
         }
@@ -581,6 +583,8 @@ describe("proof-loop starter demo browser verification", () => {
         expect(host.querySelector("canvas")).toBe(canvas);
         await clickNodeCommand(host, "Clear selection");
         await userEvent.click(canvas, { position: { x: canvas.clientWidth / 2, y: canvas.clientHeight / 2 } });
+        await waitFor(() => expect(editor.getSnapshot().selection.nodeId).toBe("robot"));
+        await userEvent.dblClick(canvas, { position: { x: canvas.clientWidth / 2, y: canvas.clientHeight / 2 } });
         await waitFor(() => expect(editor.getSnapshot().nodes[editor.getSnapshot().selection.nodeId!]?.kind).toBe("imported"));
         await clickNodeCommand(host, "Clear selection");
         await userEvent.dragAndDrop(canvas, canvas, {
@@ -589,11 +593,11 @@ describe("proof-loop starter demo browser verification", () => {
         });
         await waitFor(() => {
           const snapshot = editor.getSnapshot();
-          expect(snapshot.selection.nodeIds.some((id) => snapshot.nodes[id].kind === "imported")).toBe(true);
+          expect(snapshot.selection.nodeIds).toContain("robot");
           expect(hierarchy.querySelector('[role="treeitem"][aria-selected="true"]')).toBeTruthy();
         });
         await userEvent.keyboard("{Control>}");
-        await userEvent.click(hierarchy.querySelector('button.ek-workbench__tree-row[title="Robot"]')!);
+        await userEvent.click(hierarchy.querySelector(`button.ek-workbench__tree-row[title="${mesh.name}"]`)!);
         await userEvent.keyboard("{/Control}");
         await waitFor(() => expect(editor.getSnapshot().selection.nodeIds.length).toBeGreaterThan(1));
         expect(text(section(host, "Editor status"))).toContain("nodes");
@@ -613,16 +617,14 @@ describe("proof-loop starter demo browser verification", () => {
         const chineseHierarchy = section(host, "层级");
         await userEvent.click(chineseHierarchy.querySelector(`[title="${mesh.name}"]`)!);
         expect(text(section(host, "编辑器状态"))).toContain(mesh.name);
-        const diagnostic = chineseHierarchy.querySelector(".ek-workbench__tree-problem")!;
-        expect(text(diagnostic)).toMatch(/[\u4e00-\u9fff]/);
-        expect(text(diagnostic)).not.toContain("cannot be transformed independently");
+        expect(chineseHierarchy.querySelector(".ek-workbench__tree-problem")).toBeNull();
         await userEvent.fill(chineseHierarchy.querySelector('input[type="search"]')!, "absent");
         expect(text(chineseHierarchy)).toContain("没有匹配的节点");
         await clickByText(host, "清除");
-        await userEvent.click(canvas, { position: { x: canvas.clientWidth / 2, y: canvas.clientHeight / 2 } });
+        await userEvent.dblClick(canvas, { position: { x: canvas.clientWidth / 2, y: canvas.clientHeight / 2 } });
         await waitFor(() => {
           expect(chineseHierarchy.querySelector('[role="treeitem"][aria-selected="true"]')).toBeTruthy();
-          expect(text(section(host, "编辑器状态"))).toContain("选择 Primitive 0");
+          expect(text(section(host, "编辑器状态"))).toContain(`选择 ${mesh.name}`);
         });
         expect((chineseHierarchy.querySelector('input[type="search"]') as HTMLInputElement).value).toBe("");
         if (import.meta.env.VITE_CAPTURE_HIERARCHY) {
@@ -779,7 +781,9 @@ describe("proof-loop starter demo browser verification", () => {
       const textureSelect = findFieldInput(inspector, "map", "select") as HTMLSelectElement;
       await selectInspectorOption(textureSelect, "paint");
       expect(Object.values(editor.getSnapshot().materials.definitions).some((material) => material.override.textures?.map?.assetId === "paint")).toBe(true);
-      await clickHierarchyRow(host, "Primitive 0");
+      const expandPanel = section(host, "Hierarchy").querySelector<HTMLButtonElement>('[aria-label="Expand Panel"]');
+      if (expandPanel) await userEvent.click(expandPanel);
+      await clickHierarchyRow(host, "Body node");
       expect(slot().checked).toBe(true);
       await clickHierarchyRow(host, "Panel");
       expect(radios()[0]!.checked).toBe(true);

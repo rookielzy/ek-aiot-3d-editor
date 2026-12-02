@@ -22,6 +22,7 @@ export interface WorkbenchAssetImportOptions {
   files: readonly WorkbenchAssetImportFile[];
   rasterKind?: WorkbenchRasterImportKind;
   loader?: EditorRuntimeOptions["loader"];
+  expandImportedTargets?: boolean;
 }
 
 export interface WorkbenchAssetImportResult {
@@ -136,6 +137,7 @@ async function importWorkbenchAsset(
       },
       name: stripExtension(label),
       loader: options.loader,
+      expandImportedTargets: options.expandImportedTargets ?? true,
       commit: true
     });
     const assetId = result.commandResult?.ok

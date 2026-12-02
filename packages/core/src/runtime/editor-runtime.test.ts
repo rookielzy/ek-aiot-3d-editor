@@ -1309,7 +1309,18 @@ describe("editor runtime", () => {
     await runtime.project();
     const importedNodeId = findImportedNodeIdByKey(store.getSnapshot(), "glb:object-a/node:nodes/0")!;
 
-    const picked = runtime.selectFromPointer({ clientX: 100, clientY: 100 });
+    const ownerPicked = runtime.selectFromPointer({ clientX: 100, clientY: 100 });
+    await runtime.project();
+    frames.flush();
+
+    expect(ownerPicked.ok).toBe(true);
+    expect(dispatchSpy).toHaveBeenLastCalledWith({ type: "select-node", nodeId: "object-a" });
+    expect(store.getSnapshot().selection).toMatchObject({
+      nodeId: "object-a",
+      objectId: "object-a"
+    });
+
+    const picked = runtime.selectFromPointer({ clientX: 100, clientY: 100, drillIn: true });
     await runtime.project();
     frames.flush();
 
@@ -1389,6 +1400,198 @@ describe("editor runtime", () => {
     frames.flush();
     expect(controls.target.x).toBeCloseTo(4);
     expect(transformControls.attached).toBeNull();
+    runtime.dispose();
+  });
+
+  it("picks top-level GLB on single click, drills into visible glTF node on double click, and switches siblings directly while inside the same GLB", async () => {
+    const container = createSizedContainer(200, 200);
+    const renderer = createFakeRenderer(container);
+    const store = new EditorStore();
+    const dispatcher = new CommandDispatcher(store, new CommandHistory(), new AssetRegistry());
+    const viewportHelpers = new EditorViewportHelperState();
+
+    // Two-part GLB A: LeftPart at x = -1.2, RightPart at x = +1.2; plus separate GLB B at x = 0, y = 1.5
+    const manifestA = createGlbImportManifest({
+      gltf: {
+        parser: {
+          json: {
+            scenes: [{ name: "Scene", nodes: [0, 1] }],
+            nodes: [
+              { name: "LeftPart", mesh: 0 },
+              { name: "RightPart", mesh: 1 }
+            ],
+            meshes: [
+              { name: "LeftMesh", primitives: [{ attributes: { POSITION: 0 }, material: 0 }] },
+              { name: "RightMesh", primitives: [{ attributes: { POSITION: 1 }, material: 0 }] }
+            ],
+            materials: [{ name: "Steel" }]
+          }
+        }
+      }
+    });
+    const manifestB = createNodeAndPrimitiveManifest();
+
+    const loadedA = new Group();
+    const leftMesh = new Mesh(new BoxGeometry(1, 1, 1), new MeshBasicMaterial());
+    leftMesh.name = "LeftPart";
+    leftMesh.position.set(-1.2, 0, 0);
+    const rightMesh = new Mesh(new BoxGeometry(1, 1, 1), new MeshBasicMaterial());
+    rightMesh.name = "RightPart";
+    rightMesh.position.set(1.2, 0, 0);
+    loadedA.add(leftMesh, rightMesh);
+
+    const loadedB = new Group();
+    const bMesh = new Mesh(new BoxGeometry(1, 1, 1), new MeshBasicMaterial());
+    bMesh.name = "Panel";
+    loadedB.add(bMesh);
+
+    const runtime = new ThreeEditorRuntime({
+      container,
+      store,
+      dispatcher,
+      interactions: { pointerSelection: true, viewportHelpers: { grid: false, axes: false, hover: true } },
+      resolver: new AssetResolverBridge((asset) => ({ uri: asset.id === "asset-a" ? "/a.glb" : "/b.glb" })),
+      loader: {
+        analyze: async (resolved) => ({
+          scene: resolved.uri === "/a.glb" ? loadedA : loadedB,
+          manifest: resolved.uri === "/a.glb" ? manifestA : manifestB
+        }),
+        load: async (resolved) => (resolved.uri === "/a.glb" ? loadedA : loadedB)
+      },
+      rendererFactory: () => renderer,
+      viewportHelpers
+    });
+
+    dispatcher.dispatch({
+      type: "import-glb",
+      objectId: "glb-a",
+      asset: { id: "asset-a", metadata: attachGlbImportManifestMetadata(undefined, manifestA) },
+      expandImportedTargets: true
+    });
+    dispatcher.dispatch({
+      type: "import-glb",
+      objectId: "glb-b",
+      asset: { id: "asset-b", metadata: attachGlbImportManifestMetadata(undefined, manifestB) },
+      transform: { position: [0, 1.8, 0] },
+      expandImportedTargets: true
+    });
+    await runtime.project();
+    runtime.scene.updateMatrixWorld(true);
+    runtime.camera.updateMatrixWorld(true);
+
+    const projectToClient = (worldPoint: Vector3) => {
+      const projected = worldPoint.clone().project(runtime.camera);
+      return {
+        clientX: ((projected.x + 1) / 2) * 200,
+        clientY: ((1 - projected.y) / 2) * 200
+      };
+    };
+    const leftPoint = projectToClient(new Vector3(-1.2, 0, 0));
+    const rightPoint = projectToClient(new Vector3(1.2, 0, 0));
+    const glbBPoint = projectToClient(new Vector3(0, 1.8, 0));
+
+    const leftNodeId = findImportedNodeIdByKey(store.getSnapshot(), "glb:glb-a/node:nodes/0")!;
+    const rightNodeId = findImportedNodeIdByKey(store.getSnapshot(), "glb:glb-a/node:nodes/1")!;
+
+    // 1. Hover & single-click on GLB A picks the top-level GLB object
+    renderer.domElement.dispatchEvent(new PointerEvent("pointermove", leftPoint));
+    expect(viewportHelpers.get().hoverNodeId).toBe("glb-a");
+
+    renderer.domElement.dispatchEvent(new PointerEvent("pointerdown", { ...leftPoint, button: 0 }));
+    renderer.domElement.dispatchEvent(new PointerEvent("pointerup", { ...leftPoint, button: 0 }));
+    expect(store.getSnapshot().selection.nodeId).toBe("glb-a");
+
+    // 2. DOM double-click drills into the visible glTF node (never hidden primitive/mesh wrapper)
+    renderer.domElement.dispatchEvent(new MouseEvent("dblclick", { ...leftPoint, button: 0 }));
+    expect(store.getSnapshot().selection.nodeId).toBe(leftNodeId);
+    expect(store.getSnapshot().nodes[leftNodeId]).toMatchObject({ kind: "imported", source: { kind: "node" } });
+
+    // 3. While inside GLB A, hover & single-click on sibling part switches directly to RightPart
+    renderer.domElement.dispatchEvent(new PointerEvent("pointermove", rightPoint));
+    expect(viewportHelpers.get().hoverNodeId).toBe(rightNodeId);
+
+    renderer.domElement.dispatchEvent(new PointerEvent("pointerdown", { ...rightPoint, button: 0 }));
+    renderer.domElement.dispatchEvent(new PointerEvent("pointerup", { ...rightPoint, button: 0 }));
+    expect(store.getSnapshot().selection.nodeId).toBe(rightNodeId);
+
+    // 4. While inside GLB A, single-clicking a DIFFERENT GLB (glb-b) picks glb-b's top-level object first
+    renderer.domElement.dispatchEvent(new PointerEvent("pointermove", glbBPoint));
+    expect(viewportHelpers.get().hoverNodeId).toBe("glb-b");
+
+    renderer.domElement.dispatchEvent(new PointerEvent("pointerdown", { ...glbBPoint, button: 0 }));
+    renderer.domElement.dispatchEvent(new PointerEvent("pointerup", { ...glbBPoint, button: 0 }));
+    expect(store.getSnapshot().selection.nodeId).toBe("glb-b");
+
+    runtime.dispose();
+  });
+
+  it("resolves marquee selection to top-level GLB objects at scene level and visible glTF nodes while drilled inside a GLB", async () => {
+    const container = createSizedContainer(200, 200);
+    const renderer = createFakeRenderer(container);
+    const store = new EditorStore();
+    const dispatcher = new CommandDispatcher(store, new CommandHistory(), new AssetRegistry());
+    const manifest = createGlbImportManifest({
+      gltf: {
+        parser: {
+          json: {
+            scenes: [{ name: "Scene", nodes: [0, 1] }],
+            nodes: [
+              { name: "LeftPart", mesh: 0 },
+              { name: "RightPart", mesh: 1 }
+            ],
+            meshes: [
+              { name: "LeftMesh", primitives: [{ attributes: { POSITION: 0 }, material: 0 }] },
+              { name: "RightMesh", primitives: [{ attributes: { POSITION: 1 }, material: 0 }] }
+            ],
+            materials: [{ name: "Steel" }]
+          }
+        }
+      }
+    });
+    const loaded = new Group();
+    const leftMesh = new Mesh(new BoxGeometry(1, 1, 1), new MeshBasicMaterial());
+    leftMesh.name = "LeftPart";
+    leftMesh.position.set(-1, 0, 0);
+    const rightMesh = new Mesh(new BoxGeometry(1, 1, 1), new MeshBasicMaterial());
+    rightMesh.name = "RightPart";
+    rightMesh.position.set(1, 0, 0);
+    loaded.add(leftMesh, rightMesh);
+
+    const runtime = new ThreeEditorRuntime({
+      container,
+      store,
+      dispatcher,
+      interactions: { marqueeSelection: true },
+      resolver: new AssetResolverBridge(() => ({ uri: "/a.glb" })),
+      loader: {
+        analyze: async () => ({ scene: loaded, manifest }),
+        load: async () => loaded
+      },
+      rendererFactory: () => renderer
+    });
+    dispatcher.dispatch({
+      type: "import-glb",
+      objectId: "glb-a",
+      asset: { id: "asset-a", metadata: attachGlbImportManifestMetadata(undefined, manifest) },
+      expandImportedTargets: true
+    });
+    await runtime.project();
+
+    // At scene level: marquee selects top-level GLB object once (not hidden primitives).
+    renderer.domElement.dispatchEvent(new PointerEvent("pointerdown", { clientX: 10, clientY: 10, button: 0 }));
+    renderer.domElement.dispatchEvent(new PointerEvent("pointermove", { clientX: 190, clientY: 190, button: 0, buttons: 1 }));
+    renderer.domElement.dispatchEvent(new PointerEvent("pointerup", { clientX: 190, clientY: 190, button: 0 }));
+    expect(store.getSnapshot().selection.nodeIds).toEqual(["glb-a"]);
+
+    // While already inside glb-a: marquee selects visible glTF nodes (never hidden primitive/mesh wrappers).
+    const leftNodeId = findImportedNodeIdByKey(store.getSnapshot(), "glb:glb-a/node:nodes/0")!;
+    const rightNodeId = findImportedNodeIdByKey(store.getSnapshot(), "glb:glb-a/node:nodes/1")!;
+    dispatcher.dispatch({ type: "select-node", nodeId: leftNodeId });
+    renderer.domElement.dispatchEvent(new PointerEvent("pointerdown", { clientX: 10, clientY: 10, button: 0 }));
+    renderer.domElement.dispatchEvent(new PointerEvent("pointermove", { clientX: 190, clientY: 190, button: 0, buttons: 1 }));
+    renderer.domElement.dispatchEvent(new PointerEvent("pointerup", { clientX: 190, clientY: 190, button: 0 }));
+    expect([...store.getSnapshot().selection.nodeIds].sort()).toEqual([leftNodeId, rightNodeId].sort());
+
     runtime.dispose();
   });
 

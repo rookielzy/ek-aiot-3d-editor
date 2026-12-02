@@ -8,7 +8,7 @@ import { buildInspectorModel } from "../inspector/selection";
 import { createEnvironmentAssetUnresolvedProblem, createImportedTargetMissingProblem } from "../runtime/problems";
 import { filterAssetWorkspaceItems, sortAssetWorkspaceItems } from "../assets/workspace";
 import type { Problem } from "../problems/types";
-import { buildWorkbenchModel } from "./workbench-model";
+import { buildWorkbenchModel, buildWorkbenchNodeCapability } from "./workbench-model";
 
 describe("workbench model", () => {
   it("matches ungroup availability to the primary node handled by operations", () => {
@@ -415,8 +415,11 @@ describe("workbench model", () => {
       "imported-target-unresolved",
       "imported-material-slot-unresolved"
     ]));
-    expect(model.hierarchy.rows.find((row) => row.id === primitive.id)).toMatchObject({
-      problemCount: 2,
+    const panelNode = Object.values(snapshot.nodes)
+      .find((node) => node.kind === "imported" && node.source.kind === "node")!;
+    expect(model.hierarchy.rows.find((row) => row.id === primitive.id)).toBeUndefined();
+    expect(model.hierarchy.rows.find((row) => row.id === panelNode.id)).toMatchObject({
+      problemCount: 3,
       highestProblemSeverity: "warning"
     });
     expect(model.assets.workspace?.items.find((item) => item.id === "asset-a")).toMatchObject({
@@ -492,7 +495,10 @@ describe("workbench model", () => {
       }
     });
     expect(model.problems.items.map((problem) => problem.code)).toEqual(["imported-material-slot-unresolved"]);
-    expect(model.hierarchy.rows.find((row) => row.id === primitive.id)).toMatchObject({
+    const panelNode = Object.values(snapshot.nodes)
+      .find((node) => node.kind === "imported" && node.source.kind === "node")!;
+    expect(model.hierarchy.rows.find((row) => row.id === primitive.id)).toBeUndefined();
+    expect(model.hierarchy.rows.find((row) => row.id === panelNode.id)).toMatchObject({
       problemCount: 1,
       highestProblemSeverity: "warning"
     });
@@ -840,6 +846,166 @@ describe("workbench model", () => {
     expect(serializedModel).not.toContain("dictionary");
     expect(JSON.stringify(editor.serialize())).not.toContain("workbench.");
     expect(JSON.stringify(editor.serialize())).not.toContain("descriptor");
+  });
+
+  it("folds GLB scene/mesh/primitive/camera wrappers into a 1:1 glTF node tree with imported roles", () => {
+    const editor = createEditor();
+    const manifest = createGlbImportManifest({
+      gltf: {
+        parser: {
+          json: {
+            scenes: [{ name: "Scene", nodes: [0, 3] }],
+            nodes: [
+              { name: "RootAssembly", children: [1, 2] },
+              { name: "Chassis", mesh: 0 },
+              { name: "InteriorEmpty" },
+              { name: "HeroCam", camera: 0 }
+            ],
+            meshes: [{
+              name: "ChassisMesh",
+              primitives: [
+                { attributes: { POSITION: 0 }, material: 0 },
+                { attributes: { POSITION: 1 }, material: 1 }
+              ]
+            }],
+            materials: [{ name: "Paint" }, { name: "Glass" }],
+            cameras: [{ name: "CamData", type: "perspective" }]
+          }
+        }
+      }
+    });
+    editor.dispatch({
+      type: "import-glb",
+      objectId: "car",
+      name: "ToyCar",
+      asset: {
+        id: "car-asset",
+        metadata: attachGlbImportManifestMetadata(undefined, manifest)
+      },
+      expandImportedTargets: true
+    });
+    editor.dispatch({
+      type: "import-glb",
+      objectId: "flat-glb",
+      name: "FlatGLB",
+      asset: { id: "flat-asset" }
+    });
+    const snapshot = editor.getSnapshot();
+    const model = buildWorkbenchModel(snapshot, {
+      inspector: buildInspectorModel(snapshot)
+    });
+
+    // Durable snapshot retains full descriptors (scene/mesh/primitive/camera) for reimport & material slots.
+    const rawImportedKinds = Object.values(snapshot.nodes)
+      .filter((node) => node.kind === "imported")
+      .map((node) => node.source.kind);
+    expect(rawImportedKinds).toEqual(expect.arrayContaining(["scene", "node", "mesh", "primitive", "camera"]));
+
+    // Hierarchy exposes clean 1:1 glTF node rows with accurate depth and importedRole.
+    const carRows = model.hierarchy.rows
+      .filter((row) => row.id === "car" || row.objectId === "car")
+      .map((row) => ({
+        label: row.label,
+        kind: row.kind,
+        depth: row.depth,
+        importedRole: row.importedRole,
+        hasImportedChildren: row.hasImportedChildren
+      }));
+    expect(carRows).toEqual([
+      { label: "ToyCar", kind: "object", depth: 0, importedRole: undefined, hasImportedChildren: true },
+      { label: "RootAssembly", kind: "imported", depth: 1, importedRole: "node", hasImportedChildren: undefined },
+      { label: "Chassis", kind: "imported", depth: 2, importedRole: "mesh", hasImportedChildren: undefined },
+      { label: "InteriorEmpty", kind: "imported", depth: 2, importedRole: "node", hasImportedChildren: undefined },
+      { label: "HeroCam", kind: "imported", depth: 1, importedRole: "camera", hasImportedChildren: undefined }
+    ]);
+    expect(model.hierarchy.rows.find((row) => row.id === "flat-glb")?.hasImportedChildren).toBeUndefined();
+  });
+
+  it("blocks structural actions on imported nodes and exposes expandModelNodes capability on unexpanded GLBs", () => {
+    const editor = createEditor();
+    editor.dispatch({
+      type: "import-glb",
+      objectId: "expanded-glb",
+      name: "Expanded",
+      asset: { id: "asset-exp", metadata: createImportedManifestMetadata() },
+      expandImportedTargets: true
+    });
+    editor.dispatch({
+      type: "import-glb",
+      objectId: "unexpanded-meta",
+      name: "UnexpandedMeta",
+      asset: { id: "asset-meta", metadata: createImportedManifestMetadata() }
+    });
+    editor.dispatch({
+      type: "import-glb",
+      objectId: "unexpanded-bare",
+      name: "UnexpandedBare",
+      asset: { id: "asset-bare" }
+    });
+    editor.dispatch({ type: "create-group", nodeId: "group-a", name: "Group A" });
+
+    const importedNode = Object.values(editor.getSnapshot().nodes).find(
+      (node) => node.kind === "imported" && node.source.kind === "node"
+    )!;
+    editor.dispatch({ type: "select-node", nodeId: importedNode.id });
+    const snapshot = editor.getSnapshot();
+    const model = buildWorkbenchModel(snapshot, {
+      inspector: buildInspectorModel(snapshot)
+    });
+
+    expect(model.toolbar).toMatchObject({
+      canCopy: false,
+      canDuplicate: false,
+      canDelete: false,
+      canGroup: false,
+      canUngroup: false
+    });
+
+    const importedCap = buildWorkbenchNodeCapability(snapshot, importedNode.id);
+    expect(importedCap).toMatchObject({
+      canCopy: false,
+      canDuplicate: false,
+      canDelete: false,
+      canGroup: false,
+      canUngroup: false,
+      reasons: {
+        copy: { key: "workbench.toolbar.disabled.importedSelection.reason" },
+        duplicate: { key: "workbench.toolbar.disabled.importedSelection.reason" },
+        delete: { key: "workbench.toolbar.disabled.importedSelection.reason" },
+        group: { key: "workbench.toolbar.disabled.importedSelection.reason" },
+        ungroup: { key: "workbench.toolbar.disabled.importedSelection.reason" }
+      }
+    });
+    expect(importedCap.showExpandModelNodes).toBeUndefined();
+    expect(importedCap.canExpandModelNodes).toBeUndefined();
+
+    const expandedGlbCap = buildWorkbenchNodeCapability(snapshot, "expanded-glb");
+    expect(expandedGlbCap.showExpandModelNodes).toBeUndefined();
+    expect(expandedGlbCap.canExpandModelNodes).toBeUndefined();
+
+    const unexpandedMetaCap = buildWorkbenchNodeCapability(snapshot, "unexpanded-meta");
+    expect(unexpandedMetaCap.showExpandModelNodes).toBe(true);
+    expect(unexpandedMetaCap.canExpandModelNodes).toBe(true);
+    expect(unexpandedMetaCap.reasons.expandModelNodes).toBeUndefined();
+
+    const unexpandedBareNoSourceCap = buildWorkbenchNodeCapability(snapshot, "unexpanded-bare", {
+      hasAssetSource: () => false
+    });
+    expect(unexpandedBareNoSourceCap.showExpandModelNodes).toBe(true);
+    expect(unexpandedBareNoSourceCap.canExpandModelNodes).toBe(false);
+    expect(unexpandedBareNoSourceCap.reasons.expandModelNodes).toMatchObject({
+      key: "workbench.toolbar.disabled.expandModelNodesUnavailable.reason"
+    });
+
+    const unexpandedBareWithSourceCap = buildWorkbenchNodeCapability(snapshot, "unexpanded-bare", {
+      hasAssetSource: (assetId) => assetId === "asset-bare"
+    });
+    expect(unexpandedBareWithSourceCap.showExpandModelNodes).toBe(true);
+    expect(unexpandedBareWithSourceCap.canExpandModelNodes).toBe(true);
+    expect(unexpandedBareWithSourceCap.reasons.expandModelNodes).toBeUndefined();
+
+    const groupCap = buildWorkbenchNodeCapability(snapshot, "group-a");
+    expect(groupCap.showExpandModelNodes).toBeUndefined();
   });
 });
 

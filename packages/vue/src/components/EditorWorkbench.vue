@@ -221,6 +221,21 @@ const context = computed<ResolvedWorkbenchContext>(() => {
 
 /** Duplicated or pasted objects keep their device binding, so say so once. */
 function runActionWithNotice(action: EditorAction): ReturnType<typeof workbench.runAction> {
+  const toolbar = workbench.model.value.toolbar;
+  if (
+    (action === "copy" && !toolbar.canCopy)
+    || (action === "duplicate" && !toolbar.canDuplicate)
+    || (action === "delete" && !toolbar.canDelete)
+    || (action === "group" && !toolbar.canGroup)
+    || (action === "ungroup" && !toolbar.canUngroup)
+  ) {
+    const selectionIncludesImported = workbench.snapshot.value.selection.nodeIds.some(
+      (nodeId) => workbench.snapshot.value.nodes[nodeId]?.kind === "imported"
+    );
+    if (selectionIncludesImported) {
+      return { ok: false, snapshot: workbench.snapshot.value, error: "GLB internal nodes belong to their model asset." };
+    }
+  }
   if (action !== "duplicate" && action !== "paste") {
     objectOperationNotice.value = null;
     return workbench.runAction(action);
@@ -410,7 +425,7 @@ function onKeyDown(event: KeyboardEvent): void {
   if (resolution.preventDefault) {
     event.preventDefault();
   }
-  workbench.runAction(resolution.action);
+  runActionWithNotice(resolution.action);
 }
 
 onMounted(() => {

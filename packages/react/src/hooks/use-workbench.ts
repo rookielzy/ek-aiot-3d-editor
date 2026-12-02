@@ -29,6 +29,8 @@ import {
   type RuntimeCameraFrameOptions,
   type ReplaceAssetInput,
   type ReplaceAssetResult,
+  type ExpandImportedGlbTargetsOptions,
+  type ExpandImportedGlbTargetsResult,
   type ReimportGlbAssetOptions,
   type ReimportGlbAssetResult,
   type SceneSnapshot,
@@ -108,6 +110,7 @@ export interface WorkbenchAssetContext {
   importFiles(options: Omit<WorkbenchAssetImportOptions, "loader"> & { loader?: WorkbenchAssetImportOptions["loader"] }): Promise<WorkbenchAssetImportResult[]>;
   replaceAsset(input: ReplaceAssetInput): Promise<ReplaceAssetResult>;
   reimportGlbAsset(input: Omit<ReimportGlbAssetOptions, "loader"> & { loader?: ReimportGlbAssetOptions["loader"] }): Promise<ReimportGlbAssetResult>;
+  expandImportedGlbTargets?(input: Omit<ExpandImportedGlbTargetsOptions, "loader"> & { loader?: ExpandImportedGlbTargetsOptions["loader"] }): Promise<ExpandImportedGlbTargetsResult>;
 }
 
 export interface WorkbenchProblemsContext {
@@ -288,6 +291,27 @@ export function useWorkbench(options: UseWorkbenchOptions = {}): UseWorkbenchRes
       ...input,
       loader: input.loader ?? loader
     }), [editor, loader]);
+  const expandImportedGlbTargets = useCallback((input: Omit<ExpandImportedGlbTargetsOptions, "loader"> & { loader?: ExpandImportedGlbTargetsOptions["loader"] }) => {
+    if (editor.expandImportedGlbTargets) {
+      return editor.expandImportedGlbTargets({
+        ...input,
+        loader: input.loader ?? loader
+      });
+    }
+    const commandResult = editor.dispatch({
+      type: "create-imported-glb-targets",
+      ownerObjectId: input.ownerObjectId,
+      ...(input.replaceExisting ? { replaceExisting: true } : {})
+    });
+    return Promise.resolve({
+      ok: commandResult.ok,
+      diagnostics: [],
+      commandResult,
+      snapshot: commandResult.snapshot,
+      committed: commandResult.ok,
+      ...(commandResult.error ? { error: commandResult.error } : {})
+    });
+  }, [editor, loader]);
   const importAssetFiles = useCallback((assetOptions: Omit<WorkbenchAssetImportOptions, "loader"> & { loader?: WorkbenchAssetImportOptions["loader"] }) =>
     editor.importWorkbenchAssets({
       ...assetOptions,
@@ -358,7 +382,8 @@ export function useWorkbench(options: UseWorkbenchOptions = {}): UseWorkbenchRes
     workspaceVersion: assetWorkspaceVersion,
     importFiles: importAssetFiles,
     replaceAsset,
-    reimportGlbAsset
+    reimportGlbAsset,
+    expandImportedGlbTargets
   };
   const problems: WorkbenchProblemsContext = {
     items: model.problems.items,

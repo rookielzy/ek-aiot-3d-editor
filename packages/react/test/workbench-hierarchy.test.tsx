@@ -1,11 +1,13 @@
 import React from "react";
-import { act, fireEvent, render, screen, within } from "@testing-library/react";
+import { Group } from "three";
+import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import {
   attachGlbImportManifestMetadata,
   createEditor,
   createGlbImportManifest,
   planGlbImportRemap,
+  type EditorRuntimeOptions,
   type RendererLike
 } from "@ek-aiot/3d-editor-core";
 import { EditorWorkbench } from "../src/components/EditorWorkbench";
@@ -350,7 +352,9 @@ describe("Workbench hierarchy browsing", () => {
     editor.dispatch({ type: "reimport-glb", ownerObjectId: "object-a", assetId: "asset-a", manifest: replacement, remap });
     await flush();
 
-    const imported = Object.values(editor.getSnapshot().nodes).find((node) => node.kind === "imported")!;
+    const imported = Object.values(editor.getSnapshot().nodes).find((node) => node.kind === "imported" && node.source.kind === "node")!;
+    fireEvent.click(screen.getByRole("button", { name: "Expand Robot" }));
+    await flush();
     expect(row(imported.name).getAttribute("data-severity")).toBeTruthy();
 
     for (const label of [imported.name, "Key light", "Front view"]) {
@@ -362,8 +366,9 @@ describe("Workbench hierarchy browsing", () => {
       firstItem?.focus();
       const menu = screen.getByRole("menu", { name: `Actions for ${label}` });
       const remove = menuItem(menu, "Delete");
-      // Lights and camera views are removed from the inspector, so the row menu says so instead.
-      if (label === imported.name) expect(remove.getAttribute("aria-disabled")).toBe("false");
+      // Lights, camera views, and GLB internal nodes cannot be deleted from a row menu.
+      expect(remove.getAttribute("aria-disabled")).toBe("true");
+      if (label === imported.name) expect(remove.getAttribute("data-tooltip")).toMatch(/GLB/i);
       else expect(remove.getAttribute("data-tooltip")).toMatch(/inspector/);
       await act(async () => { press("Escape"); });
       await flush();
@@ -388,6 +393,155 @@ describe("Workbench hierarchy browsing", () => {
     const before = editor.getSnapshot();
     fireEvent.change(screen.getByLabelText("Search hierarchy"), { target: { value: "Robot" } });
     expect(editor.getSnapshot()).toEqual(before);
+  });
+
+  it("starts expanded GLB models collapsed, shows 1:1 glTF node roles in en and zh-CN, and blocks structural actions on internal nodes", async () => {
+    const editor = createEditor();
+    editor.dispatch({ type: "create-group", nodeId: "group-a", name: "Assembly" });
+    editor.dispatch({
+      type: "import-glb",
+      objectId: "car",
+      name: "ToyCar",
+      parentId: "group-a",
+      asset: {
+        id: "car-asset",
+        metadata: attachGlbImportManifestMetadata(undefined, richGlbManifest())
+      },
+      expandImportedTargets: true
+    });
+    render(<EditorWorkbench editor={editor} rendererFactory={fakeRenderer} rightPanel={() => null} />);
+    await flush();
+
+    // Regular group starts expanded; GLB object with internal nodes starts collapsed.
+    expect(row("Assembly").getAttribute("aria-expanded")).toBe("true");
+    expect(row("ToyCar").getAttribute("aria-expanded")).toBe("false");
+    expect(screen.queryByRole("treeitem", { name: /^RootAssembly$/ })).toBeNull();
+
+    // Expanding ToyCar shows 1:1 glTF nodes (empty node, mesh, camera) with no Scene/Primitive wrappers.
+    fireEvent.click(screen.getByRole("button", { name: "Expand ToyCar" }));
+    await flush();
+    expect(row("ToyCar").getAttribute("aria-expanded")).toBe("true");
+    expect(visibleRows()).toEqual(["Assembly", "ToyCar", "RootAssembly", "Chassis", "HeroCam"]);
+    expect(row("RootAssembly").textContent).toContain("node");
+    expect(row("Chassis").textContent).toContain("mesh");
+    expect(row("HeroCam").textContent).toContain("camera");
+
+    // Switching to zh-CN localizes internal node role badges without translating authored names.
+    fireEvent.change(screen.getByLabelText("Language"), { target: { value: "zh-CN" } });
+    await flush();
+    expect(row("RootAssembly").textContent).toContain("节点");
+    expect(row("Chassis").textContent).toContain("网格");
+    expect(row("HeroCam").textContent).toContain("相机");
+
+    // Structural row-menu actions and keyboard shortcuts are disabled on internal GLB nodes.
+    fireEvent.change(screen.getByLabelText("语言"), { target: { value: "en" } });
+    await flush();
+    fireEvent.click(row("Chassis"));
+    await flush();
+    const workbenchEl = screen.getByLabelText("Hierarchy").closest(".ek-workbench")!;
+    const snapshotBeforeShortcuts = editor.getSnapshot();
+    fireEvent.keyDown(workbenchEl, { key: "Delete" });
+    fireEvent.keyDown(workbenchEl, { key: "d", ctrlKey: true });
+    fireEvent.keyDown(workbenchEl, { key: "c", ctrlKey: true });
+    await flush();
+    expect(editor.getSnapshot()).toBe(snapshotBeforeShortcuts);
+    expect(editor.clipboard.get()).toBeNull();
+
+    row("Chassis").focus();
+    press("ContextMenu");
+    await flush();
+    const menu = screen.getByRole("menu", { name: "Actions for Chassis" });
+    for (const command of ["Copy", "Duplicate", "Delete", "Group", "Ungroup"]) {
+      const item = menuItem(menu, command);
+      expect(item.getAttribute("aria-disabled")).toBe("true");
+      expect(item.getAttribute("data-tooltip")).toMatch(/GLB/i);
+    }
+    await act(async () => { press("Escape"); });
+  });
+
+  it("offers manual undoable Expand model nodes for unexpanded GLBs and disables it when no source is available", async () => {
+    const editor = createEditor();
+    editor.dispatch({
+      type: "import-glb",
+      objectId: "legacy-with-manifest",
+      name: "LegacyCar",
+      asset: {
+        id: "legacy-asset",
+        metadata: attachGlbImportManifestMetadata(undefined, richGlbManifest())
+      }
+    });
+    editor.dispatch({
+      type: "import-glb",
+      objectId: "legacy-bare",
+      name: "BareModel",
+      asset: { id: "bare-asset" }
+    });
+    render(<EditorWorkbench editor={editor} rendererFactory={fakeRenderer} rightPanel={() => null} />);
+    await flush();
+
+    // Bare GLB without manifest or payload shows Expand model nodes disabled with explanation.
+    row("BareModel").focus();
+    press("ContextMenu");
+    await flush();
+    const bareMenu = screen.getByRole("menu", { name: "Actions for BareModel" });
+    const bareExpand = menuItem(bareMenu, "Expand model nodes");
+    expect(bareExpand.getAttribute("aria-disabled")).toBe("true");
+    expect(bareExpand.getAttribute("data-tooltip")).toMatch(/payload|manifest|source/i);
+    await act(async () => { press("Escape"); });
+    await flush();
+
+    // Unexpanded GLB with manifest expands undoably and opens immediately in the left tree.
+    row("LegacyCar").focus();
+    press("ContextMenu");
+    await flush();
+    const carMenu = screen.getByRole("menu", { name: "Actions for LegacyCar" });
+    const carExpand = menuItem(carMenu, "Expand model nodes");
+    expect(carExpand.getAttribute("aria-disabled")).not.toBe("true");
+    await act(async () => { fireEvent.click(carExpand); });
+    await waitFor(() => {
+      expect(row("LegacyCar").getAttribute("aria-expanded")).toBe("true");
+      expect(row("Chassis")).toBeTruthy();
+    });
+
+    // Undo collapses and removes the generated imported nodes cleanly.
+    await act(async () => { editor.undo(); });
+    await flush();
+    expect(screen.queryByRole("treeitem", { name: /^Chassis$/ })).toBeNull();
+  });
+
+  it("auto-expands GLB internal nodes on Workbench asset import and exposes material slots when selecting a mesh node", async () => {
+    const editor = createEditor();
+    const urls = mockObjectUrls();
+    const loader: EditorRuntimeOptions["loader"] = {
+      load: vi.fn(async () => new Group()),
+      analyze: vi.fn(async () => ({ scene: new Group(), manifest: richGlbManifest() }))
+    };
+    render(<EditorWorkbench editor={editor} loader={loader} rendererFactory={fakeRenderer} />);
+    await flush();
+
+    fireEvent.click(screen.getByRole("button", { name: /Assets/ }));
+    const fileInput = screen.getByLabelText("Import assets") as HTMLInputElement;
+    const file = new File([new Uint8Array([1, 2, 3])], "toycar.glb", { type: "model/gltf-binary" });
+    Object.defineProperty(fileInput, "files", { configurable: true, value: [file] });
+    fireEvent.change(fileInput);
+
+    await waitFor(() => {
+      expect(Object.keys(editor.getSnapshot().objects)).toHaveLength(1);
+    });
+    fireEvent.click(screen.getByRole("button", { name: /Scene/ }));
+    await flush();
+
+    // Imported GLB has internal nodes, starts collapsed, and expanding + selecting Chassis surfaces Paint & Glass slots.
+    expect(row("toycar").getAttribute("aria-expanded")).toBe("false");
+    fireEvent.click(screen.getByRole("button", { name: "Expand toycar" }));
+    await flush();
+    fireEvent.click(row("Chassis"));
+    await flush();
+
+    const targetGroup = screen.getByLabelText("Material target");
+    expect(targetGroup.textContent).toContain("Paint");
+    expect(targetGroup.textContent).toContain("Glass");
+    urls.restore();
   });
 });
 
@@ -416,4 +570,44 @@ function manifest() {
       }
     }
   });
+}
+
+function richGlbManifest() {
+  return createGlbImportManifest({
+    gltf: {
+      parser: {
+        json: {
+          scenes: [{ name: "Scene", nodes: [0, 2] }],
+          nodes: [
+            { name: "RootAssembly", children: [1] },
+            { name: "Chassis", mesh: 0 },
+            { name: "HeroCam", camera: 0 }
+          ],
+          meshes: [{
+            name: "ChassisMesh",
+            primitives: [
+              { attributes: { POSITION: 0 }, material: 0 },
+              { attributes: { POSITION: 1 }, material: 1 }
+            ]
+          }],
+          materials: [{ name: "Paint" }, { name: "Glass" }],
+          cameras: [{ name: "CamData", type: "perspective" }]
+        }
+      }
+    }
+  });
+}
+
+function mockObjectUrls() {
+  let count = 0;
+  const originalCreate = URL.createObjectURL;
+  const originalRevoke = URL.revokeObjectURL;
+  URL.createObjectURL = vi.fn(() => `blob:react-hierarchy-${count++}`);
+  URL.revokeObjectURL = vi.fn();
+  return {
+    restore() {
+      URL.createObjectURL = originalCreate;
+      URL.revokeObjectURL = originalRevoke;
+    }
+  };
 }

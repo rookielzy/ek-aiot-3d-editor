@@ -1,3 +1,4 @@
+import { attachGlbImportManifestMetadata, getGlbImportManifestFromMetadata } from "../assets/import-pipeline";
 import { createImportedGlbNodesFromManifest } from "../imported-targets/create";
 import { collectNodeSubtreeIds, removeNodesFromHierarchy } from "../snapshot/hierarchy";
 import type { SceneSnapshot } from "../snapshot/types";
@@ -16,16 +17,50 @@ export function applyCreateImportedGlbTargets(
     throw new Error(`Owner object ${command.ownerObjectId} must be GLB-backed.`);
   }
 
-  const { ownerNode, nodes: importedNodes } = createImportedGlbNodesFromManifest(snapshot, command.ownerObjectId);
-  if (!command.replaceExisting && ownerNode.children.some((childId) => snapshot.nodes[childId]?.kind === "imported")) {
+  let workingSnapshot = snapshot;
+  const manifestToAttach = command.manifest ?? (
+    !getGlbImportManifestFromMetadata(object.asset.metadata)
+      ? getGlbImportManifestFromMetadata(snapshot.assets[object.asset.id]?.metadata)
+      : null
+  );
+  if (manifestToAttach) {
+    const assetEntry = snapshot.assets[object.asset.id];
+    const nextAsset = {
+      ...(assetEntry ?? object.asset),
+      metadata: attachGlbImportManifestMetadata(assetEntry?.metadata ?? object.asset.metadata, manifestToAttach)
+    };
+    const nextObjectAsset = {
+      ...object.asset,
+      metadata: attachGlbImportManifestMetadata(object.asset.metadata, manifestToAttach)
+    };
+    workingSnapshot = {
+      ...snapshot,
+      assets: assetEntry
+        ? {
+            ...snapshot.assets,
+            [object.asset.id]: nextAsset
+          }
+        : snapshot.assets,
+      objects: {
+        ...snapshot.objects,
+        [command.ownerObjectId]: {
+          ...object,
+          asset: nextObjectAsset
+        }
+      }
+    };
+  }
+
+  const { ownerNode, nodes: importedNodes } = createImportedGlbNodesFromManifest(workingSnapshot, command.ownerObjectId);
+  if (!command.replaceExisting && ownerNode.children.some((childId) => workingSnapshot.nodes[childId]?.kind === "imported")) {
     throw new Error(`Owner object ${command.ownerObjectId} already has imported targets.`);
   }
 
   const removedNodeIds = new Set<string>();
   if (command.replaceExisting) {
     for (const childId of ownerNode.children) {
-      if (snapshot.nodes[childId]?.kind === "imported") {
-        for (const subtreeNodeId of collectNodeSubtreeIds(snapshot, childId)) {
+      if (workingSnapshot.nodes[childId]?.kind === "imported") {
+        for (const subtreeNodeId of collectNodeSubtreeIds(workingSnapshot, childId)) {
           removedNodeIds.add(subtreeNodeId);
         }
       }
@@ -33,8 +68,8 @@ export function applyCreateImportedGlbTargets(
   }
 
   const removed = removedNodeIds.size > 0
-    ? removeNodesFromHierarchy(snapshot, removedNodeIds)
-    : { nodes: snapshot.nodes, rootNodeIds: snapshot.rootNodeIds };
+    ? removeNodesFromHierarchy(workingSnapshot, removedNodeIds)
+    : { nodes: workingSnapshot.nodes, rootNodeIds: workingSnapshot.rootNodeIds };
   const existingNodes = removed.nodes;
 
   for (const nodeId of Object.keys(importedNodes)) {
@@ -52,7 +87,7 @@ export function applyCreateImportedGlbTargets(
   }
 
   return syncPayloadsFromNodes({
-    ...snapshot,
+    ...workingSnapshot,
     nodes: {
       ...existingNodes,
       [ownerNode.id]: {

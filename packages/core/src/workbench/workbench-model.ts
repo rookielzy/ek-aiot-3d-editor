@@ -1,3 +1,4 @@
+import { getGlbImportManifestFromMetadata } from "../assets/import-pipeline";
 import {
   buildAssetWorkspaceModel,
   type AssetWorkspaceModel,
@@ -48,10 +49,14 @@ export interface WorkbenchHierarchyModel {
   empty: boolean;
 }
 
+export type WorkbenchImportedNodeRole = "node" | "mesh" | "camera";
+
 export interface WorkbenchHierarchyRow {
   id: string;
   label: string;
   kind: SceneNode["kind"];
+  importedRole?: WorkbenchImportedNodeRole;
+  hasImportedChildren?: boolean;
   depth: number;
   parentId: string | null;
   childIds: string[];
@@ -128,6 +133,10 @@ export interface WorkbenchSelectionModel {
   cameraViewId: string | null;
 }
 
+export interface BuildWorkbenchNodeCapabilityOptions {
+  hasAssetSource?(assetId: string, objectId: string): boolean;
+}
+
 /** Per-node capability, the same rules the toolbar applies to a selection. */
 export interface WorkbenchNodeCapability {
   canCopy: boolean;
@@ -135,7 +144,9 @@ export interface WorkbenchNodeCapability {
   canDelete: boolean;
   canGroup: boolean;
   canUngroup: boolean;
-  reasons: Partial<Record<"copy" | "duplicate" | "delete" | "group" | "ungroup", MessageDescriptor>>;
+  showExpandModelNodes?: boolean;
+  canExpandModelNodes?: boolean;
+  reasons: Partial<Record<"copy" | "duplicate" | "delete" | "group" | "ungroup" | "expandModelNodes", MessageDescriptor>>;
 }
 
 export interface WorkbenchToolbarModel {
@@ -380,34 +391,63 @@ function buildWorkbenchHierarchy(
   problems: readonly WorkbenchProblemItem[]
 ): WorkbenchHierarchyModel {
   const selectedIds = new Set(inspector.selection.nodeIds);
+  const ownersWithGlbNodeTargets = collectOwnersWithGlbNodeTargets(snapshot);
   const rows: WorkbenchHierarchyRow[] = [];
   const roots: WorkbenchHierarchyRow[] = [];
   const visited = new Set<string>();
 
-  const visit = (nodeId: string, depth: number): WorkbenchHierarchyRow | null => {
+  const collectVisibleChildIds = (nodeId: string, seen = new Set<string>()): string[] => {
+    const node = snapshot.nodes[nodeId];
+    if (!node) {
+      return [];
+    }
+    const visibleChildIds: string[] = [];
+    for (const childId of node.children) {
+      if (seen.has(childId)) {
+        continue;
+      }
+      seen.add(childId);
+      const child = snapshot.nodes[childId];
+      if (!child) {
+        continue;
+      }
+      if (isHierarchyNodeVisible(child, ownersWithGlbNodeTargets)) {
+        visibleChildIds.push(childId);
+      } else {
+        visibleChildIds.push(...collectVisibleChildIds(childId, seen));
+      }
+    }
+    return visibleChildIds;
+  };
+
+  const visit = (nodeId: string, depth: number, visibleParentId: string | null): WorkbenchHierarchyRow | null => {
     const node = snapshot.nodes[nodeId];
     if (!node || visited.has(nodeId)) {
       return null;
     }
+    if (!isHierarchyNodeVisible(node, ownersWithGlbNodeTargets)) {
+      return null;
+    }
     visited.add(nodeId);
+    const visibleChildIds = collectVisibleChildIds(nodeId);
     const rowProblems = problems.filter((problem) => problemMatchesNode(snapshot, node, problem));
-    const row = createHierarchyRow(snapshot, node, depth, selectedIds, rowProblems);
+    const row = createHierarchyRow(snapshot, node, depth, visibleParentId, visibleChildIds, selectedIds, rowProblems);
     rows.push(row);
 
-    for (const childId of node.children) {
-      visit(childId, depth + 1);
+    for (const childId of visibleChildIds) {
+      visit(childId, depth + 1, node.id);
     }
     return row;
   };
 
   for (const nodeId of snapshot.rootNodeIds) {
-    const root = visit(nodeId, 0);
+    const root = visit(nodeId, 0, null);
     if (root) {
       roots.push(root);
     }
   }
   for (const nodeId of Object.keys(snapshot.nodes)) {
-    const orphan = visit(nodeId, 0);
+    const orphan = visit(nodeId, 0, null);
     if (orphan) {
       roots.push(orphan);
     }
@@ -423,23 +463,61 @@ function buildWorkbenchHierarchy(
   };
 }
 
+function collectOwnersWithGlbNodeTargets(snapshot: SceneSnapshot): Set<string> {
+  const owners = new Set<string>();
+  for (const node of Object.values(snapshot.nodes)) {
+    if (node.kind === "imported" && node.source.kind === "node") {
+      owners.add(node.ownerObjectId);
+    }
+  }
+  return owners;
+}
+
+function isHierarchyNodeVisible(
+  node: SceneNode,
+  ownersWithGlbNodeTargets: ReadonlySet<string>
+): boolean {
+  if (node.kind !== "imported") {
+    return true;
+  }
+  if (ownersWithGlbNodeTargets.has(node.ownerObjectId)) {
+    return node.source.kind === "node";
+  }
+  return node.source.kind !== "scene";
+}
+
+function resolveImportedNodeRole(node: Extract<SceneNode, { kind: "imported" }>): WorkbenchImportedNodeRole {
+  if (node.source.meshIndex !== undefined || node.source.kind === "mesh") {
+    return "mesh";
+  }
+  if (node.source.cameraIndex !== undefined || node.source.kind === "camera") {
+    return "camera";
+  }
+  return "node";
+}
+
 function createHierarchyRow(
   snapshot: SceneSnapshot,
   node: SceneNode,
   depth: number,
+  parentId: string | null,
+  childIds: readonly string[],
   selectedIds: ReadonlySet<string>,
   problems: readonly WorkbenchProblemItem[]
 ): WorkbenchHierarchyRow {
   const object = node.kind === "object" ? snapshot.objects[node.objectId] : undefined;
   const ownerObject = node.kind === "imported" ? snapshot.objects[node.ownerObjectId] : undefined;
+  const hasImportedChildren = node.kind === "object" && childIds.some((childId) => snapshot.nodes[childId]?.kind === "imported");
 
   return {
     id: node.id,
     label: node.name,
     kind: node.kind,
+    ...(node.kind === "imported" ? { importedRole: resolveImportedNodeRole(node) } : {}),
+    ...(hasImportedChildren ? { hasImportedChildren: true } : {}),
     depth,
-    parentId: node.parentId,
-    childIds: [...node.children],
+    parentId,
+    childIds: [...childIds],
     ...(node.kind === "object" ? { objectId: node.objectId, assetId: object?.asset.id } : {}),
     ...(node.kind === "imported" ? { objectId: node.ownerObjectId, assetId: ownerObject?.asset.id } : {}),
     ...(node.kind === "light" ? { lightId: node.lightId } : {}),
@@ -510,7 +588,9 @@ function buildWorkbenchToolbar(
   const primaryNode = snapshot.selection.nodeId ? snapshot.nodes[snapshot.selection.nodeId] : undefined;
   const selectionIncludesCamera = inspector.selection.nodeIds.some((nodeId) => nodeSubtreeIncludesKind(snapshot, nodeId, "camera"));
   const selectionIncludesDataDisplay = inspector.selection.nodeIds.some((nodeId) => snapshot.nodes[nodeId]?.kind === "data-display");
-  const canCopySelection = selectionCount > 0 && !selectionIncludesCamera && !selectionIncludesDataDisplay;
+  const selectionIncludesImported = inspector.selection.nodeIds.some((nodeId) => snapshot.nodes[nodeId]?.kind === "imported");
+  const canCopySelection = selectionCount > 0 && !selectionIncludesCamera && !selectionIncludesDataDisplay && !selectionIncludesImported;
+  const canDeleteSelection = selectionCount > 0 && !selectionIncludesImported;
 
   const toolbar: WorkbenchToolbarModel = {
     canUndo: options.history.undoCount > 0,
@@ -518,9 +598,9 @@ function buildWorkbenchToolbar(
     canCopy: canCopySelection,
     canPaste: options.canPaste ?? true,
     canDuplicate: canCopySelection,
-    canDelete: selectionCount > 0,
+    canDelete: canDeleteSelection,
     canGroup: selectionCount > 1 && canCopySelection,
-    canUngroup: primaryNode?.kind === "group" || (primaryNode?.kind === "object" && snapshot.objects[primaryNode.objectId].children.length > 0),
+    canUngroup: !selectionIncludesImported && (primaryNode?.kind === "group" || (primaryNode?.kind === "object" && snapshot.objects[primaryNode.objectId].children.length > 0)),
     canSelectAll: Object.keys(snapshot.nodes).length > 0,
     canClearSelection: selectionCount > 0,
     canFrameSelected: options.runtimeReady && selectionCount > 0,
@@ -551,7 +631,14 @@ function buildWorkbenchToolbar(
   const selectNode = reason("selectNode", "Select a node first.");
   const cameraSelection = reason("cameraSelection", "Camera nodes cannot be copied or grouped.");
   const dataDisplaySelection = reason("dataDisplaySelection", "Data display cards cannot be copied or grouped.");
-  const restrictedSelection = selectionIncludesDataDisplay ? dataDisplaySelection : selectionIncludesCamera ? cameraSelection : null;
+  const importedSelection = reason("importedSelection", "GLB internal nodes belong to their model asset. Perform this action on the parent GLB object.");
+  const restrictedSelection = selectionIncludesImported
+    ? importedSelection
+    : selectionIncludesDataDisplay
+      ? dataDisplaySelection
+      : selectionIncludesCamera
+        ? cameraSelection
+        : null;
   const runtime = reason("runtime", "Wait for the viewport to be ready.");
   const emptyScene = reason("emptyScene", "Add a scene node first.");
   const reasons: NonNullable<WorkbenchToolbarModel["disabledReasons"]> = {
@@ -560,9 +647,9 @@ function buildWorkbenchToolbar(
     canCopy: restrictedSelection ?? selectNode,
     canPaste: reason("clipboard", "Copy a node before pasting."),
     canDuplicate: restrictedSelection ?? selectNode,
-    canDelete: selectNode,
+    canDelete: selectionIncludesImported ? importedSelection : selectNode,
     canGroup: restrictedSelection ?? reason("group", "Select at least two nodes to group."),
-    canUngroup: reason("ungroup", "Select a group or an object with children."),
+    canUngroup: selectionIncludesImported ? importedSelection : reason("ungroup", "Select a group or an object with children."),
     canSelectAll: emptyScene,
     canClearSelection: selectNode,
     canFrameSelected: options.runtimeReady ? selectNode : runtime,
@@ -633,47 +720,75 @@ function nodeSubtreeIncludesKind(snapshot: SceneSnapshot, nodeId: string, kind: 
  * reason descriptors the toolbar would produce for that node. An action is available exactly when a
  * durable command can name that node, because an entry that cannot act would only look enabled.
  */
-export function buildWorkbenchNodeCapability(snapshot: SceneSnapshot, nodeId: string): WorkbenchNodeCapability {
+export function buildWorkbenchNodeCapability(
+  snapshot: SceneSnapshot,
+  nodeId: string,
+  options: BuildWorkbenchNodeCapabilityOptions = {}
+): WorkbenchNodeCapability {
   const node: SceneNode | undefined = snapshot.nodes[nodeId];
   const reason = (key: string, fallback: string): MessageDescriptor => createDisplayMessageDescriptor({
     namespace: "workbench", path: `toolbar.disabled.${key}`, field: "reason", fallback
   });
   const selectNode = reason("selectNode", "Select a node first.");
   const cameraSelection = reason("cameraSelection", "Camera nodes cannot be copied or grouped.");
-  const objectId = node?.kind === "object" ? node.objectId : node?.kind === "imported" ? node.ownerObjectId : null;
-  const isObject = Boolean(objectId && snapshot.objects[objectId!]);
+  const importedSelection = reason("importedSelection", "GLB internal nodes belong to their model asset. Perform this action on the parent GLB object.");
+  const object = node?.kind === "object" ? snapshot.objects[node.objectId] : undefined;
+  const isObject = Boolean(object);
+  const isImported = node?.kind === "imported";
   // Cameras cannot be copied, so a camera — itself, or one the node carries with it — blocks those
   // actions. A light is copied on its own, whether or not the scene parks a camera under it.
-  const copyUnit = node?.kind === "object" || node?.kind === "imported" ? nodeId : null;
+  const copyUnit = node?.kind === "object" ? nodeId : null;
   const includesCamera = node?.kind === "camera" || (copyUnit !== null && nodeSubtreeIncludesKind(snapshot, copyUnit, "camera"));
-  const restrictedSelection = node?.kind === "data-display"
-    ? reason("dataDisplaySelection", "Data display cards cannot be copied or grouped.")
-    : includesCamera ? cameraSelection : null;
-  const canUngroup = node?.kind === "group"
-    || (node?.kind === "object" && snapshot.objects[node.objectId].children.length > 0);
+  const restrictedSelection = isImported
+    ? importedSelection
+    : node?.kind === "data-display"
+      ? reason("dataDisplaySelection", "Data display cards cannot be copied or grouped.")
+      : includesCamera ? cameraSelection : null;
+  const canUngroup = !isImported && (
+    node?.kind === "group"
+    || (node?.kind === "object" && snapshot.objects[node.objectId].children.length > 0)
+  );
+  const hasImportedTargets = Boolean(
+    object?.kind === "glb" &&
+    Object.values(snapshot.nodes).some((candidate) => candidate.kind === "imported" && candidate.ownerObjectId === object.id)
+  );
+  const showExpandModelNodes = Boolean(object?.kind === "glb" && !hasImportedTargets);
+  const hasManifest = Boolean(
+    object &&
+    (getGlbImportManifestFromMetadata(object.asset.metadata) ?? getGlbImportManifestFromMetadata(snapshot.assets[object.asset.id]?.metadata))
+  );
+  const canExpandModelNodes = showExpandModelNodes && (
+    hasManifest || Boolean(object && options.hasAssetSource?.(object.asset.id, object.id))
+  );
 
   const capability: WorkbenchNodeCapability = {
     // A light is copied through its own node, and an object through its object, so only a camera
     // in the subtree — or the node itself — blocks these.
     canCopy: Boolean(node) && !restrictedSelection,
     canDuplicate: Boolean(node) && !restrictedSelection,
-    canDelete: isObject,
+    canDelete: isObject && !isImported,
     canGroup: false,
     canUngroup,
+    ...(showExpandModelNodes ? { showExpandModelNodes: true, canExpandModelNodes } : {}),
     reasons: {}
   };
   if (!capability.canCopy) capability.reasons.copy = restrictedSelection ?? selectNode;
   if (!capability.canDuplicate) capability.reasons.duplicate = restrictedSelection ?? selectNode;
   if (!capability.canDelete) {
-    capability.reasons.delete = node?.kind === "light"
-      ? reason("deleteLight", "Remove lights from the inspector.")
-      : node?.kind === "camera"
-        ? reason("deleteCamera", "Remove camera views from the inspector.")
-        : selectNode;
+    capability.reasons.delete = isImported
+      ? importedSelection
+      : node?.kind === "light"
+        ? reason("deleteLight", "Remove lights from the inspector.")
+        : node?.kind === "camera"
+          ? reason("deleteCamera", "Remove camera views from the inspector.")
+          : selectNode;
   }
   // Grouping is a multi-node action, so it is never available from a single node's menu.
-  if (!capability.canGroup) capability.reasons.group = reason("group", "Select at least two nodes to group.");
-  if (!capability.canUngroup) capability.reasons.ungroup = reason("ungroup", "Select a group or an object with children.");
+  if (!capability.canGroup) capability.reasons.group = isImported ? importedSelection : reason("group", "Select at least two nodes to group.");
+  if (!capability.canUngroup) capability.reasons.ungroup = isImported ? importedSelection : reason("ungroup", "Select a group or an object with children.");
+  if (showExpandModelNodes && !canExpandModelNodes) {
+    capability.reasons.expandModelNodes = reason("expandModelNodesUnavailable", "GLB asset payload is unavailable; replace or reimport the asset first.");
+  }
   return capability;
 }
 

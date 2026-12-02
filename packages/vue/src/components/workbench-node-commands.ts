@@ -12,49 +12,73 @@ const nodeActions = [
   { key: "clear-selection", capability: "canClearSelection", binding: "Escape", scene: true }
 ] as const;
 
-export function workbenchNodeCommands(context: ResolvedWorkbenchContext, options: { primary: string } | { nodeId: string }) {
+export function workbenchNodeCommands(
+  context: ResolvedWorkbenchContext,
+  options: { primary: string } | { nodeId: string; onExpandModelNodes?(): void }
+) {
   const nodeId = "nodeId" in options ? options.nodeId : undefined;
-  const target = nodeId ? buildWorkbenchNodeCapability(context.snapshot, nodeId) : undefined;
+  const target = nodeId
+    ? buildWorkbenchNodeCapability(context.snapshot, nodeId, {
+        hasAssetSource: (assetId, objectId) => Boolean(
+          context.assets.payloads?.some((payload) => payload.assetId === assetId && payload.available)
+          || context.runtime?.getLoadedGlbManifest?.(objectId)
+        )
+      })
+    : undefined;
   const toolbar = context.model.toolbar;
-  return nodeActions.flatMap((action) => {
-    const scoped = !("scene" in action);
-    if (target && !scoped) return [];
-    const label = action.key === "select-all" ? "selectAll" : action.key === "clear-selection" ? "clear" : action.key;
-    return [{
-      key: action.key,
-      icon: action.key,
-      label: `reactWorkbench.toolbar.node.${label}.label` as const,
-      title: `reactWorkbench.toolbar.node.${label}.title` as const,
-      shortcut: "primary" in options
-        ? action.binding.startsWith("+") ? `${options.primary}${action.binding}` : action.binding
-        : undefined,
-      disabled: !(target && scoped ? target[action.capability] : toolbar[action.capability]),
-      reason: target && scoped ? target.reasons[action.key] : toolbar.disabledReasons?.[action.capability],
-      onClick: () => {
-        if (nodeId && scoped) {
-          runNodeAction(context, nodeId, action.key);
-          return;
+  const expandCommand = target?.showExpandModelNodes
+    ? [{
+        key: "expand-model-nodes" as const,
+        icon: "group" as const,
+        label: "reactWorkbench.leftPanel.hierarchy.expandModelNodes.label" as const,
+        title: "reactWorkbench.leftPanel.hierarchy.expandModelNodes.title" as const,
+        shortcut: undefined,
+        disabled: !target.canExpandModelNodes,
+        reason: target.reasons.expandModelNodes,
+        onClick: () => {
+          if ("onExpandModelNodes" in options) {
+            options.onExpandModelNodes?.();
+          }
         }
-        context.runAction(action.key);
-      }
-    }];
-  });
+      }]
+    : [];
+  return [
+    ...expandCommand,
+    ...nodeActions.flatMap((action) => {
+      const scoped = !("scene" in action);
+      if (target && !scoped) return [];
+      const label = action.key === "select-all" ? "selectAll" : action.key === "clear-selection" ? "clear" : action.key;
+      return [{
+        key: action.key,
+        icon: action.key,
+        label: `reactWorkbench.toolbar.node.${label}.label` as const,
+        title: `reactWorkbench.toolbar.node.${label}.title` as const,
+        shortcut: "primary" in options
+          ? action.binding.startsWith("+") ? `${options.primary}${action.binding}` : action.binding
+          : undefined,
+        disabled: !(target && scoped ? target[action.capability] : toolbar[action.capability]),
+        reason: target && scoped ? target.reasons[action.key] : toolbar.disabledReasons?.[action.capability],
+        onClick: () => {
+          if (nodeId && scoped) {
+            runNodeAction(context, nodeId, action.key);
+            return;
+          }
+          context.runAction(action.key);
+        }
+      }];
+    })
+  ];
 }
 
 function runNodeAction(context: ResolvedWorkbenchContext, nodeId: string, action: "copy" | "duplicate" | "delete" | "group" | "ungroup"): void {
   const snapshot = context.editor.getSnapshot();
   const node = snapshot.nodes[nodeId];
-  if (!node) return;
-  // An imported target belongs to its owning object, including its expanded targets and overrides.
-  const root = node.kind === "imported"
-    ? Object.values(snapshot.nodes).find((candidate) => candidate.kind === "object" && candidate.objectId === node.ownerObjectId)
-    : node;
-  if (!root) return;
+  if (!node || node.kind === "imported") return;
 
   if (action === "copy" || action === "duplicate") {
-    const payload = root.kind === "object" && collectNodeSubtreeIds(snapshot, root.id).every((id) => snapshot.nodes[id].kind === "object")
-      ? createClipboardPayload(snapshot, [root.objectId])
-      : createNodeClipboardPayload(snapshot, [root.id]);
+    const payload = node.kind === "object" && collectNodeSubtreeIds(snapshot, node.id).every((id) => snapshot.nodes[id].kind === "object")
+      ? createClipboardPayload(snapshot, [node.objectId])
+      : createNodeClipboardPayload(snapshot, [node.id]);
     if (action === "copy") return context.setClipboard(payload);
     context.dispatch(payload.kind === "ek-aiot-3d-editor-nodes"
       ? { type: "paste-objects", payload }
@@ -62,11 +86,11 @@ function runNodeAction(context: ResolvedWorkbenchContext, nodeId: string, action
     return;
   }
 
-  if (action === "ungroup" && root.kind === "group") {
-    context.dispatch({ type: "ungroup-nodes", nodeId: root.id });
+  if (action === "ungroup" && node.kind === "group") {
+    context.dispatch({ type: "ungroup-nodes", nodeId: node.id });
     return;
   }
-  if (root.kind !== "object") return;
-  if (action === "delete") context.dispatch({ type: "delete-objects", objectIds: [root.objectId] });
-  if (action === "ungroup") context.dispatch({ type: "ungroup-objects", objectId: root.objectId });
+  if (node.kind !== "object") return;
+  if (action === "delete") context.dispatch({ type: "delete-objects", objectIds: [node.objectId] });
+  if (action === "ungroup") context.dispatch({ type: "ungroup-objects", objectId: node.objectId });
 }

@@ -129,22 +129,64 @@ function buildMaterialTargets(snapshot: SceneSnapshot, runtimeProblems: readonly
     createObjectTarget(snapshot, ownerObject, selectedNode?.kind === "object", !selectedImported)
   ];
 
-  const importedNodes = getImportedNodesForOwner(snapshot, ownerObject.id)
-    .filter((node) => !selectedImported || node.id === selectedImported.id);
+  const importedNodes = selectedImported
+    ? collectMaterialSlotNodesForImportedSelection(snapshot, selectedImported)
+    : getImportedNodesForOwner(snapshot, ownerObject.id);
+  let assignedPreferredSlot = false;
   for (const node of importedNodes) {
     for (const slot of node.materialSlots ?? []) {
-      targets.push(createSlotTarget(snapshot, runtimeProblems, ownerObject, {
+      const slotTarget = createSlotTarget(snapshot, runtimeProblems, ownerObject, {
         ownerObjectId: ownerObject.id,
         nodeId: node.id,
         importKey: node.importKey,
         slot,
         label: slot.label
-      }, selectedImported?.id === node.id));
+      }, Boolean(selectedImported));
+      if (selectedImported) {
+        if (!slotTarget.unresolved && !assignedPreferredSlot) {
+          slotTarget.preferred = true;
+          assignedPreferredSlot = true;
+        } else {
+          slotTarget.preferred = false;
+        }
+      }
+      targets.push(slotTarget);
     }
   }
 
   appendStaleAssignmentTargets(snapshot, runtimeProblems, ownerObject, targets);
   return targets;
+}
+
+function collectMaterialSlotNodesForImportedSelection(
+  snapshot: SceneSnapshot,
+  selected: SceneImportedGlbNode
+): SceneImportedGlbNode[] {
+  const result: SceneImportedGlbNode[] = [];
+  const visited = new Set<string>();
+  const visit = (node: SceneImportedGlbNode, isRoot: boolean): void => {
+    if (visited.has(node.id)) {
+      return;
+    }
+    visited.add(node.id);
+    result.push(node);
+    for (const childId of node.children) {
+      const child = snapshot.nodes[childId];
+      if (!child || child.kind !== "imported" || child.ownerObjectId !== selected.ownerObjectId) {
+        continue;
+      }
+      // Collect only this glTF node's own mesh/primitive wrapper slots without spilling into child glTF nodes.
+      if (!isRoot && child.source.kind === "node") {
+        continue;
+      }
+      if (isRoot && selected.source.kind === "node" && child.source.kind === "node") {
+        continue;
+      }
+      visit(child, false);
+    }
+  };
+  visit(selected, true);
+  return result;
 }
 
 function createObjectTarget(

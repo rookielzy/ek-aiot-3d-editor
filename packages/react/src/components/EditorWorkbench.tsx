@@ -220,6 +220,20 @@ export function EditorWorkbench({
   const t = workbench.i18n.t;
 
   function runActionWithNotice(action: EditorAction): ReturnType<typeof workbench.runAction> {
+    if (
+      (action === "copy" && !workbench.model.toolbar.canCopy)
+      || (action === "duplicate" && !workbench.model.toolbar.canDuplicate)
+      || (action === "delete" && !workbench.model.toolbar.canDelete)
+      || (action === "group" && !workbench.model.toolbar.canGroup)
+      || (action === "ungroup" && !workbench.model.toolbar.canUngroup)
+    ) {
+      const selectionIncludesImported = workbench.selection.nodeIds.some(
+        (nodeId) => workbench.snapshot.nodes[nodeId]?.kind === "imported"
+      );
+      if (selectionIncludesImported) {
+        return { ok: false, snapshot: workbench.snapshot, error: "GLB internal nodes belong to their model asset." };
+      }
+    }
     if (action !== "duplicate" && action !== "paste") {
       setObjectOperationNotice(null);
       return workbench.runAction(action);

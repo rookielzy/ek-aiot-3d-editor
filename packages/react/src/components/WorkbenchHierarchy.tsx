@@ -21,8 +21,17 @@ export function WorkbenchHierarchy({ context, focus, onFocusHandled }: {
   focus?: { nodeId: string } | null;
   onFocusHandled?(): void;
 }) {
+  const t = context.i18n.t;
+  const selection = context.selection;
+  const { hierarchy } = context.model;
   const [query, setQuery] = useState("");
-  const [collapsed, setCollapsed] = useState<Set<string>>(() => new Set());
+  const [collapsed, setCollapsed] = useState<Set<string>>(() => new Set(
+    hierarchy.rows.filter((row) => row.hasImportedChildren).map((row) => row.id)
+  ));
+  const seenGlbRows = useRef<Set<string>>(new Set(
+    hierarchy.rows.filter((row) => row.hasImportedChildren).map((row) => row.id)
+  ));
+  const pendingExplicitExpand = useRef<Set<string>>(new Set());
   const [focusId, setFocusId] = useState<string | null>(null);
   /** Bumped per external focus request so a repeat request re-runs the same land-and-focus pass. */
   const [focusTick, setFocusTick] = useState(0);
@@ -32,9 +41,6 @@ export function WorkbenchHierarchy({ context, focus, onFocusHandled }: {
   const menu = useCommandMenu();
   const id = useId();
   const elementRef = useRef<HTMLDivElement | null>(null);
-  const t = context.i18n.t;
-  const selection = context.selection;
-  const { hierarchy } = context.model;
   const rows = useMemo(() => new Map(hierarchy.rows.map((row) => [row.id, row])), [hierarchy.rows]);
   const maxDepth = hierarchy.rows.reduce((depth, row) => Math.max(depth, row.depth), 1);
   const search = query.trim().toLocaleLowerCase();
@@ -78,6 +84,31 @@ export function WorkbenchHierarchy({ context, focus, onFocusHandled }: {
   const openRowMenuRef = useRef<string | null>(null);
   const selectionKey = JSON.stringify(selection.nodeIds);
   const previousSelection = useRef(selectionKey);
+  const glbRowsKey = hierarchy.rows.filter((row) => row.hasImportedChildren).map((row) => row.id).join("\u0000");
+
+  // Newly appearing GLB objects with internal nodes start collapsed so large models stay compact,
+  // unless the user explicitly invoked "Expand model nodes" for that row.
+  useLayoutEffect(() => {
+    const currentGlbIds = new Set(glbRowsKey ? glbRowsKey.split("\u0000") : []);
+    for (const seenId of [...seenGlbRows.current]) {
+      if (!currentGlbIds.has(seenId)) {
+        seenGlbRows.current.delete(seenId);
+      }
+    }
+    const newlyAdded: string[] = [];
+    for (const glbId of currentGlbIds) {
+      if (seenGlbRows.current.has(glbId)) continue;
+      seenGlbRows.current.add(glbId);
+      if (pendingExplicitExpand.current.delete(glbId)) continue;
+      newlyAdded.push(glbId);
+    }
+    if (newlyAdded.length === 0) return;
+    setCollapsed((current) => {
+      const next = new Set(current);
+      for (const glbId of newlyAdded) next.add(glbId);
+      return next;
+    });
+  }, [glbRowsKey]);
 
   useLayoutEffect(() => {
     const target = pendingFocus.current;
@@ -327,7 +358,12 @@ export function WorkbenchHierarchy({ context, focus, onFocusHandled }: {
               onKeyDown={(event) => handleRowKey(event, row, expanded)}
             >
               <span>{row.label}</span>
-              <small>{row.kind}{row.problemCount ? ` \u00b7 ${row.problemCount}` : ""}</small>
+              <small>
+                {row.kind === "imported"
+                  ? t(`reactWorkbench.leftPanel.hierarchy.importedRole.${row.importedRole ?? "node"}`)
+                  : row.kind}
+                {row.problemCount ? ` \u00b7 ${row.problemCount}` : ""}
+              </small>
             </button>
             <PopoverTrigger asChild>
               <button
@@ -368,6 +404,22 @@ export function WorkbenchHierarchy({ context, focus, onFocusHandled }: {
                 // The command already named this row, so closing the menu only has to hand focus back.
                 closeRowMenu();
                 run();
+              }}
+              onExpandModelNodes={() => {
+                if (!row.objectId) return;
+                pendingExplicitExpand.current.add(row.id);
+                void context.assets.expandImportedGlbTargets?.({ ownerObjectId: row.objectId }).then((result) => {
+                  if (result?.ok) {
+                    setCollapsed((current) => {
+                      if (!current.has(row.id)) return current;
+                      const next = new Set(current);
+                      next.delete(row.id);
+                      return next;
+                    });
+                  } else {
+                    pendingExplicitExpand.current.delete(row.id);
+                  }
+                });
               }}
               onDismiss={closeRowMenu}
             />
@@ -423,7 +475,7 @@ export function WorkbenchHierarchy({ context, focus, onFocusHandled }: {
  * One row's node commands: the same list, capabilities, and disabled reasons as the viewport's
  * node menu, aimed at this row rather than at whatever the scene selection happened to be.
  */
-function RowMenu({ context, row, nodeId, idPrefix, panelRef, roving, onMoveFocus, onActivate, onCommand, onDismiss }: {
+function RowMenu({ context, row, nodeId, idPrefix, panelRef, roving, onMoveFocus, onActivate, onCommand, onExpandModelNodes, onDismiss }: {
   context: ResolvedWorkbenchContext;
   row: WorkbenchHierarchyRow;
   /** The row the menu acts on, named in every command it issues. */
@@ -434,16 +486,23 @@ function RowMenu({ context, row, nodeId, idPrefix, panelRef, roving, onMoveFocus
   onMoveFocus(panel: HTMLElement | null, where: 1 | -1 | "first" | "last"): void;
   onActivate(commandKey: string): void;
   onCommand(run: () => void): void;
+  onExpandModelNodes(): void;
   onDismiss(): void;
 }) {
   const t = context.i18n.t;
   // The menu belongs to this row, so its commands answer for this row, not for the scene selection.
-  const capability = buildWorkbenchNodeCapability(context.editor.getSnapshot(), nodeId);
+  const capability = buildWorkbenchNodeCapability(context.editor.getSnapshot(), nodeId, {
+    hasAssetSource: (assetId, objectId) => Boolean(
+      context.assets.payloads?.some((payload) => payload.assetId === assetId && payload.available)
+      || context.runtime?.getLoadedGlbManifest?.(objectId)
+    )
+  });
   const group = nodeToolGroup(context, {
     includeShortcuts: false,
     includeSceneCommands: false,
     nodeId,
-    target: capability
+    target: capability,
+    onExpandModelNodes
   });
 
   const commands: CommandMenuCommand[] = group.commands.map((command) => ({
