@@ -1,4 +1,4 @@
-import type { SceneSnapshot } from "../snapshot/types";
+import type { SceneDataDisplayNode, SceneSnapshot } from "../snapshot/types";
 import type { DataObjectBinding, DataQueryId } from "./types";
 
 export interface DataBindingReference {
@@ -40,10 +40,18 @@ export interface DataConnectionQueryReference {
   name: string;
 }
 
+export interface DataDisplayReference {
+  nodeId: string;
+  name: string;
+  deviceId: string;
+  fieldKey: string | null;
+}
+
 export interface DataConnectionReferenceModel {
   connectionId: string;
   queries: readonly DataConnectionQueryReference[];
   bindings: readonly DataBindingReference[];
+  dataDisplays: readonly DataDisplayReference[];
 }
 
 type ReferenceSnapshot = Pick<SceneSnapshot, "dataSources" | "nodes">;
@@ -91,7 +99,7 @@ export function buildDataQueryReferenceModel(
   };
 }
 
-/** Reverse references for one connection: its queries and everything bound through them. */
+/** Reverse references for one connection: its queries, bindings, and data display cards. */
 export function buildDataConnectionReferenceModel(
   snapshot: ReferenceSnapshot,
   connectionId: string
@@ -102,11 +110,20 @@ export function buildDataConnectionReferenceModel(
   const bindings = Object.values(snapshot.dataSources.bindings)
     .filter((binding) => queryIds.has(binding.queryId))
     .map((binding) => toBindingReference(snapshot, binding));
+  const dataDisplays = Object.values(snapshot.nodes)
+    .filter((node): node is SceneDataDisplayNode => node.kind === "data-display" && node.source.connectionId === connectionId)
+    .map((node): DataDisplayReference => ({
+      nodeId: node.id,
+      name: node.name,
+      deviceId: node.source.deviceId,
+      fieldKey: node.source.fieldKey
+    }));
 
   return {
     connectionId,
     queries: queries.map((query) => ({ id: query.id, name: query.name })),
-    bindings
+    bindings,
+    dataDisplays
   };
 }
 

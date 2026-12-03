@@ -86,9 +86,19 @@ export function applyDeleteDataConnection(snapshot: SceneSnapshot, command: Dele
     throw new Error(`connection-not-found: Connection ${command.connectionId} does not exist.`);
   }
 
-  const counts = countDataConnectionReferences(snapshot.dataSources, command.connectionId);
-  if (counts.queryCount > 0 || counts.bindingCount > 0) {
-    throw new Error(`connection-in-use: Connection ${command.connectionId} is in use by ${counts.queryCount} queries.`);
+  const counts = countDataConnectionReferences(snapshot.dataSources, command.connectionId, snapshot.nodes);
+  if (counts.queryCount > 0 || counts.bindingCount > 0 || counts.dataDisplayCount > 0) {
+    const parts: string[] = [];
+    if (counts.queryCount > 0) {
+      parts.push(`${counts.queryCount} queries`);
+    }
+    if (counts.dataDisplayCount > 0) {
+      parts.push(counts.dataDisplayCount === 1 ? "1 data display card" : `${counts.dataDisplayCount} data display cards`);
+    }
+    if (parts.length === 0) {
+      parts.push(`${counts.bindingCount} bindings`);
+    }
+    throw new Error(`connection-in-use: Connection ${command.connectionId} is in use by ${parts.join(" and ")}.`);
   }
 
   const connections = { ...snapshot.dataSources.connections };

@@ -5,6 +5,7 @@ import {
   buildDuplicateDataConnectionCommand,
   buildSaveDataConnectionCommand,
   buildWorkbenchModel,
+  countDataConnectionReferences,
   createDefaultDataQueryUpdatePolicy,
   createEditor,
   createEmptySnapshot,
@@ -505,6 +506,66 @@ describe("data source connections", () => {
 
     expect(editor.getSnapshot().version).toBe(10);
     expect(editor.getSnapshot().dataSources).toEqual({ connections: {}, queries: {}, bindings: {} });
+    editor.dispose();
+  });
+
+  it("blocks deleting a data source referenced by data display cards and reports dataDisplayCount", () => {
+    const editor = createEditor();
+    expect(editor.dispatch({
+      type: "create-data-connection",
+      connection: { id: "connection-a", ...BASE_CONNECTION }
+    }).ok).toBe(true);
+    expect(editor.dispatch({
+      type: "create-data-display",
+      nodeId: "card-1",
+      name: "Pump 1 · Temperature",
+      source: { connectionId: "connection-a", deviceId: "pump-1", fieldKey: "temperature" }
+    }).ok).toBe(true);
+    expect(editor.dispatch({
+      type: "create-data-display",
+      nodeId: "card-2",
+      name: "Pump 1 · Status",
+      source: { connectionId: "connection-a", deviceId: "pump-1", fieldKey: null }
+    }).ok).toBe(true);
+
+    const snapshot = editor.getSnapshot();
+    expect(countDataConnectionReferences(snapshot.dataSources, "connection-a", snapshot.nodes)).toEqual({
+      queryCount: 0,
+      bindingCount: 0,
+      dataDisplayCount: 2
+    });
+    const workspace = buildDataSourcesWorkspaceModel(snapshot);
+    expect(workspace.referencedCount).toBe(1);
+    expect(workspace.connections[0]).toMatchObject({
+      id: "connection-a",
+      queryCount: 0,
+      bindingCount: 0,
+      dataDisplayCount: 2,
+      referenced: true
+    });
+
+    const built = buildDeleteDataConnectionCommand(snapshot, "connection-a");
+    expect(built.ok).toBe(false);
+    expect(!built.ok && built.problems.map((problem) => problem.code)).toEqual(["connection-in-use"]);
+
+    const before = editor.serialize();
+    const historyBefore = editor.getHistoryState();
+    const blocked = editor.dispatch({ type: "delete-data-connection", connectionId: "connection-a" });
+    expect(blocked.ok).toBe(false);
+    expect(blocked.error).toContain("connection-in-use");
+    expect(editor.serialize()).toEqual(before);
+    expect(editor.getHistoryState()).toEqual(historyBefore);
+
+    // Deleting both cards unblocks connection deletion.
+    expect(editor.dispatch({ type: "delete-nodes", nodeIds: ["card-1", "card-2"] }).ok).toBe(true);
+    expect(buildDataSourcesWorkspaceModel(editor.getSnapshot()).connections[0]).toMatchObject({
+      dataDisplayCount: 0,
+      referenced: false
+    });
+    const unblocked = buildDeleteDataConnectionCommand(editor.getSnapshot(), "connection-a");
+    expect(unblocked.ok).toBe(true);
+    expect(editor.dispatch({ type: "delete-data-connection", connectionId: "connection-a" }).ok).toBe(true);
+    expect(editor.getSnapshot().dataSources.connections).toEqual({});
     editor.dispose();
   });
 });

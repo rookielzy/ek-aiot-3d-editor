@@ -414,6 +414,7 @@ export interface DataConnectionValidationResult {
 export interface DataConnectionReferenceCounts {
   queryCount: number;
   bindingCount: number;
+  dataDisplayCount: number;
 }
 
 export interface DataQueryReferenceCounts {

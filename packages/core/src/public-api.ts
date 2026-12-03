@@ -113,6 +113,7 @@ export type {
   DataBindingReference,
   DataConnectionQueryReference,
   DataConnectionReferenceModel,
+  DataDisplayReference,
   DataQueryParameterUsage,
   DataQueryPropertyUsage,
   DataQueryReferenceModel
@@ -205,6 +206,18 @@ export type {
   DataRestoreOutcomeKind,
   NodeMotionDataConfigInspection
 } from "./data-sources/config-problems";
+export type {
+  DataDeviceRealtimeAuthPause,
+  DataDeviceRealtimeDeviceState,
+  DataDeviceRealtimeDeviceStatus,
+  DataDeviceRealtimeDeviceSubscriber,
+  DataDeviceRealtimePhase,
+  DataDeviceRealtimeProblem,
+  DataDeviceRealtimeState,
+  DataDeviceRealtimeStatus,
+  DataDeviceRealtimeSubscriber
+} from "./data-sources/device-realtime";
+export { hasStandardDeviceEndpoints } from "./data-sources/device-realtime";
 export type {
   DataQueryDraftExecutionOptions,
   DataQueryResponse,

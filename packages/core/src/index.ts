@@ -170,6 +170,7 @@ export type {
   DataBindingReference,
   DataConnectionQueryReference,
   DataConnectionReferenceModel,
+  DataDisplayReference,
   DataQueryResponse,
   DataQueryUpdatePolicy,
   DataQueryRunHandle,
@@ -909,6 +910,18 @@ export {
   applyAuthoredCameraViewToRuntime
 } from "./public-api";
 export { formatDataDisplayText, formatDeviceRealtimeField, type DataDeviceListItem, type DataDeviceRealtimeItem, type DataDeviceRealtimeField } from "./data-sources/device-response";
+export {
+  hasStandardDeviceEndpoints,
+  type DataDeviceRealtimeAuthPause,
+  type DataDeviceRealtimeDeviceState,
+  type DataDeviceRealtimeDeviceStatus,
+  type DataDeviceRealtimeDeviceSubscriber,
+  type DataDeviceRealtimePhase,
+  type DataDeviceRealtimeProblem,
+  type DataDeviceRealtimeState,
+  type DataDeviceRealtimeStatus,
+  type DataDeviceRealtimeSubscriber
+} from "./public-api";
 export type { DataDeviceReadResult } from "./data-sources/service";
 export { buildSetDataDisplayAnchorCommand, getDataDisplayAnchorOptions } from "./commands/data-display";
 export type { CreateDataDisplayCommand, SetDataDisplayAnchorCommand, UpdateDataDisplayStyleCommand } from "./commands/types";

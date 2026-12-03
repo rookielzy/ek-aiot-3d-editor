@@ -155,6 +155,10 @@ import {
   type DataConnection,
   type DataConnectionDraft,
   type DataCredentialDescriptor,
+  type DataDeviceRealtimeDeviceState,
+  type DataDeviceRealtimeState,
+  type DataDisplayReference,
+  hasStandardDeviceEndpoints,
   type DataRestoreOutcome,
   type ProjectRestoreOutcome,
   type DataQueryDraft,
@@ -765,6 +769,13 @@ describe("core public API", () => {
     const editorWithImport: EditorWithGlbImport = createEditor();
     const baseEditor: Editor = editorWithImport;
     const editorDataService: EditorDataService | undefined = editorWithImport.getDataService?.();
+    const realtimeState: DataDeviceRealtimeState | undefined = editorDataService?.getDeviceRealtimeState(dataConnection.id);
+    const realtimeDeviceState: DataDeviceRealtimeDeviceState | undefined = editorDataService?.getDeviceRealtime(dataConnection.id, "pump-01");
+    const displayRefs: readonly DataDisplayReference[] = [];
+    expect(hasStandardDeviceEndpoints(dataConnection)).toBe(false);
+    expect(realtimeState?.status).toBe("idle");
+    expect(realtimeDeviceState?.status).toBe("idle");
+    expect(displayRefs).toEqual([]);
     const editorWithExecutor = createEditor({ executor: requestExecutor });
     const editorWithExecutorDataService: EditorDataService | undefined = editorWithExecutor.getDataService?.();
     const readonlyMarqueeSelection: ReadonlyEditorMarqueeSelectionState | undefined = baseEditor.marqueeSelection;

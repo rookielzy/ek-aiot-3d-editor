@@ -1,7 +1,24 @@
 import type { JsonValue } from "../snapshot/json";
 import type { SceneSnapshot } from "../snapshot/types";
-import { DEFAULT_DATA_MAX_RESPONSE_BYTES, MAX_DATA_QUERY_RETRY_BACKOFF_MS } from "./defaults";
-import { validateDeviceEndpointResponse, type DataDeviceEndpointRecords } from "./device-response";
+import {
+  DEFAULT_DATA_MAX_RESPONSE_BYTES,
+  DEFAULT_DATA_QUERY_REFRESH_INTERVAL_MS,
+  MAX_DATA_QUERY_RETRY_BACKOFF_MS
+} from "./defaults";
+import {
+  createIdleDeviceRealtimeState,
+  freezeDeviceRealtimeRecords,
+  projectDeviceRealtimeDeviceState,
+  type DataDeviceRealtimeAuthPause,
+  type DataDeviceRealtimeDeviceState,
+  type DataDeviceRealtimeDeviceSubscriber,
+  type DataDeviceRealtimePhase,
+  type DataDeviceRealtimeProblem,
+  type DataDeviceRealtimeState,
+  type DataDeviceRealtimeStatus,
+  type DataDeviceRealtimeSubscriber
+} from "./device-realtime";
+import { validateDeviceEndpointResponse, type DataDeviceEndpointRecords, type DataDeviceRealtimeItem } from "./device-response";
 import { mapDataQueryBody, type DataMappedEntity, type DataMappingProblem } from "./mapping";
 import {
   buildDataQueryRequest,
@@ -127,6 +144,15 @@ export interface EditorDataService {
     connectionId: string, kind: Kind, signal: AbortSignal
   ): Promise<DataDeviceReadResult<Kind>>;
   getDeviceReadRevision?(): number;
+  getDeviceRealtimeState(connectionId: string): DataDeviceRealtimeState;
+  subscribeDeviceRealtime(connectionId: string, subscriber: DataDeviceRealtimeSubscriber): () => void;
+  refreshDeviceRealtime(connectionId: string): Promise<DataDeviceRealtimeState>;
+  getDeviceRealtime(connectionId: string, deviceId: string): DataDeviceRealtimeDeviceState;
+  subscribeDeviceRealtimeDevice(
+    connectionId: string,
+    deviceId: string,
+    subscriber: DataDeviceRealtimeDeviceSubscriber
+  ): () => void;
   cancelQueryRun(runId: string): boolean;
   invalidateQueryRuns(): void;
   getObjectDataState(): DataObjectDataState;
@@ -213,7 +239,40 @@ type PreviewOutcome =
   | { kind: "paused"; status: number; problems: readonly DataObjectRuntimeProblem[] }
   | { kind: "fatal"; problems: readonly DataObjectRuntimeProblem[]; receivedAt: number | null };
 
+interface RealtimeChannel {
+  connectionId: string;
+  configKey: string;
+  configuredEndpointMethod: DataQueryMethod | null;
+  subscribers: Set<DataDeviceRealtimeSubscriber>;
+  waiters: Array<(state: DataDeviceRealtimeState) => void>;
+  status: DataDeviceRealtimeStatus;
+  phase: DataDeviceRealtimePhase;
+  method: DataQueryMethod | null;
+  records: readonly DataDeviceRealtimeItem[];
+  recordsByDeviceId: Readonly<Record<string, DataDeviceRealtimeItem>>;
+  receivedAt: number | null;
+  lastAttemptAt: number | null;
+  lastCompletedAt: number | null;
+  nextRefreshAt: number | null;
+  retryBackoffMs: number | null;
+  failureCount: number;
+  paused: DataDeviceRealtimeAuthPause | null;
+  problems: readonly DataDeviceRealtimeProblem[];
+  controller: AbortController | null;
+  timeoutTimer: ReturnType<typeof setTimeout> | null;
+  pollTimer: ReturnType<typeof setTimeout> | null;
+  runToken: number;
+  state: DataDeviceRealtimeState;
+}
+
+type RealtimeOutcome =
+  | { kind: "success"; records: readonly DataDeviceRealtimeItem[]; receivedAt: number }
+  | { kind: "retry"; problems: readonly DataDeviceRealtimeProblem[]; retryAfterMs: number | null }
+  | { kind: "paused"; status: number; problems: readonly DataDeviceRealtimeProblem[] }
+  | { kind: "fatal"; problems: readonly DataDeviceRealtimeProblem[] };
+
 const MAX_CONCURRENT_PREVIEW_REQUESTS = 4;
+const MAX_CONCURRENT_REALTIME_REQUESTS = 4;
 
 export class CoreDataService implements EditorDataService {
   readonly #getSnapshot: CoreDataServiceOptions["getSnapshot"];
@@ -225,6 +284,9 @@ export class CoreDataService implements EditorDataService {
   readonly #activeContexts = new Set<string>();
   readonly #refreshWaiters: Array<() => void> = [];
   readonly #deviceRuns = new Map<ActiveRun, string>();
+  readonly #realtimeChannels = new Map<string, RealtimeChannel>();
+  readonly #realtimeQueue: string[] = [];
+  readonly #activeRealtimeChannels = new Set<string>();
   #executor: DataRequestExecutor | null;
   #credentials: readonly DataCredentialDescriptor[];
   #hostRevision: number;
@@ -292,6 +354,7 @@ export class CoreDataService implements EditorDataService {
   resetDeviceReads(): void {
     if (this.#disposed) return;
     this.#cancelDeviceRuns();
+    this.#resetRealtimeChannels("reset");
     this.#deviceReadRevision += 1;
     this.#publish(this.#state);
   }
@@ -330,6 +393,7 @@ export class CoreDataService implements EditorDataService {
     this.#hostRevision = nextRevision;
 
     this.#cancelDeviceRuns();
+    this.#resetRealtimeChannels("host");
     this.#invalidateActive();
     this.#cancelAllContexts();
     this.#objectStates = {};
@@ -367,6 +431,82 @@ export class CoreDataService implements EditorDataService {
         this.cancelQueryRun(runId);
       }
     };
+  }
+
+  getDeviceRealtimeState(connectionId: string): DataDeviceRealtimeState {
+    const channel = this.#realtimeChannels.get(connectionId);
+    if (channel) {
+      return channel.state;
+    }
+    return createIdleDeviceRealtimeState(connectionId, this.#hostRevision);
+  }
+
+  getDeviceRealtime(connectionId: string, deviceId: string): DataDeviceRealtimeDeviceState {
+    return projectDeviceRealtimeDeviceState(this.getDeviceRealtimeState(connectionId), deviceId);
+  }
+
+  subscribeDeviceRealtime(
+    connectionId: string,
+    subscriber: DataDeviceRealtimeSubscriber
+  ): () => void {
+    if (this.#disposed) {
+      return () => {};
+    }
+    const channel = this.#getOrCreateRealtimeChannel(connectionId);
+    const wasEmpty = channel.subscribers.size === 0;
+    channel.subscribers.add(subscriber);
+    this.#syncRealtimeState(channel);
+
+    if (wasEmpty) {
+      const published = this.#startRealtimeChannelOnSubscribe(channel);
+      if (!published && channel.subscribers.has(subscriber)) {
+        this.#notifyRealtimeSubscriber(subscriber, channel.state);
+      }
+    } else {
+      this.#notifyRealtimeSubscriber(subscriber, channel.state);
+    }
+
+    return () => {
+      if (!channel.subscribers.delete(subscriber)) {
+        return;
+      }
+      if (channel.subscribers.size === 0) {
+        this.#stopRealtimeChannel(channel);
+      } else {
+        this.#syncRealtimeState(channel);
+      }
+    };
+  }
+
+  subscribeDeviceRealtimeDevice(
+    connectionId: string,
+    deviceId: string,
+    subscriber: DataDeviceRealtimeDeviceSubscriber
+  ): () => void {
+    return this.subscribeDeviceRealtime(connectionId, (state) => {
+      subscriber(projectDeviceRealtimeDeviceState(state, deviceId));
+    });
+  }
+
+  refreshDeviceRealtime(connectionId: string): Promise<DataDeviceRealtimeState> {
+    if (this.#disposed) {
+      return Promise.resolve(this.getDeviceRealtimeState(connectionId));
+    }
+    const channel = this.#getOrCreateRealtimeChannel(connectionId);
+    if (channel.phase === "queued" || channel.phase === "requesting") {
+      return new Promise((resolve) => {
+        channel.waiters.push(resolve);
+      });
+    }
+    const prepared = this.#prepareRealtimeRequest(channel);
+    if (!prepared.ok) {
+      this.#setRealtimeConfigError(channel, prepared.method, prepared.problems);
+      return Promise.resolve(channel.state);
+    }
+    return new Promise((resolve) => {
+      channel.waiters.push(resolve);
+      this.#enqueueRealtimeChannel(channel, { resetErrorToLoading: true });
+    });
   }
 
   async readDeviceEndpoint<Kind extends DataDeviceEndpointKind>(
@@ -510,6 +650,7 @@ export class CoreDataService implements EditorDataService {
     this.#previewEnabled = false;
     this.#previewLastRefreshAt = null;
     this.#cancelAllContexts();
+    this.#disposeRealtimeChannels();
     this.#objectStates = {};
     this.#objectState = freezeObjectDataState(false, false, null, {}, {});
     this.#resolveRefreshWaiters();
@@ -1441,6 +1582,7 @@ export class CoreDataService implements EditorDataService {
     for (const [active, key] of this.#deviceRuns) {
       if (stableJson(snapshot.dataSources.connections[active.connectionId] ?? null) !== key) this.#cancelDeviceRun(active);
     }
+    this.#reconcileRealtimeChannelsOnConfigChange(snapshot);
     const runConnectionId = this.#current?.connectionId ?? this.#state.run?.connectionId;
     const invalidated = runConnectionId !== undefined &&
       dataSourcesRunKey(snapshot, runConnectionId) !== this.#runConfigKey;
@@ -1466,6 +1608,611 @@ export class CoreDataService implements EditorDataService {
       configRevision: this.#configRevision,
       run: invalidated ? null : this.#state.run
     });
+  }
+
+  #getOrCreateRealtimeChannel(connectionId: string): RealtimeChannel {
+    const existing = this.#realtimeChannels.get(connectionId);
+    if (existing) {
+      return existing;
+    }
+    const connection = this.#getSnapshot().dataSources.connections[connectionId];
+    const idle = createIdleDeviceRealtimeState(connectionId, this.#hostRevision);
+    const channel: RealtimeChannel = {
+      connectionId,
+      configKey: realtimeConnectionKey(connection),
+      configuredEndpointMethod: connection?.deviceEndpoints?.deviceRealtime?.method ?? null,
+      subscribers: new Set(),
+      waiters: [],
+      status: "idle",
+      phase: "idle",
+      method: connection?.deviceEndpoints?.deviceRealtime?.method ?? null,
+      records: idle.records,
+      recordsByDeviceId: idle.recordsByDeviceId,
+      receivedAt: null,
+      lastAttemptAt: null,
+      lastCompletedAt: null,
+      nextRefreshAt: null,
+      retryBackoffMs: null,
+      failureCount: 0,
+      paused: null,
+      problems: idle.problems,
+      controller: null,
+      timeoutTimer: null,
+      pollTimer: null,
+      runToken: 0,
+      state: idle
+    };
+    this.#realtimeChannels.set(connectionId, channel);
+    return channel;
+  }
+
+  #startRealtimeChannelOnSubscribe(channel: RealtimeChannel): boolean {
+    const prepared = this.#prepareRealtimeRequest(channel);
+    if (!prepared.ok) {
+      this.#setRealtimeConfigError(channel, prepared.method, prepared.problems);
+      return true;
+    }
+    channel.method = prepared.method;
+    channel.configuredEndpointMethod = prepared.method;
+    if (prepared.method === "POST" && (channel.status === "ready" || channel.status === "paused")) {
+      channel.phase = channel.status === "paused" ? "paused" : "waiting";
+      this.#syncRealtimeState(channel);
+      return false;
+    }
+    this.#enqueueRealtimeChannel(channel, { resetErrorToLoading: true });
+    return true;
+  }
+
+  #stopRealtimeChannel(channel: RealtimeChannel): void {
+    this.#abortRealtimeRun(channel);
+    channel.phase = "idle";
+    channel.nextRefreshAt = null;
+    channel.retryBackoffMs = null;
+    if (channel.status === "loading") {
+      channel.status = "idle";
+    }
+    this.#syncRealtimeState(channel);
+    this.#resolveRealtimeWaiters(channel);
+    this.#pumpRealtimeQueue();
+  }
+
+  #resetRealtimeChannels(reason: "host" | "reset"): void {
+    const snapshot = this.#getSnapshot();
+    for (const channel of [...this.#realtimeChannels.values()]) {
+      const hadConfiguredEndpoint = channel.configuredEndpointMethod !== null;
+      this.#abortRealtimeRun(channel);
+      const connection = snapshot.dataSources.connections[channel.connectionId];
+      channel.configKey = realtimeConnectionKey(connection);
+      channel.configuredEndpointMethod = connection?.deviceEndpoints?.deviceRealtime?.method ?? null;
+      this.#clearRealtimeData(channel);
+
+      if (channel.subscribers.size === 0) {
+        this.#realtimeChannels.delete(channel.connectionId);
+        this.#resolveRealtimeWaiters(channel);
+        continue;
+      }
+
+      const prepared = this.#prepareRealtimeRequest(channel);
+      if (!prepared.ok) {
+        this.#setRealtimeConfigError(channel, prepared.method, prepared.problems);
+        this.#resolveRealtimeWaiters(channel);
+        continue;
+      }
+      channel.method = prepared.method;
+      if (prepared.method === "POST" && reason === "host" && hadConfiguredEndpoint) {
+        channel.status = "idle";
+        channel.phase = "waiting";
+        this.#publishRealtimeChannel(channel);
+        this.#resolveRealtimeWaiters(channel);
+        continue;
+      }
+      this.#enqueueRealtimeChannel(channel, { resetErrorToLoading: true });
+    }
+    this.#pumpRealtimeQueue();
+  }
+
+  #reconcileRealtimeChannelsOnConfigChange(snapshot: Pick<SceneSnapshot, "dataSources">): void {
+    for (const channel of [...this.#realtimeChannels.values()]) {
+      const connection = snapshot.dataSources.connections[channel.connectionId];
+      const nextKey = realtimeConnectionKey(connection);
+      if (nextKey === channel.configKey) {
+        continue;
+      }
+      const hadConfiguredEndpoint = channel.configuredEndpointMethod !== null;
+      channel.configKey = nextKey;
+      channel.configuredEndpointMethod = connection?.deviceEndpoints?.deviceRealtime?.method ?? null;
+      this.#abortRealtimeRun(channel);
+      this.#clearRealtimeData(channel);
+
+      if (channel.subscribers.size === 0) {
+        this.#realtimeChannels.delete(channel.connectionId);
+        this.#resolveRealtimeWaiters(channel);
+        continue;
+      }
+
+      const prepared = this.#prepareRealtimeRequest(channel);
+      if (!prepared.ok) {
+        this.#setRealtimeConfigError(channel, prepared.method, prepared.problems);
+        this.#resolveRealtimeWaiters(channel);
+        continue;
+      }
+      channel.method = prepared.method;
+      if (prepared.method === "POST" && hadConfiguredEndpoint) {
+        channel.status = "idle";
+        channel.phase = "waiting";
+        this.#publishRealtimeChannel(channel);
+        this.#resolveRealtimeWaiters(channel);
+        continue;
+      }
+      this.#enqueueRealtimeChannel(channel, { resetErrorToLoading: true });
+    }
+    this.#pumpRealtimeQueue();
+  }
+
+  #disposeRealtimeChannels(): void {
+    this.#realtimeQueue.length = 0;
+    for (const channel of [...this.#realtimeChannels.values()]) {
+      this.#abortRealtimeRun(channel);
+      this.#clearRealtimeData(channel);
+      channel.subscribers.clear();
+      channel.phase = "idle";
+      this.#syncRealtimeState(channel);
+      this.#resolveRealtimeWaiters(channel);
+    }
+    this.#realtimeChannels.clear();
+    this.#activeRealtimeChannels.clear();
+  }
+
+  #clearRealtimeData(channel: RealtimeChannel): void {
+    const empty = freezeDeviceRealtimeRecords([]);
+    channel.status = "idle";
+    channel.phase = "idle";
+    channel.records = empty.records;
+    channel.recordsByDeviceId = empty.recordsByDeviceId;
+    channel.receivedAt = null;
+    channel.nextRefreshAt = null;
+    channel.retryBackoffMs = null;
+    channel.failureCount = 0;
+    channel.paused = null;
+    channel.problems = Object.freeze([]);
+  }
+
+  #prepareRealtimeRequest(channel: RealtimeChannel):
+    | { ok: true; method: DataQueryMethod; request: DataRequestSummary }
+    | { ok: false; method: DataQueryMethod | null; problems: readonly DataDeviceRealtimeProblem[] } {
+    const snapshot = this.#getSnapshot();
+    const connection = snapshot.dataSources.connections[channel.connectionId];
+    if (!connection) {
+      return {
+        ok: false,
+        method: null,
+        problems: [{
+          code: "connection-not-found",
+          message: `Connection ${channel.connectionId} does not exist.`
+        }]
+      };
+    }
+    const endpoint = connection.deviceEndpoints?.deviceRealtime;
+    if (!endpoint) {
+      return {
+        ok: false,
+        method: null,
+        problems: [{
+          code: "endpoint-not-configured",
+          message: "This device endpoint is not configured."
+        }]
+      };
+    }
+    const built = buildDataQueryRequest(snapshot, { ...endpoint, connectionId: channel.connectionId });
+    if (!built.ok) {
+      return {
+        ok: false,
+        method: endpoint.method,
+        problems: built.problems.map((problem) => ({
+          code: problem.code,
+          message: problem.message,
+          ...(problem.status !== undefined ? { status: problem.status } : {})
+        }))
+      };
+    }
+    if (!this.#executor) {
+      return {
+        ok: false,
+        method: endpoint.method,
+        problems: [{
+          code: "executor-unavailable",
+          message: "No host request executor is configured."
+        }]
+      };
+    }
+    const credentialProblem = this.#credentialProblem(channel.connectionId, built.summary.credentialRef);
+    if (credentialProblem) {
+      return {
+        ok: false,
+        method: endpoint.method,
+        problems: [{
+          code: credentialProblem.code,
+          message: credentialProblem.message
+        }]
+      };
+    }
+    return { ok: true, method: endpoint.method, request: built.summary };
+  }
+
+  #setRealtimeConfigError(
+    channel: RealtimeChannel,
+    method: DataQueryMethod | null,
+    problems: readonly DataDeviceRealtimeProblem[]
+  ): void {
+    this.#abortRealtimeRun(channel);
+    const empty = freezeDeviceRealtimeRecords([]);
+    channel.method = method;
+    channel.status = "error";
+    channel.phase = "idle";
+    channel.records = empty.records;
+    channel.recordsByDeviceId = empty.recordsByDeviceId;
+    channel.receivedAt = null;
+    channel.nextRefreshAt = null;
+    channel.retryBackoffMs = null;
+    channel.failureCount = 0;
+    channel.paused = null;
+    channel.problems = Object.freeze(problems.map((problem) => Object.freeze({ ...problem })));
+    this.#publishRealtimeChannel(channel);
+  }
+
+  #enqueueRealtimeChannel(
+    channel: RealtimeChannel,
+    options: { resetErrorToLoading: boolean }
+  ): void {
+    if (this.#disposed) {
+      return;
+    }
+    if (this.#realtimeChannels.get(channel.connectionId) !== channel) {
+      return;
+    }
+    if (channel.phase === "queued" || channel.phase === "requesting") {
+      return;
+    }
+    this.#clearRealtimeTimers(channel);
+    channel.paused = null;
+    channel.nextRefreshAt = null;
+    if (
+      channel.status === "idle" ||
+      channel.status === "paused" ||
+      (options.resetErrorToLoading && channel.status === "error")
+    ) {
+      channel.status = "loading";
+      channel.problems = Object.freeze([]);
+    }
+    channel.phase = "queued";
+    if (!this.#realtimeQueue.includes(channel.connectionId)) {
+      this.#realtimeQueue.push(channel.connectionId);
+    }
+    this.#publishRealtimeChannel(channel);
+    this.#pumpRealtimeQueue();
+  }
+
+  #pumpRealtimeQueue(): void {
+    while (!this.#disposed && this.#activeRealtimeChannels.size < MAX_CONCURRENT_REALTIME_REQUESTS) {
+      const connectionId = this.#realtimeQueue.shift();
+      if (connectionId === undefined) {
+        break;
+      }
+      const channel = this.#realtimeChannels.get(connectionId);
+      if (!channel || channel.phase !== "queued") {
+        continue;
+      }
+      void this.#runRealtimeChannel(channel);
+    }
+  }
+
+  async #runRealtimeChannel(channel: RealtimeChannel): Promise<void> {
+    if (
+      this.#disposed ||
+      this.#realtimeChannels.get(channel.connectionId) !== channel ||
+      channel.phase !== "queued"
+    ) {
+      return;
+    }
+    const prepared = this.#prepareRealtimeRequest(channel);
+    if (!prepared.ok) {
+      this.#setRealtimeConfigError(channel, prepared.method, prepared.problems);
+      this.#resolveRealtimeWaiters(channel);
+      this.#pumpRealtimeQueue();
+      return;
+    }
+
+    const token = ++channel.runToken;
+    const controller = new AbortController();
+    channel.controller = controller;
+    channel.method = prepared.method;
+    channel.phase = "requesting";
+    channel.paused = null;
+    channel.nextRefreshAt = null;
+    channel.lastAttemptAt = Date.now();
+    this.#activeRealtimeChannels.add(channel.connectionId);
+    this.#publishRealtimeChannel(channel);
+    if (!this.#isCurrentRealtimeRun(channel, token)) {
+      return;
+    }
+
+    channel.timeoutTimer = setTimeout(() => {
+      if (!this.#isCurrentRealtimeRun(channel, token)) {
+        return;
+      }
+      controller.abort();
+      this.#completeRealtimeChannel(channel, token, transportRealtimeOutcome(prepared.method, {
+        code: "request-timeout",
+        message: `The request exceeded ${prepared.request.timeoutMs} ms.`
+      }));
+    }, prepared.request.timeoutMs);
+
+    const requestDescriptor: DataRequestDescriptor = Object.freeze({
+      method: prepared.request.method,
+      readOnly: prepared.request.readOnly,
+      url: prepared.request.url,
+      headers: prepared.request.headers,
+      body: prepared.request.body,
+      auth: prepared.request.auth,
+      credentialRef: prepared.request.credentialRef,
+      timeoutMs: prepared.request.timeoutMs,
+      maxResponseBytes: this.#maxResponseBytes,
+      signal: controller.signal
+    });
+
+    let descriptor: DataResponseDescriptor | null;
+    try {
+      const aborted = new Promise<null>((resolve) => {
+        if (controller.signal.aborted) {
+          resolve(null);
+          return;
+        }
+        controller.signal.addEventListener("abort", () => resolve(null), { once: true });
+      });
+      descriptor = await Promise.race([
+        this.#executor!(requestDescriptor),
+        aborted
+      ]);
+    } catch (error) {
+      if (!this.#isCurrentRealtimeRun(channel, token)) {
+        return;
+      }
+      this.#completeRealtimeChannel(channel, token, transportRealtimeOutcome(prepared.method, {
+        code: "request-failed",
+        message: error instanceof Error ? error.message : String(error)
+      }));
+      return;
+    }
+    if (descriptor === null || !this.#isCurrentRealtimeRun(channel, token)) {
+      return;
+    }
+    this.#completeRealtimeChannel(channel, token, this.#interpretRealtimeResponse(prepared.method, descriptor));
+  }
+
+  #interpretRealtimeResponse(
+    method: DataQueryMethod,
+    descriptor: DataResponseDescriptor
+  ): RealtimeOutcome {
+    const receivedAt = Date.now();
+    const evaluation = evaluateDataResponse(descriptor, {
+      receivedAt,
+      maxResponseBytes: this.#maxResponseBytes,
+      successCondition: null
+    });
+    if (evaluation.kind === "failure") {
+      return responseRealtimeFailureOutcome(evaluation.failure, method, receivedAt);
+    }
+    const validation = validateDeviceEndpointResponse(
+      "deviceRealtime",
+      evaluation.kind === "success" ? evaluation.json : undefined
+    );
+    if (!validation.ok) {
+      return {
+        kind: "fatal",
+        problems: [{
+          code: "response-device-contract",
+          responsePath: validation.path,
+          message: `The response does not match the device interface at ${validation.path}.`
+        }]
+      };
+    }
+    return {
+      kind: "success",
+      // validateDeviceEndpointResponse verified every record against DataDeviceRealtimeItem.
+      records: (evaluation.kind === "success" ? evaluation.json : []) as unknown as DataDeviceRealtimeItem[],
+      receivedAt
+    };
+  }
+
+  #completeRealtimeChannel(channel: RealtimeChannel, token: number, outcome: RealtimeOutcome): void {
+    if (!this.#isCurrentRealtimeRun(channel, token)) {
+      return;
+    }
+    if (channel.timeoutTimer !== null) {
+      clearTimeout(channel.timeoutTimer);
+      channel.timeoutTimer = null;
+    }
+    channel.controller = null;
+    channel.runToken += 1;
+    this.#activeRealtimeChannels.delete(channel.connectionId);
+    channel.lastCompletedAt = Date.now();
+
+    if (outcome.kind === "success") {
+      const frozen = freezeDeviceRealtimeRecords(outcome.records);
+      channel.records = frozen.records;
+      channel.recordsByDeviceId = frozen.recordsByDeviceId;
+      channel.receivedAt = outcome.receivedAt;
+      channel.status = "ready";
+      channel.failureCount = 0;
+      channel.retryBackoffMs = null;
+      channel.paused = null;
+      channel.problems = Object.freeze([]);
+      if (channel.subscribers.size > 0) {
+        channel.phase = "waiting";
+        if (channel.method === "GET") {
+          this.#scheduleRealtimePoll(channel, DEFAULT_DATA_QUERY_REFRESH_INTERVAL_MS);
+        } else {
+          channel.nextRefreshAt = null;
+        }
+      } else {
+        channel.phase = "idle";
+        channel.nextRefreshAt = null;
+      }
+    } else if (outcome.kind === "retry") {
+      const empty = freezeDeviceRealtimeRecords([]);
+      channel.records = empty.records;
+      channel.recordsByDeviceId = empty.recordsByDeviceId;
+      channel.receivedAt = null;
+      channel.status = "error";
+      channel.paused = null;
+      channel.problems = Object.freeze(outcome.problems.map((problem) => Object.freeze({ ...problem })));
+      channel.failureCount += 1;
+      if (channel.subscribers.size > 0 && channel.method === "GET") {
+        const backoff = Math.min(
+          MAX_DATA_QUERY_RETRY_BACKOFF_MS,
+          DEFAULT_DATA_QUERY_REFRESH_INTERVAL_MS * 2 ** Math.min(channel.failureCount - 1, 16)
+        );
+        const delay = Math.max(backoff, outcome.retryAfterMs ?? 0);
+        channel.retryBackoffMs = delay;
+        channel.phase = "waiting";
+        this.#scheduleRealtimePoll(channel, delay);
+      } else {
+        channel.retryBackoffMs = null;
+        channel.nextRefreshAt = null;
+        channel.phase = channel.subscribers.size > 0 ? "waiting" : "idle";
+      }
+    } else if (outcome.kind === "paused") {
+      const empty = freezeDeviceRealtimeRecords([]);
+      channel.records = empty.records;
+      channel.recordsByDeviceId = empty.recordsByDeviceId;
+      channel.receivedAt = null;
+      channel.status = "paused";
+      channel.phase = "paused";
+      channel.failureCount = 0;
+      channel.retryBackoffMs = null;
+      channel.nextRefreshAt = null;
+      channel.paused = Object.freeze({ kind: "authentication", status: outcome.status });
+      channel.problems = Object.freeze(outcome.problems.map((problem) => Object.freeze({ ...problem })));
+    } else {
+      const empty = freezeDeviceRealtimeRecords([]);
+      channel.records = empty.records;
+      channel.recordsByDeviceId = empty.recordsByDeviceId;
+      channel.receivedAt = null;
+      channel.status = "error";
+      channel.failureCount = 0;
+      channel.retryBackoffMs = null;
+      channel.nextRefreshAt = null;
+      channel.paused = null;
+      channel.problems = Object.freeze(outcome.problems.map((problem) => Object.freeze({ ...problem })));
+      channel.phase = channel.subscribers.size > 0 ? "waiting" : "idle";
+    }
+
+    this.#publishRealtimeChannel(channel);
+    this.#resolveRealtimeWaiters(channel);
+    this.#pumpRealtimeQueue();
+  }
+
+  #scheduleRealtimePoll(channel: RealtimeChannel, delay: number): void {
+    this.#clearRealtimePollTimer(channel);
+    if (channel.method !== "GET" || channel.subscribers.size === 0 || this.#disposed) {
+      channel.nextRefreshAt = null;
+      return;
+    }
+    channel.nextRefreshAt = Date.now() + delay;
+    channel.pollTimer = setTimeout(() => {
+      channel.pollTimer = null;
+      if (
+        this.#disposed ||
+        this.#realtimeChannels.get(channel.connectionId) !== channel ||
+        channel.subscribers.size === 0 ||
+        channel.phase !== "waiting"
+      ) {
+        return;
+      }
+      this.#enqueueRealtimeChannel(channel, { resetErrorToLoading: false });
+    }, clampDelay(delay));
+  }
+
+  #isCurrentRealtimeRun(channel: RealtimeChannel, token: number): boolean {
+    return !this.#disposed &&
+      this.#realtimeChannels.get(channel.connectionId) === channel &&
+      channel.runToken === token &&
+      channel.phase === "requesting";
+  }
+
+  #abortRealtimeRun(channel: RealtimeChannel): void {
+    channel.runToken += 1;
+    this.#clearRealtimeTimers(channel);
+    if (channel.controller) {
+      channel.controller.abort();
+      channel.controller = null;
+    }
+    this.#activeRealtimeChannels.delete(channel.connectionId);
+    const index = this.#realtimeQueue.indexOf(channel.connectionId);
+    if (index >= 0) {
+      this.#realtimeQueue.splice(index, 1);
+    }
+  }
+
+  #clearRealtimeTimers(channel: RealtimeChannel): void {
+    if (channel.timeoutTimer !== null) {
+      clearTimeout(channel.timeoutTimer);
+      channel.timeoutTimer = null;
+    }
+    this.#clearRealtimePollTimer(channel);
+  }
+
+  #clearRealtimePollTimer(channel: RealtimeChannel): void {
+    if (channel.pollTimer !== null) {
+      clearTimeout(channel.pollTimer);
+      channel.pollTimer = null;
+    }
+  }
+
+  #syncRealtimeState(channel: RealtimeChannel): void {
+    channel.state = Object.freeze({
+      connectionId: channel.connectionId,
+      status: channel.status,
+      phase: channel.phase,
+      refreshing: channel.phase === "queued" || channel.phase === "requesting",
+      method: channel.method,
+      records: channel.records,
+      recordsByDeviceId: channel.recordsByDeviceId,
+      receivedAt: channel.receivedAt,
+      lastAttemptAt: channel.lastAttemptAt,
+      lastCompletedAt: channel.lastCompletedAt,
+      nextRefreshAt: channel.nextRefreshAt,
+      retryBackoffMs: channel.retryBackoffMs,
+      paused: channel.paused,
+      problems: channel.problems,
+      subscriberCount: channel.subscribers.size,
+      authRevision: this.#hostRevision
+    });
+  }
+
+  #publishRealtimeChannel(channel: RealtimeChannel): void {
+    this.#syncRealtimeState(channel);
+    for (const subscriber of [...channel.subscribers]) {
+      this.#notifyRealtimeSubscriber(subscriber, channel.state);
+    }
+  }
+
+  #notifyRealtimeSubscriber(
+    subscriber: DataDeviceRealtimeSubscriber,
+    state: DataDeviceRealtimeState
+  ): void {
+    try {
+      subscriber(state);
+    } catch {
+      // Runtime subscribers must not affect request lifecycle results.
+    }
+  }
+
+  #resolveRealtimeWaiters(channel: RealtimeChannel): void {
+    const waiters = channel.waiters.splice(0);
+    for (const resolve of waiters) {
+      resolve(channel.state);
+    }
   }
 
   #publish(state: DataServiceState): void {
@@ -1815,6 +2562,51 @@ function parseRetryAfter(headers: Readonly<Record<string, string>>, now: number)
 
 function clampDelay(delay: number): number {
   return Math.max(0, Math.min(delay, 2_147_483_647));
+}
+
+function realtimeConnectionKey(connection: DataConnection | undefined): string {
+  if (!connection) {
+    return "null";
+  }
+  return stableJson({
+    baseUrl: connection.baseUrl,
+    auth: connection.auth,
+    headers: connection.headers,
+    timeoutMs: connection.timeoutMs,
+    deviceRealtime: connection.deviceEndpoints?.deviceRealtime ?? null
+  });
+}
+
+function responseRealtimeFailureOutcome(
+  failure: DataResponseFailure,
+  method: DataQueryMethod,
+  receivedAt: number
+): RealtimeOutcome {
+  const problem: DataDeviceRealtimeProblem = {
+    code: failure.code,
+    ...(failure.status !== null ? { status: failure.status } : {}),
+    message: failure.message
+  };
+  if (failure.code === "response-auth" && failure.status !== null) {
+    return { kind: "paused", status: failure.status, problems: [problem] };
+  }
+  if (failure.retryable && method === "GET") {
+    return {
+      kind: "retry",
+      retryAfterMs: failure.response ? parseRetryAfter(failure.response.headers, receivedAt) : null,
+      problems: [problem]
+    };
+  }
+  return { kind: "fatal", problems: [problem] };
+}
+
+function transportRealtimeOutcome(
+  method: DataQueryMethod,
+  problem: DataDeviceRealtimeProblem
+): RealtimeOutcome {
+  return method === "GET"
+    ? { kind: "retry", retryAfterMs: null, problems: [problem] }
+    : { kind: "fatal", problems: [problem] };
 }
 
 function disposedHandle(runId: string, connectionId: string, configRevision: number): DataQueryRunHandle {

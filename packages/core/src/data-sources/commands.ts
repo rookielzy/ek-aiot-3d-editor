@@ -142,21 +142,21 @@ export function buildSaveDataDeviceEndpointCommand(
 }
 
 export function buildDeleteDataConnectionCommand(
-  snapshot: Pick<SceneSnapshot, "dataSources">,
+  snapshot: Pick<SceneSnapshot, "dataSources"> & Partial<Pick<SceneSnapshot, "nodes">>,
   connectionId: string
 ): DataConnectionCommandBuildResult {
   if (!snapshot.dataSources.connections[connectionId]) {
     return { ok: false, problems: [connectionNotFoundProblem(connectionId)] };
   }
 
-  const counts = countDataConnectionReferences(snapshot.dataSources, connectionId);
-  if (counts.queryCount > 0 || counts.bindingCount > 0) {
+  const counts = countDataConnectionReferences(snapshot.dataSources, connectionId, snapshot.nodes);
+  if (counts.queryCount > 0 || counts.bindingCount > 0 || counts.dataDisplayCount > 0) {
     return {
       ok: false,
       problems: [{
         field: "connection",
         code: "connection-in-use",
-        message: `Connection ${connectionId} is used by ${counts.queryCount} queries.`
+        message: formatConnectionInUseMessage(connectionId, counts)
       }]
     };
   }
@@ -168,6 +168,23 @@ export function buildDeleteDataConnectionCommand(
       connectionId
     }
   };
+}
+
+function formatConnectionInUseMessage(
+  connectionId: string,
+  counts: { queryCount: number; bindingCount: number; dataDisplayCount: number }
+): string {
+  const parts: string[] = [];
+  if (counts.queryCount > 0) {
+    parts.push(`${counts.queryCount} queries`);
+  }
+  if (counts.dataDisplayCount > 0) {
+    parts.push(counts.dataDisplayCount === 1 ? "1 data display card" : `${counts.dataDisplayCount} data display cards`);
+  }
+  if (parts.length === 0) {
+    parts.push(`${counts.bindingCount} bindings`);
+  }
+  return `Connection ${connectionId} is used by ${parts.join(" and ")}.`;
 }
 
 function connectionNotFoundProblem(connectionId: string): DataConnectionProblem {
