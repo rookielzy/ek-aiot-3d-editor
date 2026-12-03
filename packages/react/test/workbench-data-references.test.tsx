@@ -169,6 +169,47 @@ describe("React data source references", () => {
     view.unmount();
     editor.dispose();
   });
+
+  it("blocks deleting a data source referenced by data display cards and shows card reference count", () => {
+    const editor = createEditor();
+    editor.dispatch({
+      type: "create-data-connection",
+      connection: {
+        id: "connection-a",
+        name: "Plant API",
+        baseUrl: "https://api.example.test/v1",
+        auth: { kind: "none" },
+        headers: {},
+        timeoutMs: 10_000
+      }
+    });
+    editor.dispatch({
+      type: "create-data-display",
+      nodeId: "card-1",
+      name: "Pump 1 · Temperature",
+      source: { connectionId: "connection-a", deviceId: "pump-01", fieldKey: "temperature" }
+    });
+    editor.dispatch({
+      type: "create-data-display",
+      nodeId: "card-2",
+      name: "Pump 1 · Status",
+      source: { connectionId: "connection-a", deviceId: "pump-01", fieldKey: null }
+    });
+    const view = render(<EditorWorkbench editor={editor} locale="en" rendererFactory={fakeRenderer} />);
+    openDataPanel();
+
+    const deleteButton = screen.getByRole("button", { name: "Delete Plant API" }) as HTMLButtonElement;
+    expect(deleteButton.disabled).toBe(true);
+    expect(screen.getByText("2 data display cards")).toBeTruthy();
+    expect(screen.getByText("Remove the data display cards using this data source first.")).toBeTruthy();
+
+    view.rerender(<EditorWorkbench editor={editor} locale="zh-CN" rendererFactory={fakeRenderer} />);
+    expect(screen.getByText("2 张数据展示卡片")).toBeTruthy();
+    expect(screen.getByText("请先移除引用该数据源的数据展示卡片。")).toBeTruthy();
+
+    view.unmount();
+    editor.dispose();
+  });
 });
 
 function createSeedEditor() {
