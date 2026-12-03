@@ -267,7 +267,7 @@ type SceneNode =
 - v3 object 默认迁移为同 ID 的 object node。
 - v3 light 默认迁移为同 ID 的 light node。
 - 如果 object ID 与 light ID 冲突，object node 保留 object ID，light payload ID 不变，light node ID 会稳定生成为类似 `light-a:light` 的 collision-safe ID。
-- v4 node graph 默认升级为 v5，再补齐 v6 empty presentation state，v8 会补齐空 `dataSources`，v9–v10 保留 `dataSources.connections`（含标准 `deviceEndpoints`）并清理旧查询与旧格式绑定后升级为 v11；不会为已有 GLB object 合成 imported node、authored camera view、数据源连接或设备绑定。
+- v4 node graph 默认升级为 v5，再补齐 v6 empty presentation state，v8 会补齐空 `dataSources`，v9–v10 保留 `dataSources.connections`（含标准 `deviceEndpoints`）并清理旧查询与旧格式绑定后升级为 v11；不会为已有 GLB object 合成 imported node、authored camera view、数据源或设备绑定。
 
 ## Imported GLB Targets
 
