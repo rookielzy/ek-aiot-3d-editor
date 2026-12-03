@@ -30,18 +30,26 @@
         </header>
         <InspectorTabs v-model="objectTab" secondary :tabs="objectTabs" :label="resolvedI18n.t('reactWorkbench.inspector.groups.object')">
           <template #transform>
-            <TransformInspector :editor="rawEditor" :snapshot="snapshot" :section="inspector.transform" :i18n="resolvedI18n" :locked="previewLocked || motionState === 'playing' || timelinePreviewActive" />
+            <TransformInspector :editor="rawEditor" :snapshot="snapshot" :section="inspector.transform" :i18n="resolvedI18n" :locked="motionState === 'playing' || timelinePreviewActive" />
           </template>
           <template #material>
-            <MaterialInspector :key="inspector.selection.nodeId ?? 'none'" :editor="rawEditor" :snapshot="snapshot" :section="inspector.material" :i18n="resolvedI18n" :locked="previewLocked || motionState === 'playing' || timelinePreviewActive" />
+            <MaterialInspector :key="inspector.selection.nodeId ?? 'none'" :editor="rawEditor" :snapshot="snapshot" :section="inspector.material" :i18n="resolvedI18n" :locked="motionState === 'playing' || timelinePreviewActive" />
           </template>
           <template #motion>
-            <NodeMotionInspector v-if="visible && activeGroup === 'object' && objectTab === 'motion' && motionNode"
+            <NodeMotionInspector v-if="visible && activeGroup === 'object' && activeObjectTab === 'motion' && motionNode"
               :key="motionNode.id" :editor="rawEditor" :snapshot="snapshot" :runtime="runtime ?? null" :node-id="motionNode.id"
               :motions="motionList" :state="motionState" :i18n="resolvedI18n" />
           </template>
           <template #data>
-            <DataBindingInspector v-if="dataContext" :context="dataContext" :snapshot="snapshot" :selection="inspector.selection" :i18n="resolvedI18n" />
+            <DataBindingInspector
+              v-if="dataContext"
+              :context="dataContext"
+              :snapshot="snapshot"
+              :selection="inspector.selection"
+              :active="visible && activeGroup === 'object' && activeObjectTab === 'data'"
+              :i18n="resolvedI18n"
+              @open-data-sources="emit('openDataSources')"
+            />
           </template>
           <template #lights>
             <LightInspector v-if="activeGroup === 'object'" :editor="rawEditor" :snapshot="snapshot" :section="inspector.lights" :i18n="resolvedI18n"
@@ -115,6 +123,7 @@ const emit = defineEmits<{
   "update:activeLightId": [value: string | null];
   "update:activeCameraViewId": [value: string | null];
   replaceAsset: [assetId: string, file: File];
+  openDataSources: [];
 }>();
 
 const rawEditor = toRaw(props.editor);
@@ -168,6 +177,9 @@ const objectTabs = computed(() => {
     ...(props.dataContext ? [{ id: "data", label: resolvedI18n.value.t("dataBinding.section.label") }] : [])
   ];
 });
+const activeObjectTab = computed(() =>
+  objectTabs.value.find((tab) => tab.id === objectTab.value)?.id ?? objectTabs.value[0]?.id
+);
 const sceneTabs = computed(() => [props.inspector.lights, props.inspector.cameras, props.inspector.problems]
   .map((section) => ({ id: section.id, label: renderSectionTitle(resolvedI18n.value, section) })));
 const selectedLabel = computed(() => {
@@ -175,7 +187,6 @@ const selectedLabel = computed(() => {
   return selection.cameraView?.name ?? selection.light?.name ?? selection.object?.name ?? selection.node?.name ?? selection.nodeId;
 });
 const problemTone = computed(() => problemToneFromSeverities(props.inspector.problems.problems));
-const previewLocked = computed(() => props.dataContext?.dataState.preview.enabled ?? false);
 
 function onReplaceAsset(assetId: string, file: File): void {
   emit("replaceAsset", assetId, file);

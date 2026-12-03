@@ -5,56 +5,46 @@
     </header>
     <p v-if="content === 'empty'" class="ek-inspector-empty">{{ t("dataBinding.empty.selection") }}</p>
     <p v-else-if="content === 'multi'" class="ek-inspector-empty">{{ t("dataBinding.empty.multi") }}</p>
-    <div v-else-if="content === 'imported'" class="ek-workbench__binding-unsupported">
-      <p class="ek-inspector-empty">{{ t("dataBinding.unsupported.imported") }}</p>
-      <button v-if="ownerObject" type="button" @click="selectOwner">
-        {{ t("dataBinding.unsupported.importedOwner", { name: ownerObject.name }) }}
-      </button>
-      <small v-else>{{ t("dataBinding.unsupported.ownerUnavailable") }}</small>
-    </div>
-    <p v-else-if="content === 'group'" class="ek-inspector-empty">{{ t("dataBinding.unsupported.group") }}</p>
-    <p v-else-if="content === 'light'" class="ek-inspector-empty">{{ t("dataBinding.unsupported.light") }}</p>
-    <p v-else-if="content === 'camera'" class="ek-inspector-empty">{{ t("dataBinding.unsupported.camera") }}</p>
     <DataBindingForm
-      v-else-if="content === 'form' && context && objectNodeId"
-      :key="objectNodeId"
+      v-else-if="content === 'form' && context && bindableNodeId"
+      :key="bindableNodeId"
       :context="context"
-      :object-node-id="objectNodeId"
+      :node-id="bindableNodeId"
+      :active="active"
+      @open-data-sources="emit('openDataSources')"
     />
+    <p v-else-if="unsupportedKey" class="ek-inspector-empty">{{ t(unsupportedKey) }}</p>
   </section>
 </template>
 
 <script setup lang="ts">
 import { computed } from "vue";
-import type { SceneSnapshot } from "@ek-aiot/3d-editor-core";
+import { isBindableDeviceNode, type SceneSnapshot } from "@ek-aiot/3d-editor-core";
 import type { ResolvedWorkbenchContext } from "../composables/use-workbench";
 import type { InspectorI18n } from "./inspector-i18n";
 import DataBindingForm from "./DataBindingForm.vue";
 
-const props = defineProps<{
+const props = withDefaults(defineProps<{
   context?: ResolvedWorkbenchContext;
   snapshot: SceneSnapshot;
   selection: { count: number; nodeId: string | null };
+  active?: boolean;
   i18n: InspectorI18n;
+}>(), { active: true });
+
+const emit = defineEmits<{
+  openDataSources: [];
 }>();
 
 const t = (message: Parameters<InspectorI18n["t"]>[0], values?: Parameters<InspectorI18n["t"]>[1]) =>
   props.i18n.t(message, values);
 
 const node = computed(() =>
-  props.selection.count === 1 && props.selection.nodeId
-    ? props.snapshot.nodes[props.selection.nodeId] ?? null
-    : null
+  props.selection.nodeId ? props.snapshot.nodes[props.selection.nodeId] ?? null : null
 );
-const ownerObject = computed(() => {
-  const current = node.value;
-  return current?.kind === "imported"
-    ? Object.values(props.snapshot.nodes).find((candidate) =>
-        candidate.kind === "object" && candidate.objectId === current.ownerObjectId
-      ) ?? null
-    : null
-});
-const objectNodeId = computed(() => node.value?.kind === "object" ? node.value.id : null);
+const bindableNodeId = computed(() =>
+  node.value && isBindableDeviceNode(node.value) ? node.value.id : null
+);
 const content = computed(() => {
   if (props.selection.count === 0 || !node.value) {
     return "empty";
@@ -62,24 +52,16 @@ const content = computed(() => {
   if (props.selection.count > 1) {
     return "multi";
   }
-  switch (node.value.kind) {
-    case "object":
-      return props.context ? "form" : "empty";
-    case "imported":
-      return "imported";
-    case "group":
-      return "group";
-    case "light":
-      return "light";
-    default:
-      return "camera";
+  if (isBindableDeviceNode(node.value)) {
+    return props.context ? "form" : "empty";
   }
+  return "unsupported";
 });
-
-function selectOwner(): void {
-  const owner = ownerObject.value;
-  if (owner) {
-    props.context?.dispatch({ type: "select-node", nodeId: owner.id });
-  }
-}
+const unsupportedKey = computed(() => {
+  if (content.value !== "unsupported" || !node.value) return null;
+  if (node.value.kind === "group") return "dataBinding.unsupported.group";
+  if (node.value.kind === "light") return "dataBinding.unsupported.light";
+  if (node.value.kind === "data-display") return "dataBinding.unsupported.dataDisplay";
+  return "dataBinding.unsupported.camera";
+});
 </script>

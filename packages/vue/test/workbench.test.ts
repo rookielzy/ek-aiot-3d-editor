@@ -8,8 +8,8 @@ import {
   AssetResolverBridge,
   attachGlbImportManifestMetadata,
   buildAssetWorkspaceModel,
-  buildSaveDataObjectBindingCommand,
-  buildSaveDataQueryCommand,
+  buildDeleteNodeDeviceBindingCommand,
+  buildSaveNodeDeviceBindingCommand,
   createGlbImportManifest,
   createEditor,
   filterAssetWorkspaceItems,
@@ -21,6 +21,7 @@ import EditorWorkbench from "../src/components/EditorWorkbench.vue";
 import { useWorkbench } from "../src/composables/use-workbench";
 import { expectAuthoredValuesPresent, expectNoI18nDurableLeakage, expectNoRuntimeOnlyLeakage } from "../../test/i18n-durable-sentinels";
 import { decodeProjectPackageText, resolveProjectPackageBytes, seedI18nDurableEditor } from "../../test/i18n-durable-fixture";
+import { defaultArchiveAdapter, encodeArchiveJson } from "../../core/src/project/archive-adapter";
 
 describe("Vue EditorWorkbench", () => {
   beforeEach(() => {
@@ -1965,7 +1966,7 @@ describe("Vue EditorWorkbench", () => {
     wrapper.unmount();
 
     expect(editor.disposed).toBe(false);
-    expect(editor.getSnapshot().version).toBe(10);
+    expect(editor.getSnapshot().version).toBe(11);
   });
 
   it("disposes a shell-created editor on unmount", () => {
@@ -2053,9 +2054,8 @@ describe("Vue EditorWorkbench", () => {
     wrapper.unmount();
   });
 
-  it("aggregates core data preview problems without React-owned state", async () => {
-    const executor = vi.fn(async () => ({ status: 500, body: "{}" }));
-    const editor = markRaw(createEditor({ executor }));
+  it("aggregates core data configuration problems without adapter-owned state", async () => {
+    const editor = markRaw(createEditor());
     expect(editor.dispatch({
       type: "create-data-connection",
       connection: {
@@ -2064,48 +2064,61 @@ describe("Vue EditorWorkbench", () => {
         baseUrl: "https://api.example.test/v1",
         auth: { kind: "none" },
         headers: {},
-        timeoutMs: 10_000
+        timeoutMs: 10_000,
+        deviceEndpoints: {
+          deviceList: { method: "GET", readOnly: true, path: "/devices", parameters: [] },
+          deviceRealtime: { method: "GET", readOnly: true, path: "/realtime", parameters: [] }
+        }
       }
     }).ok).toBe(true);
-    const query = buildSaveDataQueryCommand(editor.getSnapshot(), {
+    editor.dispatch({ type: "import-glb", objectId: "object-a", asset: { id: "asset-a", source: new Uint8Array([1, 2, 3]) } });
+    const binding = buildSaveNodeDeviceBindingCommand(editor.getSnapshot(), {
+      nodeId: "object-a",
       connectionId: "connection-a",
-      name: "Pump status",
-      path: "/pumps",
-      parameters: [],
-      mapping: {
-        mode: "array",
-        root: [],
-        identity: { kind: "path", path: [{ kind: "key", key: "deviceCode" }], valueType: "string" },
-        displayName: null,
-        properties: [{
-          key: "temperature",
-          label: "Temperature",
-          type: "number",
-          nullable: false,
-          unit: null,
-          source: [{ kind: "key", key: "temp" }],
-          transform: { kind: "number" },
-          range: null,
-          allowed: null
-        }],
-        observedAt: null,
-        sourceQuality: null
-      }
-    });
-    if (!query.ok) throw new Error(query.problems.map((problem) => problem.message).join("\n"));
-    expect(editor.dispatch(query.command).ok).toBe(true);
-    const queryId = Object.keys(editor.getSnapshot().dataSources.queries)[0];
-    editor.dispatch({ type: "import-glb", objectId: "object-a", asset: { id: "asset-a" } });
-    const binding = buildSaveDataObjectBindingCommand(editor.getSnapshot(), {
-      objectNodeId: "object-a",
-      queryId,
-      parameterOverrides: {},
-      deviceId: "pump-1",
-      enabled: true,
-      details: [{ key: "temperature" }]
+      deviceId: "pump-1"
     });
     if (!binding.ok) throw new Error(binding.problems.map((problem) => problem.message).join("\n"));
     expect(editor.dispatch(binding.command).ok).toBe(true);
+
+    // Import a project package where the connection lacks standard endpoints so core reports non-fatal data problems.
+    const damagedSnapshot = {
+      ...editor.getSnapshot(),
+      dataSources: {
+        ...editor.getSnapshot().dataSources,
+        connections: {
+          "connection-a": {
+            id: "connection-a",
+            name: "Plant API",
+            baseUrl: "https://api.example.test/v1",
+            auth: { kind: "none" as const },
+            headers: {},
+            timeoutMs: 10_000
+          }
+        }
+      }
+    };
+    const packageBytes = defaultArchiveAdapter.write([
+      {
+        path: "project.json",
+        bytes: encodeArchiveJson({
+          version: 1,
+          scenePath: "scene.json",
+          completeness: "complete",
+          assets: {
+            "asset-a": { id: "asset-a", kind: "glb", byteSize: 3, payloadPath: "assets/asset-a.glb" }
+          }
+        })
+      },
+      {
+        path: "scene.json",
+        bytes: encodeArchiveJson(damagedSnapshot)
+      },
+      {
+        path: "assets/asset-a.glb",
+        bytes: new Uint8Array([1, 2, 3])
+      }
+    ]);
+    expect(editor.importProject(packageBytes).ok).toBe(true);
 
     let workbench!: ReturnType<typeof useWorkbench>;
     const Harness = defineComponent({
@@ -2115,17 +2128,17 @@ describe("Vue EditorWorkbench", () => {
       }
     });
     const wrapper = mount(Harness);
-
-    await editor.getDataService().startPreview();
     await flushPromises();
-    expect(workbench.context.value.dataState.preview.enabled).toBe(true);
-    expect(workbench.model.value.status.dataProblemCount).toBeGreaterThan(0);
-    expect(workbench.model.value.problems.items.some((problem) => problem.data)).toBe(true);
 
-    editor.getDataService().stopPreview();
+    expect(workbench.model.value.status.dataProblemCount).toBeGreaterThan(0);
+    expect(workbench.model.value.problems.items.some((problem) => problem.source === "data")).toBe(true);
+
+    const removeBinding = buildDeleteNodeDeviceBindingCommand(editor.getSnapshot(), "object-a");
+    if (!removeBinding.ok) throw new Error(removeBinding.problems.map((problem) => problem.message).join("\n"));
+    expect(editor.dispatch(removeBinding.command).ok).toBe(true);
     await flushPromises();
     expect(workbench.model.value.status.dataProblemCount).toBe(0);
-    expect(workbench.model.value.problems.items.some((problem) => problem.data)).toBe(false);
+    expect(workbench.model.value.problems.items.some((problem) => problem.source === "data")).toBe(false);
 
     wrapper.unmount();
     editor.dispose();

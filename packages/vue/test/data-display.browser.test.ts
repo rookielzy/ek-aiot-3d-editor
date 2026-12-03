@@ -170,7 +170,6 @@ it("picks a card in the viewport and drags its X translation handle", async () =
   });
   editor.dispatch({ type: "create-group", nodeId: "pump-frame", name: "Pump assembly" });
   editor.dispatch({ type: "select-node", nodeId: null });
-  await editor.getDataService()?.startPreview();
   editor.transformMode.set("rotate");
   const host = document.body.appendChild(document.createElement("div"));
   host.style.height = "700px";

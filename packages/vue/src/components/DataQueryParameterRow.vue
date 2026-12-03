@@ -83,9 +83,6 @@
     <button type="button" :aria-label="t('dataSources.request.parameter.remove', { index })" @click="emit('remove')">
       {{ t("dataSources.request.parameter.label.remove") }}
     </button>
-    <p v-if="usage" class="ek-workbench__query-usage" role="status">
-      {{ t("dataSources.queryEditor.parameterUsage", { objects: usage.objects.map((object) => object.objectName).join(", ") }) }}
-    </p>
   </div>
 </template>
 
@@ -94,7 +91,6 @@ import {
   PARAMETER_TYPE_MESSAGE_KEYS,
   type DataParameterLocationInput,
   type DataParameterType,
-  type DataQueryParameterUsage,
   type QueryParameterForm
 } from "@ek-aiot/3d-editor-core";
 import type { ResolvedWorkbenchContext } from "../composables/use-workbench";
@@ -104,7 +100,6 @@ const props = defineProps<{
   context: ResolvedWorkbenchContext;
   parameter: QueryParameterForm;
   index: number;
-  usage: DataQueryParameterUsage | null;
 }>();
 
 const emit = defineEmits<{

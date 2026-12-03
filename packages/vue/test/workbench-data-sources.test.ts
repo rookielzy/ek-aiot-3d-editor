@@ -1,7 +1,15 @@
 import { mount, type VueWrapper } from "@vue/test-utils";
 import { markRaw, nextTick } from "vue";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { createEditor, type RendererLike } from "@ek-aiot/3d-editor-core";
+import {
+  attachGlbImportManifestMetadata,
+  buildDeleteNodeDeviceBindingCommand,
+  buildSaveNodeDeviceBindingCommand,
+  createEditor,
+  createGlbImportManifest,
+  type DataRequestExecutor,
+  type RendererLike
+} from "@ek-aiot/3d-editor-core";
 import EditorWorkbench from "../src/components/EditorWorkbench.vue";
 
 describe("Vue data source workspace", () => {
@@ -24,7 +32,7 @@ describe("Vue data source workspace", () => {
     expect(findButton(wrapper, "New connection")).toBeTruthy();
     expect(wrapper.find('[aria-label="Search connections"]').exists()).toBe(true);
     expect(globalThis.fetch).not.toHaveBeenCalled();
-    expect(editor.getSnapshot().dataSources).toEqual({ connections: {}, queries: {}, bindings: {} });
+    expect(editor.getSnapshot().dataSources).toEqual({ connections: {}, bindings: {} });
     wrapper.unmount();
   });
 
@@ -62,7 +70,7 @@ describe("Vue data source workspace", () => {
     const copy = duplicated.find((connection) => connection.id !== connectionId);
     expect(copy?.name).toBe("Plant API v2 copy");
     expect(copy?.id).not.toBe(connectionId);
-    expect(editor.getSnapshot().dataSources.queries).toEqual({});
+    expect(editor.getSnapshot().dataSources.bindings).toEqual({});
     expect(editor.getHistoryState()).toEqual({ undoCount: 3, redoCount: 0 });
     expect(wrapper.text()).toContain("Duplicated as Plant API v2 copy.");
 
@@ -320,6 +328,184 @@ describe("Vue data source workspace", () => {
     await settle();
     expect(wrapper.text()).toContain("2 张数据展示卡片");
     expect(wrapper.text()).toContain("请先移除引用该数据源的数据展示卡片。");
+
+    wrapper.unmount();
+    editor.dispose();
+  });
+
+  it("blocks deleting a data source referenced by top-level and internal child device bindings, omits legacy query/test buttons, and re-enables delete once unbound", async () => {
+    const editor = createEditor();
+    expect(editor.dispatch({
+      type: "create-data-connection",
+      connection: {
+        id: "connection-a",
+        name: "Plant API",
+        baseUrl: "https://api.example.test/v1",
+        auth: { kind: "none" },
+        headers: {},
+        timeoutMs: 10_000,
+        deviceEndpoints: {
+          deviceList: { method: "GET", readOnly: true, path: "/devices", parameters: [] },
+          deviceRealtime: { method: "GET", readOnly: true, path: "/realtime", parameters: [] }
+        }
+      }
+    }).ok).toBe(true);
+    expect(editor.dispatch({
+      type: "import-glb",
+      objectId: "object-a",
+      name: "Pump object",
+      expandImportedTargets: true,
+      asset: {
+        id: "asset-a",
+        metadata: attachGlbImportManifestMetadata(undefined, createGlbImportManifest({
+          gltf: {
+            parser: {
+              json: {
+                nodes: [{ name: "Impeller", mesh: 0 }],
+                meshes: [{ name: "ImpellerMesh", primitives: [{ attributes: { POSITION: 0 }, material: 0 }] }],
+                materials: [{ name: "Default" }]
+              }
+            }
+          }
+        }))
+      }
+    }).ok).toBe(true);
+    const imported = Object.values(editor.getSnapshot().nodes).find((node) =>
+      node.kind === "imported" && node.ownerObjectId === "object-a" && node.source.kind === "node"
+    )!;
+    for (const [nodeId, deviceId] of [["object-a", "pump-01"], [imported.id, "pump-02"]] as const) {
+      const built = buildSaveNodeDeviceBindingCommand(editor.getSnapshot(), {
+        nodeId,
+        connectionId: "connection-a",
+        deviceId
+      });
+      if (!built.ok) throw new Error(built.problems.map((p) => p.message).join("\n"));
+      expect(editor.dispatch(built.command).ok).toBe(true);
+    }
+
+    const wrapper = mountWorkbench(editor, { locale: "en" });
+    await openDataPanel(wrapper);
+
+    const deleteButton = wrapper.get('[aria-label="Delete Plant API"]');
+    expect((deleteButton.element as HTMLButtonElement).disabled).toBe(true);
+    expect(wrapper.text()).toContain("2 device bindings");
+    expect(wrapper.text()).toContain("Remove the device bindings using this data source first.");
+    expect(wrapper.text()).toMatch(/Applied to Pump object.*Impeller|Applied to Impeller.*Pump object/);
+    expect(findButton(wrapper, "Test request")).toBeUndefined();
+    expect(findButton(wrapper, "Test request for Plant API")).toBeUndefined();
+    expect(wrapper.find(".ek-workbench__data-queries").exists()).toBe(false);
+    expect(wrapper.find('[aria-label="Configure device list for Plant API"]').exists()).toBe(true);
+    expect(wrapper.find('[aria-label="Configure device realtime data for Plant API"]').exists()).toBe(true);
+
+    await wrapper.setProps({ locale: "zh-CN" });
+    await settle();
+    expect(wrapper.text()).toContain("2 个设备绑定");
+    expect(wrapper.text()).toContain("请先移除引用该数据源的设备绑定。");
+
+    for (const nodeId of ["object-a", imported.id]) {
+      const del = buildDeleteNodeDeviceBindingCommand(editor.getSnapshot(), nodeId);
+      if (!del.ok) throw new Error(del.problems.map((p) => p.message).join("\n"));
+      expect(editor.dispatch(del.command).ok).toBe(true);
+    }
+    await wrapper.setProps({ locale: "en" });
+    await settle();
+    expect((wrapper.get('[aria-label="Delete Plant API"]').element as HTMLButtonElement).disabled).toBe(false);
+
+    wrapper.unmount();
+    editor.dispose();
+  });
+
+  it("shows combined delete protection guidance when both device bindings and data display cards reference a data source", async () => {
+    const editor = createEditor();
+    expect(editor.dispatch({
+      type: "create-data-connection",
+      connection: {
+        id: "connection-a",
+        name: "Plant API",
+        baseUrl: "https://api.example.test/v1",
+        auth: { kind: "none" },
+        headers: {},
+        timeoutMs: 10_000,
+        deviceEndpoints: {
+          deviceList: { method: "GET", readOnly: true, path: "/devices", parameters: [] },
+          deviceRealtime: { method: "GET", readOnly: true, path: "/realtime", parameters: [] }
+        }
+      }
+    }).ok).toBe(true);
+    expect(editor.dispatch({ type: "import-glb", objectId: "object-a", name: "Pump object", asset: { id: "asset-a" } }).ok).toBe(true);
+    const binding = buildSaveNodeDeviceBindingCommand(editor.getSnapshot(), {
+      nodeId: "object-a",
+      connectionId: "connection-a",
+      deviceId: "pump-01"
+    });
+    if (!binding.ok) throw new Error(binding.problems.map((p) => p.message).join("\n"));
+    expect(editor.dispatch(binding.command).ok).toBe(true);
+    expect(editor.dispatch({
+      type: "create-data-display",
+      nodeId: "card-1",
+      name: "Pump 1 · Temperature",
+      source: { connectionId: "connection-a", deviceId: "pump-01", fieldKey: "temperature" }
+    }).ok).toBe(true);
+
+    const wrapper = mountWorkbench(editor, { locale: "en" });
+    await openDataPanel(wrapper);
+
+    expect((wrapper.get('[aria-label="Delete Plant API"]').element as HTMLButtonElement).disabled).toBe(true);
+    expect(wrapper.text()).toContain("1 device binding");
+    expect(wrapper.text()).toContain("1 data display card");
+    expect(wrapper.text()).toContain("Remove the device bindings and data display cards using this data source first.");
+
+    await wrapper.setProps({ locale: "zh-CN" });
+    await settle();
+    expect(wrapper.text()).toContain("1 个设备绑定");
+    expect(wrapper.text()).toContain("1 张数据展示卡片");
+    expect(wrapper.text()).toContain("请先移除引用该数据源的设备绑定和数据展示卡片。");
+
+    wrapper.unmount();
+    editor.dispose();
+  });
+
+  it("configures and tests standard deviceList and deviceRealtime endpoints in the endpoint dialog", async () => {
+    const executor = vi.fn<DataRequestExecutor>(async () => ({
+      status: 200,
+      contentType: "application/json",
+      body: JSON.stringify([{ deviceId: "pump-01", deviceName: "Pump 1" }])
+    }));
+    const editor = createEditor({ executor });
+    expect(editor.dispatch({
+      type: "create-data-connection",
+      connection: {
+        id: "connection-a",
+        name: "Plant API",
+        baseUrl: "https://api.example.test/v1",
+        auth: { kind: "none" },
+        headers: {},
+        timeoutMs: 10_000
+      }
+    }).ok).toBe(true);
+
+    const wrapper = mountWorkbench(editor, { locale: "en" });
+    await openDataPanel(wrapper);
+    await clickButton(wrapper, "Configure device list for Plant API");
+
+    const dialog = wrapper.get('dialog[aria-label="Device list"]');
+    await dialog.get('[aria-label="Request path"]').setValue("/devices");
+    await settle();
+    await clickButton(wrapper, "Save endpoint");
+    expect(editor.getSnapshot().dataSources.connections["connection-a"]?.deviceEndpoints?.deviceList).toMatchObject({
+      method: "GET",
+      path: "/devices"
+    });
+
+    await dialog.get("form").trigger("submit");
+    await settle();
+    await new Promise((resolve) => setTimeout(resolve, 10));
+    await settle();
+    expect(executor).toHaveBeenCalledTimes(1);
+    expect(dialog.text()).toContain("1 records");
+
+    await clickButton(wrapper, "Close request");
+    expect(wrapper.find('dialog[aria-label="Device list"]').exists()).toBe(false);
 
     wrapper.unmount();
     editor.dispose();

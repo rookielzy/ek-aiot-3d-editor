@@ -1,18 +1,19 @@
-import { mount, type VueWrapper } from "@vue/test-utils";
+import { DOMWrapper, flushPromises, mount, type VueWrapper } from "@vue/test-utils";
 import { markRaw, nextTick } from "vue";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
   attachGlbImportManifestMetadata,
-  buildSaveDataConnectionCommand,
-  buildSaveDataQueryCommand,
+  buildSaveNodeDeviceBindingCommand,
   createEditor,
   createGlbImportManifest,
+  type DataDeviceEndpointRequest,
   type DataRequestExecutor,
   type RendererLike
 } from "@ek-aiot/3d-editor-core";
 import EditorWorkbench from "../src/components/EditorWorkbench.vue";
+import { inspectorOptions, selectInspectorOption } from "./support/inspector-controls";
 
-describe("Vue object binding authoring", () => {
+describe("Vue object device binding", () => {
   beforeEach(() => {
     window.localStorage.removeItem("ek-aiot.workbench.locale");
     vi.stubGlobal("fetch", vi.fn());
@@ -22,304 +23,649 @@ describe("Vue object binding authoring", () => {
     vi.unstubAllGlobals();
   });
 
-  it("saves one query, device overrides, and ordered details as one undoable binding", async () => {
-    const editor = createSeedEditor();
-    const wrapper = mountWorkbench(editor);
-    await selectNode(wrapper, "Pump object");
-
-    expect(wrapper.text()).toContain("Bind one saved query and one device to this object.");
-    expect(selectValue(wrapper, "Query")).toBe(Object.keys(editor.getSnapshot().dataSources.queries)[0]);
-
-    await setInput(wrapper, "Device ID", "pump-manual-99");
-    await clickCheckbox(wrapper, "Override areaId for this object");
-    await setInput(wrapper, "Override value for areaId", "B");
-    await setInput(wrapper, "Decimal places for Temperature", "1");
-    await setInput(wrapper, "Label override for Temperature", "Temperature C");
-    await clickButton(wrapper, "Move detail field Running up");
-
-    const before = editor.getHistoryState();
-    await clickButton(wrapper, "Create binding");
-
-    expect(wrapper.text()).toContain("Binding saved. Undo to discard.");
-    expect(editor.getHistoryState()).toEqual({ undoCount: before.undoCount + 1, redoCount: 0 });
-    const binding = editor.getSnapshot().dataSources.bindings["object-a"];
-    expect(binding).toMatchObject({
-      objectNodeId: "object-a",
-      deviceId: "pump-manual-99",
-      parameterOverrides: { areaId: "B" },
-      enabled: true
+  it("supports single selection of GLB top-level and internal child nodes directly while guiding unsupported and multi selections", async () => {
+    const editor = createEditor();
+    seedGlbWithImportedChild(editor, "object-a", "Pump object", "Impeller");
+    seedConnection(editor, {
+      id: "conn-ready",
+      name: "Plant API",
+      deviceList: { method: "GET", readOnly: true, path: "/devices", parameters: [] },
+      deviceRealtime: { method: "GET", readOnly: true, path: "/realtime", parameters: [] }
     });
-    const query = editor.getSnapshot().dataSources.queries[binding.queryId];
-    expect(query.parameters).toEqual([{ name: "areaId", type: "string", defaultValue: "A", location: "query" }]);
-    expect(binding.details).toEqual([
-      { key: "running", label: null, precision: null },
-      { key: "temperature", label: "Temperature C", precision: 1 }
-    ]);
+    expect(editor.dispatch({ type: "create-group", nodeId: "group-a", name: "Pump group" }).ok).toBe(true);
+    expect(editor.dispatch({
+      type: "add-light",
+      light: { id: "light-a", kind: "point", name: "Key light" }
+    }).ok).toBe(true);
+    expect(editor.dispatch({
+      type: "create-camera-view",
+      view: {
+        id: "camera-a",
+        name: "Front view",
+        projection: { kind: "perspective", fov: 50 },
+        position: [0, 2, 6],
+        target: [0, 0, 0],
+        near: 0.1,
+        far: 100
+      }
+    }).ok).toBe(true);
+    expect(editor.dispatch({
+      type: "create-data-display",
+      nodeId: "card-a",
+      name: "Pump 1 · Temperature",
+      source: { connectionId: "conn-ready", deviceId: "pump-1", fieldKey: "temperature" }
+    }).ok).toBe(true);
+    expect(editor.dispatch({ type: "select-node", nodeId: null }).ok).toBe(true);
 
-    await clickButton(wrapper, "Remove binding");
-    expect(wrapper.text()).toContain("Binding removed. Undo to restore.");
-    expect(editor.getSnapshot().dataSources.bindings).toEqual({});
+    const imported = Object.values(editor.getSnapshot().nodes).find((node) =>
+      node.kind === "imported" && node.ownerObjectId === "object-a" && node.source.kind === "node"
+    );
+    if (!imported) throw new Error("Expected an imported child node.");
+
+    const wrapper = mountWorkbench(editor);
+    const inspector = () => wrapper.get("aside.ek-inspector");
+    const dataPanel = () => inspector().get('[role="tabpanel"][id$="-panel-data"]');
+    await clickTab(inspector(), "Device data");
+
+    // Empty selection
+    expect(dataPanel().text()).toContain("Select a single GLB object or internal child node to bind a device.");
+
+    // Top-level GLB object -> renders binding form directly
+    await selectNode(wrapper, "Pump object");
+    expect(dataPanel().find('[role="combobox"][aria-label="Data source"]').exists()).toBe(true);
+
+    // GLB internal child node -> renders binding form directly (no redirect to owner object)
+    await clickButton(wrapper, "Expand Pump object");
+    await selectNode(wrapper, "Impeller");
+    expect(editor.getSnapshot().selection.nodeId).toBe(imported.id);
+    expect(dataPanel().findAll("button").some((button) => /Select owner/i.test(button.text()))).toBe(false);
+    expect(dataPanel().find('[role="combobox"][aria-label="Data source"]').exists()).toBe(true);
+
+    // Multi-selection -> single-selection guidance
+    const pumpRow = findTreeRow(wrapper, "Pump object");
+    await pumpRow.trigger("click", { ctrlKey: true });
+    await settle();
+    expect(dataPanel().text()).toContain("Device binding is available for one model node at a time. Select a single node.");
+    expect(dataPanel().find('[role="combobox"][aria-label="Data source"]').exists()).toBe(false);
+
+    // Group -> unsupported guidance
+    await selectNode(wrapper, "Pump group");
+    expect(dataPanel().text()).toContain("Groups cannot carry a device binding. Select a GLB object or internal child node.");
+
+    // Light -> unsupported guidance
+    const lightNode = Object.values(editor.getSnapshot().nodes).find((node) => node.kind === "light")!;
+    editor.dispatch({ type: "select-node", nodeId: lightNode.id });
+    await settle();
+    await clickTab(inspector(), "Device data");
+    expect(dataPanel().text()).toContain("Lights cannot carry a device binding. Select a GLB object or internal child node.");
+
+    // Camera -> unsupported guidance
+    const cameraNode = Object.values(editor.getSnapshot().nodes).find((node) => node.kind === "camera")!;
+    editor.dispatch({ type: "select-node", nodeId: cameraNode.id });
+    await settle();
+    await clickTab(inspector(), "Device data");
+    expect(dataPanel().text()).toContain("Cameras cannot carry a device binding. Select a GLB object or internal child node.");
+
+    // Data display card -> explicit data-display unsupported guidance
+    editor.dispatch({ type: "select-node", nodeId: "card-a" });
+    await settle();
+    await clickTab(inspector(), "Properties");
+    await clickTab(inspector(), "Device data");
+    expect(dataPanel().text()).toContain("Data display cards manage their own device field independently. Select a GLB object or internal child node.");
+
+    wrapper.unmount();
+    editor.dispose();
+  });
+
+  it("lists only dual-endpoint data sources and offers a one-click jump to Data sources when none are ready", async () => {
+    const editor = createEditor();
+    seedGlbWithImportedChild(editor, "object-a", "Pump object", "Impeller");
+    const wrapper = mountWorkbench(editor);
+    const inspector = () => wrapper.get("aside.ek-inspector");
+    const dataPanel = () => inspector().get('[role="tabpanel"][id$="-panel-data"]');
+    await selectNode(wrapper, "Pump object");
+    await clickTab(inspector(), "Device data");
+
+    // Collapse left panel to verify one-click jump expands it AND switches to Data sources.
+    await clickButton(wrapper, "Collapse left panel");
+    expect(wrapper.get('[aria-label="Project panel"]').element.hasAttribute("hidden")).toBe(true);
+
+    // No connections yet -> empty-state guidance + Open Data sources button, no query buttons
+    expect(dataPanel().text()).toContain("No ready data sources");
+    expect(dataPanel().find('[role="combobox"][aria-label="Data source"]').exists()).toBe(false);
+    expect(dataPanel().findAll("button").some((button) => /Create query/i.test(button.text()))).toBe(false);
+
+    await clickButton(dataPanel(), "Open Data sources");
+    const projectPanel = wrapper.get('[aria-label="Project panel"]');
+    expect(projectPanel.element.hasAttribute("hidden")).toBe(false);
+    const dataSection = projectPanel.get('section[aria-label="Data sources"]');
+    expect(dataSection.element.hasAttribute("hidden")).toBe(false);
+
+    // Add incomplete connections (0 endpoints, list-only, realtime-only) -> still shows incomplete guidance
+    seedConnection(editor, { id: "conn-none", name: "No Endpoints" });
+    seedConnection(editor, {
+      id: "conn-list",
+      name: "List Only",
+      deviceList: { method: "GET", readOnly: true, path: "/devices", parameters: [] }
+    });
+    seedConnection(editor, {
+      id: "conn-rt",
+      name: "Realtime Only",
+      deviceRealtime: { method: "GET", readOnly: true, path: "/realtime", parameters: [] }
+    });
+    await settle();
+
+    expect(dataPanel().text()).toContain("No ready data sources");
+    expect(dataPanel().text()).toMatch(/must configure both Device list and Device realtime data endpoints/i);
+    expect(dataPanel().find('[role="combobox"][aria-label="Data source"]').exists()).toBe(false);
+
+    // Add one dual-endpoint connection -> ONLY that connection appears in the Data source picker
+    seedConnection(editor, {
+      id: "conn-ready",
+      name: "Plant API",
+      deviceList: { method: "GET", readOnly: true, path: "/devices", parameters: [] },
+      deviceRealtime: { method: "GET", readOnly: true, path: "/realtime", parameters: [] }
+    });
+    await settle();
+
+    const sourceSelect = dataPanel().get('[role="combobox"][aria-label="Data source"]');
+    const options = await inspectorOptions(sourceSelect);
+    const labels = options.map((option) => option.text().trim());
+    expect(labels).toContain("Plant API");
+    expect(labels).not.toContain("No Endpoints");
+    expect(labels).not.toContain("List Only");
+    expect(labels).not.toContain("Realtime Only");
+
+    wrapper.unmount();
+    editor.dispose();
+  });
+
+  it("fetches deviceList automatically, filters large lists by name and ID, commits immediate undoable bindings, preserves saved binding on source switch, refreshes manually, and removes legacy UI", async () => {
+    const requestedUrls: string[] = [];
+    let plantBDevices = [{ deviceId: "valve-1", deviceName: "Inlet valve" }];
+    const plantADevices = Array.from({ length: 500 }, (_, index) => ({
+      deviceId: `pump-${index}`,
+      deviceName: `Water pump ${index}`
+    }));
+    const executor = vi.fn<DataRequestExecutor>(async (request) => {
+      requestedUrls.push(request.url);
+      if (request.url.startsWith("https://plant-a.example.test")) {
+        return jsonResponse(plantADevices);
+      }
+      return jsonResponse(plantBDevices);
+    });
+
+    const editor = createEditor({ executor });
+    seedGlbWithImportedChild(editor, "object-a", "Pump object", "Impeller");
+    seedConnection(editor, {
+      id: "conn-a",
+      name: "Plant A",
+      baseUrl: "https://plant-a.example.test",
+      deviceList: { method: "GET", readOnly: true, path: "/devices", parameters: [] },
+      deviceRealtime: { method: "GET", readOnly: true, path: "/realtime", parameters: [] }
+    });
+    seedConnection(editor, {
+      id: "conn-b",
+      name: "Plant B",
+      baseUrl: "https://plant-b.example.test",
+      deviceList: { method: "GET", readOnly: true, path: "/devices", parameters: [] },
+      deviceRealtime: { method: "GET", readOnly: true, path: "/realtime", parameters: [] }
+    });
+
+    const wrapper = mountWorkbench(editor);
+    const inspector = () => wrapper.get("aside.ek-inspector");
+    const dataPanel = () => inspector().get('[role="tabpanel"][id$="-panel-data"]');
+    await selectNode(wrapper, "Pump object");
+    // No requests before opening Device data tab or choosing a data source.
+    expect(requestedUrls).toEqual([]);
+
+    await clickTab(inspector(), "Device data");
+    expect(requestedUrls).toEqual([]);
+
+    // Confirm legacy preview bar, detail card, and legacy form sections are absent.
+    expect(findButton(wrapper, "Start data preview")).toBeUndefined();
+    expect(wrapper.find('[aria-label="Device details"]').exists()).toBe(false);
+    expect(dataPanel().text()).not.toContain("Click details");
+    expect(dataPanel().text()).not.toContain("Status color");
+    expect(findButton(dataPanel(), "Save binding")).toBeUndefined();
+    expect(findButton(dataPanel(), "Create binding")).toBeUndefined();
+
+    // Selecting Plant A automatically requests deviceList.
+    await selectInspectorOption(dataPanel().get('[role="combobox"][aria-label="Data source"]'), "conn-a");
+    await waitFor(() => dataPanel().find('[aria-label="Search by device name or ID"]').exists());
+    expect(requestedUrls).toEqual(["https://plant-a.example.test/devices"]);
+
+    // Large list stays virtualized (< 100 DOM options for 500 devices).
+    const deviceCombobox = dataPanel().get('[aria-label="Search by device name or ID"]');
+    await openDeviceCombobox(deviceCombobox);
+    await waitFor(() => document.querySelectorAll('[role="option"]').length > 0);
+    expect(document.querySelectorAll('[role="option"]').length).toBeLessThan(100);
+
+    // Search by device name
+    await deviceCombobox.setValue("Water pump 12");
+    await settle();
+    await waitFor(() => Boolean(findDeviceOption(/^Water pump 12\s*pump-12$/)));
+
+    // Search by device ID and pick immediately (no Save/Cancel button needed).
+    const historyBeforeBind = editor.getHistoryState();
+    await deviceCombobox.setValue("pump-499");
+    await settle();
+    await waitFor(() => Boolean(findDeviceOption(/^Water pump 499\s*pump-499$/)));
+    await pickDeviceOption(/^Water pump 499\s*pump-499$/);
+
+    expect(editor.getSnapshot().dataSources.bindings["object-a"]).toEqual({
+      nodeId: "object-a",
+      connectionId: "conn-a",
+      deviceId: "pump-499"
+    });
+    expect(editor.getHistoryState()).toEqual({ undoCount: historyBeforeBind.undoCount + 1, redoCount: 0 });
+    expect(JSON.stringify(editor.serialize())).not.toContain("Water pump 499");
+
+    // Bound summary shows data source + device name + device ID + Unbind button (no live values table).
+    const summary = dataPanel().get('section[aria-label="Current binding"]');
+    expect(summary.text()).toContain("Plant A");
+    expect(summary.text()).toContain("Water pump 499");
+    expect(summary.text()).toContain("pump-499");
+    expect(findButton(summary, "Unbind")).toBeTruthy();
+
+    // Switching local data source dropdown before picking a new device preserves existing saved binding.
+    const historyBeforeSwitch = editor.getHistoryState();
+    await selectInspectorOption(dataPanel().get('[role="combobox"][aria-label="Data source"]'), "conn-b");
+    await waitFor(() => requestedUrls.length === 2);
+    expect(requestedUrls).toEqual([
+      "https://plant-a.example.test/devices",
+      "https://plant-b.example.test/devices"
+    ]);
+    expect(editor.getSnapshot().dataSources.bindings["object-a"]).toEqual({
+      nodeId: "object-a",
+      connectionId: "conn-a",
+      deviceId: "pump-499"
+    });
+    expect(editor.getHistoryState()).toEqual(historyBeforeSwitch);
+    expect(dataPanel().get('section[aria-label="Current binding"]').text()).toContain("Plant A");
+    expect(dataPanel().get('section[aria-label="Current binding"]').text()).toContain("pump-499");
+    expect(dataPanel().text()).toContain("Plant B");
+
+    // Picking a device from Plant B replaces the saved binding in one undoable step.
+    await waitFor(() => dataPanel().find('[aria-label="Search by device name or ID"]').exists());
+    const plantBCombobox = dataPanel().get('[aria-label="Search by device name or ID"]');
+    await openDeviceCombobox(plantBCombobox);
+    await waitFor(() => Boolean(findDeviceOption(/Inlet valve.*valve-1/)));
+    await pickDeviceOption(/Inlet valve.*valve-1/);
+    expect(editor.getSnapshot().dataSources.bindings["object-a"]).toEqual({
+      nodeId: "object-a",
+      connectionId: "conn-b",
+      deviceId: "valve-1"
+    });
+    expect(editor.getHistoryState()).toEqual({ undoCount: historyBeforeSwitch.undoCount + 1, redoCount: 0 });
+
+    // Undo / Redo switching binding
     editor.undo();
     await settle();
-    expect(editor.getSnapshot().dataSources.bindings["object-a"]).toBeTruthy();
+    expect(editor.getSnapshot().dataSources.bindings["object-a"]).toEqual({
+      nodeId: "object-a",
+      connectionId: "conn-a",
+      deviceId: "pump-499"
+    });
+    editor.redo();
+    await settle();
+    expect(editor.getSnapshot().dataSources.bindings["object-a"]).toEqual({
+      nodeId: "object-a",
+      connectionId: "conn-b",
+      deviceId: "valve-1"
+    });
 
-    wrapper.unmount();
-    editor.dispose();
-  });
-
-  it("resets details and overrides when the draft switches to another query", async () => {
-    const editor = createSeedEditor();
-    saveSecondQuery(editor);
-    const wrapper = mountWorkbench(editor);
-    await selectNode(wrapper, "Pump object");
-    const historyBeforeEditing = editor.getHistoryState();
-
-    // With more than one saved query no default is assumed, matching React.
-    expect(selectValue(wrapper, "Query")).toBe("");
-    const firstQueryId = Object.values(editor.getSnapshot().dataSources.queries)
-      .find((query) => query.name === "Pump status")!.id;
-    expect(wrapper.find('[aria-label="Decimal places for Temperature"]').exists()).toBe(false);
-
-    await wrapper.get('select[aria-label="Query"]').setValue(firstQueryId);
+    // Manual Refresh fetches newly added backend devices.
+    await waitFor(() => dataPanel().find('[aria-label="Search by device name or ID"]').exists());
+    const countBeforeRefresh = requestedUrls.length;
+    plantBDevices = [
+      { deviceId: "valve-1", deviceName: "Inlet valve" },
+      { deviceId: "valve-2", deviceName: "Outlet valve" }
+    ];
+    await clickButton(dataPanel(), "Refresh list");
+    await waitFor(() => requestedUrls.length === countBeforeRefresh + 1);
+    await waitFor(() => dataPanel().find('[aria-label="Search by device name or ID"]').exists());
+    const refreshedCombobox = dataPanel().get('[aria-label="Search by device name or ID"]');
+    await openDeviceCombobox(refreshedCombobox);
+    await refreshedCombobox.setValue("Outlet");
+    await settle();
+    await waitFor(() => Boolean(findDeviceOption(/Outlet valve.*valve-2/)));
+    await refreshedCombobox.trigger("keydown", { key: "Escape" });
     await settle();
 
-    // A fresh draft starts with every mapped field; only numbers get a precision input.
-    expect(detailRowNames(wrapper)).toEqual(["Temperature", "Running"]);
-    expect(wrapper.findAll('[aria-label^="Decimal places"]').map((input) => input.attributes("aria-label")))
-      .toEqual(["Decimal places for Temperature"]);
-    await clickButton(wrapper, "Remove detail field Running");
-    expect(detailRowNames(wrapper)).toEqual(["Temperature"]);
-    const addLabels = wrapper.findAll(".ek-workbench__binding-add-details button")
-      .map((button) => button.attributes("aria-label"));
-    expect(addLabels).toEqual(["Add detail field Running"]);
-    await clickButton(wrapper, "Add detail field Running");
-    expect(detailRowNames(wrapper)).toEqual(["Temperature", "Running"]);
-    const secondQueryId = Object.values(editor.getSnapshot().dataSources.queries)
-      .find((query) => query.name === "Valve status")!.id;
-    await wrapper.get('select[aria-label="Query"]').setValue(secondQueryId);
-    await settle();
-
-    // The second query maps one field and declares no parameters, so the draft follows it fresh.
-    expect(wrapper.find('[aria-label="Override areaId for this object"]').exists()).toBe(false);
-    expect(detailRowNames(wrapper)).toEqual(["Pressure"]);
+    // Unbind is immediate and undoable/redoable.
+    await clickButton(dataPanel(), "Unbind");
     expect(editor.getSnapshot().dataSources.bindings).toEqual({});
-    // Draft edits stay local; nothing is committed until the binding is saved.
-    expect(editor.getHistoryState()).toEqual(historyBeforeEditing);
-
-    await setInput(wrapper, "Device ID", "valve-07");
-    await clickButton(wrapper, "Create binding");
-    const binding = editor.getSnapshot().dataSources.bindings["object-a"]!;
-    expect(binding.queryId).toBe(secondQueryId);
-    expect(binding.deviceId).toBe("valve-07");
-    expect(binding.details).toEqual([{ key: "pressure", label: null, precision: null }]);
-    expect(binding.color).toBeNull();
+    expect(dataPanel().find('section[aria-label="Current binding"]').exists()).toBe(false);
+    editor.undo();
+    await settle();
+    expect(editor.getSnapshot().dataSources.bindings["object-a"]).toEqual({
+      nodeId: "object-a",
+      connectionId: "conn-b",
+      deviceId: "valve-1"
+    });
+    editor.redo();
+    await settle();
+    expect(editor.getSnapshot().dataSources.bindings).toEqual({});
 
     wrapper.unmount();
     editor.dispose();
   });
 
-  it("points an imported sub-node at the object that owns the binding", async () => {
-    const editor = createSeedEditor(undefined, true);
+  it("binds a GLB internal child node directly and allows binding the same device to multiple nodes", async () => {
+    const executor = vi.fn<DataRequestExecutor>(async () => jsonResponse([
+      { deviceId: "pump-1", deviceName: "Main pump" }
+    ]));
+    const editor = createEditor({ executor });
+    seedGlbWithImportedChild(editor, "object-a", "Pump object", "Impeller");
+    seedConnection(editor, {
+      id: "conn-a",
+      name: "Plant A",
+      baseUrl: "https://plant-a.example.test",
+      deviceList: { method: "GET", readOnly: true, path: "/devices", parameters: [] },
+      deviceRealtime: { method: "GET", readOnly: true, path: "/realtime", parameters: [] }
+    });
+    const imported = Object.values(editor.getSnapshot().nodes).find((node) =>
+      node.kind === "imported" && node.ownerObjectId === "object-a" && node.source.kind === "node"
+    )!;
+
     const wrapper = mountWorkbench(editor);
-    const imported = Object.values(editor.getSnapshot().nodes)
-      .find((node) => node.kind === "imported" && node.source.kind === "node");
-    expect(imported).toBeTruthy();
+    const inspector = () => wrapper.get("aside.ek-inspector");
+    const dataPanel = () => inspector().get('[role="tabpanel"][id$="-panel-data"]');
+    await clickTab(inspector(), "Device data");
 
-    await wrapper.get('[aria-label="Expand Pump object"]').trigger("click");
+    // Bind top-level object to pump-1
+    await selectNode(wrapper, "Pump object");
+    await selectInspectorOption(dataPanel().get('[role="combobox"][aria-label="Data source"]'), "conn-a");
+    await waitFor(() => dataPanel().find('[aria-label="Search by device name or ID"]').exists());
+    const ownerCombo = dataPanel().get('[aria-label="Search by device name or ID"]');
+    await openDeviceCombobox(ownerCombo);
+    await waitFor(() => Boolean(findDeviceOption(/Main pump.*pump-1/)));
+    await pickDeviceOption(/Main pump.*pump-1/);
+    expect(editor.getSnapshot().dataSources.bindings["object-a"]).toEqual({
+      nodeId: "object-a",
+      connectionId: "conn-a",
+      deviceId: "pump-1"
+    });
+
+    // Bind internal child directly to the SAME device pump-1
+    await clickButton(wrapper, "Expand Pump object");
+    await selectNode(wrapper, "Impeller");
+    await selectInspectorOption(dataPanel().get('[role="combobox"][aria-label="Data source"]'), "conn-a");
+    await waitFor(() => dataPanel().find('[aria-label="Search by device name or ID"]').exists());
+    const childCombo = dataPanel().get('[aria-label="Search by device name or ID"]');
+    await openDeviceCombobox(childCombo);
+    await waitFor(() => Boolean(findDeviceOption(/Main pump.*pump-1/)));
+    await pickDeviceOption(/Main pump.*pump-1/);
+
+    expect(editor.getSnapshot().dataSources.bindings[imported.id]).toEqual({
+      nodeId: imported.id,
+      connectionId: "conn-a",
+      deviceId: "pump-1"
+    });
+    expect(editor.getSnapshot().dataSources.bindings["object-a"]).toEqual({
+      nodeId: "object-a",
+      connectionId: "conn-a",
+      deviceId: "pump-1"
+    });
+
+    // Unbinding the internal child leaves the owner binding untouched and is undoable
+    await clickButton(dataPanel(), "Unbind");
+    expect(editor.getSnapshot().dataSources.bindings[imported.id]).toBeUndefined();
+    expect(editor.getSnapshot().dataSources.bindings["object-a"]).toEqual({
+      nodeId: "object-a",
+      connectionId: "conn-a",
+      deviceId: "pump-1"
+    });
+    editor.undo();
     await settle();
-    const row = wrapper.findAll("button.ek-workbench__tree-row")
-      .find((candidate) => candidate.attributes("title") === imported!.name);
-    expect(row, `tree row for ${imported!.name}`).toBeTruthy();
-    await row!.trigger("click");
+    expect(editor.getSnapshot().dataSources.bindings[imported.id]).toEqual({
+      nodeId: imported.id,
+      connectionId: "conn-a",
+      deviceId: "pump-1"
+    });
+
+    wrapper.unmount();
+    editor.dispose();
+  });
+
+  it("tolerantly retains the saved binding with inline guidance and retry/refresh when deviceList fails or omits the saved device", async () => {
+    let phase: "fail" | "omitted" | "restored" = "fail";
+    let requestCount = 0;
+    const executor = vi.fn<DataRequestExecutor>(async () => {
+      requestCount += 1;
+      if (phase === "fail") {
+        return jsonResponse({ error: "offline" }, 503);
+      }
+      if (phase === "omitted") {
+        return jsonResponse([{ deviceId: "pump-2", deviceName: "Backup pump" }]);
+      }
+      return jsonResponse([
+        { deviceId: "pump-1", deviceName: "Primary pump" },
+        { deviceId: "pump-2", deviceName: "Backup pump" }
+      ]);
+    });
+
+    const editor = createEditor({ executor });
+    seedGlbWithImportedChild(editor, "object-a", "Pump object", "Impeller");
+    seedConnection(editor, {
+      id: "conn-a",
+      name: "Plant A",
+      baseUrl: "https://plant-a.example.test",
+      deviceList: { method: "GET", readOnly: true, path: "/devices", parameters: [] },
+      deviceRealtime: { method: "GET", readOnly: true, path: "/realtime", parameters: [] }
+    });
+    const builtBinding = buildSaveNodeDeviceBindingCommand(editor.getSnapshot(), {
+      nodeId: "object-a",
+      connectionId: "conn-a",
+      deviceId: "pump-1"
+    });
+    if (!builtBinding.ok) throw new Error(builtBinding.problems.map((problem) => problem.message).join("\n"));
+    expect(editor.dispatch(builtBinding.command).ok).toBe(true);
+
+    const wrapper = mountWorkbench(editor, { locale: "en" });
+    const inspector = () => wrapper.get("aside.ek-inspector");
+    const dataPanel = () => inspector().get('[role="tabpanel"][id$="-panel-data"]');
+    await selectNode(wrapper, "Pump object");
+    await clickTab(inspector(), "Device data");
+
+    // 1. deviceList fails -> binding stays intact & visible with error alert + Retry button
+    await waitFor(() => dataPanel().find('[role="alert"]').exists());
+    const alert = dataPanel().get('[role="alert"]');
+    expect(alert.text()).toContain("Could not load device list");
+    expect(alert.text()).toContain("HTTP 503");
+    const summaryOnFail = dataPanel().get('section[aria-label="Current binding"]');
+    expect(summaryOnFail.text()).toContain("Plant A");
+    expect(summaryOnFail.text()).toContain("pump-1");
+    expect(editor.getSnapshot().dataSources.bindings["object-a"]).toEqual({
+      nodeId: "object-a",
+      connectionId: "conn-a",
+      deviceId: "pump-1"
+    });
+
+    // 2. Retry returns a device list that omits pump-1 -> keeps binding + shows missing-device notice
+    phase = "omitted";
+    await clickButton(alert, "Retry");
+    await waitFor(() => requestCount === 2);
+    await waitFor(() => /Saved device pump-1 was not found in the latest device list/i.test(dataPanel().text()));
+    expect(dataPanel().get('section[aria-label="Current binding"]').text()).toContain("pump-1");
+    expect(editor.getSnapshot().dataSources.bindings["object-a"]).toEqual({
+      nodeId: "object-a",
+      connectionId: "conn-a",
+      deviceId: "pump-1"
+    });
+
+    // 3. Refresh list once backend restores pump-1 -> resolves display name & clears notice
+    phase = "restored";
+    await clickButton(dataPanel(), "Refresh list");
+    await waitFor(() => requestCount === 3);
+    await waitFor(() => dataPanel().get('section[aria-label="Current binding"]').text().includes("Primary pump"));
+    expect(dataPanel().text()).not.toMatch(/Saved device pump-1 was not found/i);
+
+    // 4. Localized zh-CN copy renders cleanly without mutating snapshot
+    const snapshotBefore = editor.getSnapshot().dataSources;
+    await wrapper.setProps({ locale: "zh-CN" });
     await settle();
-
-    expect(wrapper.text()).toContain("Imported nodes cannot be bound directly. Bind the owner object instead.");
-    expect(wrapper.find('[aria-label="Device ID"]').exists()).toBe(false);
-
-    await clickButton(wrapper, `Select owner ${editor.getSnapshot().nodes["object-a"]!.name}`);
-    expect(editor.getSnapshot().selection.nodeId).toBe("object-a");
-    expect(wrapper.find('[aria-label="Device ID"]').exists()).toBe(true);
+    expect(dataPanel().get('section[aria-label="当前设备绑定"]').text()).toContain("Primary pump");
+    expect(findButton(dataPanel(), "解除绑定")).toBeTruthy();
+    expect(findButton(dataPanel(), "刷新列表")).toBeTruthy();
+    expect(editor.getSnapshot().dataSources).toEqual(snapshotBefore);
 
     wrapper.unmount();
     editor.dispose();
   });
 });
 
-function createSeedEditor(executor?: DataRequestExecutor, expandImportedTargets = false) {
-  const editor = createEditor({ executor });
-  seedConnection(editor);
-  const query = buildSaveDataQueryCommand(editor.getSnapshot(), {
-    connectionId: "connection-a",
-    name: "Pump status",
-    path: "/pumps",
-    parameters: [{ name: "areaId", type: "string", defaultValue: "A" }],
-    mapping: {
-      mode: "array",
-      root: [{ kind: "key", key: "items" }],
-      identity: { kind: "path", path: [{ kind: "key", key: "deviceCode" }], valueType: "string" },
-      displayName: [{ kind: "key", key: "name" }],
-      properties: [
-        {
-          key: "temperature",
-          label: "Temperature",
-          type: "number",
-          nullable: false,
-          unit: "C",
-          source: [{ kind: "key", key: "tempRaw" }],
-          transform: { kind: "scale", factor: 0.1, offset: 0 },
-          range: null,
-          allowed: null
-        },
-        {
-          key: "running",
-          label: "Running",
-          type: "boolean",
-          nullable: false,
-          unit: null,
-          source: [{ kind: "key", key: "run" }],
-          transform: { kind: "map", entries: [{ from: 1, to: true }, { from: 0, to: false }] },
-          range: null,
-          allowed: null
-        }
-      ],
-      observedAt: null,
-      sourceQuality: null
-    }
-  });
-  if (!query.ok) throw new Error(query.problems.map((problem) => problem.message).join("\n"));
-  if (!editor.dispatch(query.command).ok) throw new Error("Failed to save query.");
-  seedObject(editor, expandImportedTargets);
-  return editor;
-}
-
-function detailRowNames(wrapper: VueWrapper): string[] {
-  return wrapper.findAll(".ek-workbench__binding-detail-row .ek-workbench__binding-detail-name strong")
-    .map((name) => name.text().trim());
-}
-
-function seedConnection(editor: ReturnType<typeof createEditor>): void {
-  const connection = editor.dispatch({
-    type: "create-data-connection",
-    connection: {
-      id: "connection-a",
-      name: "Plant API",
-      baseUrl: "https://api.example.test/v1",
-      auth: { kind: "none" },
-      headers: {},
-      timeoutMs: 10_000
-    }
-  });
-  if (!connection.ok) throw new Error(connection.error);
-}
-
-function saveSecondQuery(editor: ReturnType<typeof createEditor>): void {
-  const query = buildSaveDataQueryCommand(editor.getSnapshot(), {
-    connectionId: "connection-a",
-    name: "Valve status",
-    path: "/valves",
-    parameters: [],
-    mapping: {
-      mode: "array",
-      root: [{ kind: "key", key: "items" }],
-      identity: { kind: "path", path: [{ kind: "key", key: "deviceCode" }], valueType: "string" },
-      displayName: [{ kind: "key", key: "name" }],
-      properties: [
-        {
-          key: "pressure",
-          label: "Pressure",
-          type: "string",
-          nullable: false,
-          unit: "bar",
-          source: [{ kind: "key", key: "gauge" }],
-          transform: { kind: "raw" },
-          range: null,
-          allowed: null
-        }
-      ],
-      observedAt: null,
-      sourceQuality: null
-    }
-  });
-  if (!query.ok) throw new Error(query.problems.map((problem) => problem.message).join("\n"));
-  if (!editor.dispatch(query.command).ok) throw new Error("Failed to save the second query.");
-}
-
-function seedObject(editor: ReturnType<typeof createEditor>, expandImportedTargets = false): void {
-  const asset = expandImportedTargets
-    ? {
-        id: "asset-a",
-        metadata: attachGlbImportManifestMetadata(undefined, createGlbImportManifest({
-          gltf: {
-            parser: {
-              json: {
-                nodes: [{ name: "Root", mesh: 0 }],
-                meshes: [{ name: "Panel", primitives: [{ attributes: { POSITION: 0 }, material: 0 }] }],
-                materials: [{ name: "Red" }]
-              }
-            }
-          }
-        }))
-      }
-    : { id: "asset-a" };
-  const imported = editor.dispatch({
-    type: "import-glb",
-    objectId: "object-a",
-    name: "Pump object",
-    asset,
-    ...(expandImportedTargets ? { expandImportedTargets: true } : {})
-  });
-  if (!imported.ok) throw new Error(imported.error);
-}
-
-function mountWorkbench(editor: ReturnType<typeof createEditor>): VueWrapper {
+function mountWorkbench(
+  editor: ReturnType<typeof createEditor>,
+  props: Record<string, unknown> = {}
+): VueWrapper {
   return mount(EditorWorkbench, {
-    props: { editor: markRaw(editor), rendererFactory: fakeRenderer, locale: "en" },
+    props: { editor: markRaw(editor), rendererFactory: fakeRenderer, locale: "en", ...props },
     attachTo: document.body
   });
 }
 
-async function selectNode(wrapper: VueWrapper, title: string): Promise<void> {
-  const row = wrapper.findAll("button.ek-workbench__tree-row")
-    .find((candidate) => candidate.attributes("title") === title);
-  if (!row) {
-    throw new Error(`Node row "${title}" not found`);
-  }
-  await row.trigger("click");
+async function openDeviceCombobox(input: DOMWrapper<Element>): Promise<void> {
+  await input.trigger("click");
   await settle();
 }
 
-function findButton(wrapper: VueWrapper, label: string) {
-  return wrapper.findAll("button").find((button) => button.attributes("aria-label") === label || button.text().trim() === label);
+function findDeviceOption(pattern: RegExp): HTMLElement | null {
+  const options = [...document.querySelectorAll<HTMLElement>('[role="option"]')];
+  return options.find((option) => pattern.test((option.textContent ?? "").trim())) ?? null;
 }
 
-async function clickButton(wrapper: VueWrapper, label: string): Promise<void> {
-  const button = findButton(wrapper, label);
+async function pickDeviceOption(pattern: RegExp): Promise<void> {
+  const option = findDeviceOption(pattern);
+  if (!option) {
+    const labels = [...document.querySelectorAll('[role="option"]')].map((el) => el.textContent?.trim()).join(" | ");
+    throw new Error(`Device option ${pattern} not found. Options: ${labels}`);
+  }
+  await new DOMWrapper(option).trigger("click");
+  await settle();
+}
+
+function findTreeRow(wrapper: VueWrapper, title: string): DOMWrapper<Element> {
+  const row = wrapper.findAll("button.ek-workbench__tree-row")
+    .find((candidate) => candidate.attributes("title") === title);
+  if (!row) throw new Error(`Tree row "${title}" not found`);
+  return row;
+}
+
+async function selectNode(wrapper: VueWrapper, title: string): Promise<void> {
+  await findTreeRow(wrapper, title).trigger("click");
+  await settle();
+}
+
+async function clickTab(root: DOMWrapper<Element>, label: string): Promise<void> {
+  const tab = root.findAll('[role="tab"]').find((candidate) => candidate.text().trim() === label);
+  if (!tab) {
+    throw new Error(`Tab "${label}" not found. Tabs: ${root.findAll('[role="tab"]').map((item) => item.text().trim()).join(" | ")}`);
+  }
+  await tab.trigger("click");
+  await settle();
+}
+
+function findButton(root: Pick<DOMWrapper<Element>, "findAll">, label: string) {
+  return root.findAll("button").find((button) =>
+    button.attributes("aria-label") === label || button.text().trim() === label
+  );
+}
+
+async function clickButton(root: Pick<DOMWrapper<Element>, "findAll">, label: string): Promise<void> {
+  const button = findButton(root, label);
   if (!button) {
-    throw new Error(`Button "${label}" not found. Buttons: ${wrapper.findAll("button").map((item) => item.attributes("aria-label") ?? item.text().trim()).join(" | ")}`);
+    throw new Error(`Button "${label}" not found. Buttons: ${
+      root.findAll("button").map((item) => item.attributes("aria-label") ?? item.text().trim()).join(" | ")
+    }`);
   }
   await button.trigger("click");
   await settle();
 }
 
-async function clickCheckbox(wrapper: VueWrapper, label: string): Promise<void> {
-  const input = wrapper.get(`input[aria-label="${label}"]`);
-  await input.setValue(true);
-  await settle();
+function seedGlbWithImportedChild(
+  editor: ReturnType<typeof createEditor>,
+  objectId: string,
+  objectName: string,
+  childName: string
+): void {
+  const imported = editor.dispatch({
+    type: "import-glb",
+    objectId,
+    name: objectName,
+    expandImportedTargets: true,
+    asset: {
+      id: `asset-${objectId}`,
+      metadata: attachGlbImportManifestMetadata(undefined, createGlbImportManifest({
+        gltf: {
+          parser: {
+            json: {
+              nodes: [{ name: childName, mesh: 0 }],
+              meshes: [{ name: `${childName}Mesh`, primitives: [{ attributes: { POSITION: 0 }, material: 0 }] }],
+              materials: [{ name: "Default" }]
+            }
+          }
+        }
+      }))
+    }
+  });
+  if (!imported.ok) throw new Error(imported.error);
 }
 
-function selectValue(wrapper: VueWrapper, label: string): string {
-  return (wrapper.get(`select[aria-label="${label}"]`).element as HTMLSelectElement).value;
+function seedConnection(
+  editor: ReturnType<typeof createEditor>,
+  options: {
+    id: string;
+    name: string;
+    baseUrl?: string;
+    deviceList?: DataDeviceEndpointRequest;
+    deviceRealtime?: DataDeviceEndpointRequest;
+  }
+): void {
+  const deviceEndpoints: Partial<Record<"deviceList" | "deviceRealtime", DataDeviceEndpointRequest>> = {};
+  if (options.deviceList) deviceEndpoints.deviceList = options.deviceList;
+  if (options.deviceRealtime) deviceEndpoints.deviceRealtime = options.deviceRealtime;
+  const result = editor.dispatch({
+    type: "create-data-connection",
+    connection: {
+      id: options.id,
+      name: options.name,
+      baseUrl: options.baseUrl ?? "https://api.example.test/v1",
+      auth: { kind: "none" },
+      headers: {},
+      timeoutMs: 10_000,
+      ...(Object.keys(deviceEndpoints).length > 0 ? { deviceEndpoints } : {})
+    }
+  });
+  if (!result.ok) throw new Error(result.error);
 }
 
-async function setInput(wrapper: VueWrapper, label: string, value: string): Promise<void> {
-  const input = wrapper.get(`[aria-label="${label}"]`);
-  await input.setValue(value);
-  await settle();
+function jsonResponse(body: unknown, status = 200) {
+  return {
+    status,
+    contentType: "application/json",
+    body: JSON.stringify(body)
+  };
 }
 
 async function settle(): Promise<void> {
+  await flushPromises();
   await nextTick();
   await nextTick();
+}
+
+async function waitFor(condition: () => boolean, timeout = 3000): Promise<void> {
+  const start = Date.now();
+  while (Date.now() - start < timeout) {
+    if (condition()) return;
+    await settle();
+    await new Promise((resolve) => setTimeout(resolve, 10));
+  }
+  await settle();
+  if (!condition()) {
+    throw new Error("Condition timed out");
+  }
 }
 
 function fakeRenderer(container: HTMLElement): RendererLike {

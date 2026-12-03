@@ -11,8 +11,6 @@ import {
   type AuthoredCameraViewInput,
   type AssetWorkspacePayloadSummary,
   type Command,
-  type DataObjectDataState,
-  type DataColorState,
   type DataServiceState,
   type Editor,
   type EditorWithGlbImport,
@@ -127,8 +125,6 @@ export interface WorkbenchContext {
   editor: EditorWithGlbImport;
   model: WorkbenchModel;
   snapshot: SceneSnapshot;
-  dataState: DataObjectDataState;
-  dataColorState: DataColorState;
   dataServiceState: DataServiceState;
   inspector: InspectorModel;
   selection: WorkbenchSelectionContext;
@@ -187,8 +183,6 @@ export interface ResolvedWorkbenchContext extends WorkbenchContext {
 export interface UseWorkbenchResult {
   editor: EditorWithGlbImport;
   snapshot: ShallowRef<SceneSnapshot>;
-  dataState: ShallowRef<DataObjectDataState>;
-  dataColorState: ShallowRef<DataColorState>;
   dataServiceState: ShallowRef<DataServiceState>;
   inspector: ComputedRef<InspectorModel>;
   model: ComputedRef<WorkbenchModel>;
@@ -222,28 +216,10 @@ export interface UseWorkbenchResult {
   dispose(): void;
 }
 
-const EMPTY_OBJECT_DATA_STATE: DataObjectDataState = Object.freeze({
-  preview: Object.freeze({
-    enabled: false,
-    refreshing: false,
-    lastRefreshAt: null,
-    contextCount: 0,
-    pausedCount: 0
-  }),
-  contexts: Object.freeze({}),
-  objects: Object.freeze({})
-});
-
 const EMPTY_DATA_SERVICE_STATE: DataServiceState = Object.freeze({
   executorAvailable: false,
   configRevision: 0,
   run: null
-});
-
-const EMPTY_DATA_COLOR_STATE: DataColorState = Object.freeze({
-  previewEnabled: false,
-  trial: null,
-  objects: Object.freeze({})
 });
 
 export function useWorkbench(options: UseWorkbenchOptions = {}): UseWorkbenchResult {
@@ -258,8 +234,6 @@ export function useWorkbench(options: UseWorkbenchOptions = {}): UseWorkbenchRes
   const currentEditor = shallowRef<EditorWithGlbImport>(markRaw(initialEditor));
   const ownsCurrentEditor = ref(editorOption ? !editorOption.value : !options.editor);
   const snapshot = shallowRef(currentEditor.value.getSnapshot());
-  const dataState = shallowRef<DataObjectDataState>(readObjectDataState(currentEditor.value));
-  const dataColorState = shallowRef<DataColorState>(readDataColorState(currentEditor.value));
   const dataServiceState = shallowRef<DataServiceState>(readDataServiceState(currentEditor.value));
   const snap = shallowRef<SnapSettings>(currentEditor.value.snap.get());
   const viewportHelperState = shallowRef<ViewportHelperStateSnapshot>(viewportHelperStore.get());
@@ -270,8 +244,6 @@ export function useWorkbench(options: UseWorkbenchOptions = {}): UseWorkbenchRes
   const assetWorkspaceVersion = shallowRef(getAssetWorkspaceVersion(currentEditor.value));
   const clipboardVersion = ref(0);
   let unsubscribeSnapshot: (() => void) | null = null;
-  let unsubscribeObjectData: (() => void) | null = null;
-  let unsubscribeDataColor: (() => void) | null = null;
   let unsubscribeDataService: (() => void) | null = null;
   let unsubscribeRuntime: (() => void) | null = null;
   let unsubscribeProblems: (() => void) | null = null;
@@ -289,15 +261,6 @@ export function useWorkbench(options: UseWorkbenchOptions = {}): UseWorkbenchRes
     });
     snapshot.value = nextEditor.getSnapshot();
     const dataService = nextEditor.getDataService?.() ?? null;
-    dataState.value = dataService?.getObjectDataState() ?? EMPTY_OBJECT_DATA_STATE;
-    unsubscribeObjectData = dataService?.subscribeObjectData((nextState) => {
-      dataState.value = nextState;
-    }) ?? null;
-    const dataColorService = nextEditor.getDataColorService?.() ?? null;
-    dataColorState.value = dataColorService?.getState() ?? EMPTY_DATA_COLOR_STATE;
-    unsubscribeDataColor = dataColorService?.subscribe((nextState) => {
-      dataColorState.value = nextState;
-    }) ?? null;
     dataServiceState.value = dataService?.getState() ?? EMPTY_DATA_SERVICE_STATE;
     unsubscribeDataService = dataService?.subscribe((nextState) => {
       dataServiceState.value = nextState;
@@ -335,10 +298,6 @@ export function useWorkbench(options: UseWorkbenchOptions = {}): UseWorkbenchRes
   function cleanupSubscriptions(): void {
     unsubscribeSnapshot?.();
     unsubscribeSnapshot = null;
-    unsubscribeObjectData?.();
-    unsubscribeObjectData = null;
-    unsubscribeDataColor?.();
-    unsubscribeDataColor = null;
     unsubscribeDataService?.();
     unsubscribeDataService = null;
     unsubscribeRuntime?.();
@@ -537,7 +496,6 @@ export function useWorkbench(options: UseWorkbenchOptions = {}): UseWorkbenchRes
       runtimeProblems: runtimeProblems.value,
       assetPayloads: getAssetWorkspacePayloads(currentEditor.value),
       dataCredentials: currentEditor.value.getDataCredentials?.() ?? [],
-      dataState: dataState.value,
       history: currentEditor.value.getHistoryState(),
       snap: snap.value,
       viewportHelpers: viewportHelperState.value,
@@ -580,8 +538,6 @@ export function useWorkbench(options: UseWorkbenchOptions = {}): UseWorkbenchRes
     editor: currentEditor.value,
     model: model.value,
     snapshot: snapshot.value,
-    dataState: dataState.value,
-    dataColorState: dataColorState.value,
     dataServiceState: dataServiceState.value,
     inspector: inspector.value,
     selection: {
@@ -696,8 +652,6 @@ export function useWorkbench(options: UseWorkbenchOptions = {}): UseWorkbenchRes
       return currentEditor.value;
     },
     snapshot,
-    dataState,
-    dataColorState,
     dataServiceState,
     inspector,
     model,
@@ -763,14 +717,6 @@ function defaultSnapIncrement(channel: SnapChannel): number {
 
 function markRuntimeRaw(runtime: EditorRuntime | null): EditorRuntime | null {
   return runtime ? markRaw(runtime) : null;
-}
-
-function readObjectDataState(editor: Editor): DataObjectDataState {
-  return editor.getDataService?.().getObjectDataState() ?? EMPTY_OBJECT_DATA_STATE;
-}
-
-function readDataColorState(editor: Editor): DataColorState {
-  return editor.getDataColorService?.().getState() ?? EMPTY_DATA_COLOR_STATE;
 }
 
 function readDataServiceState(editor: Editor): DataServiceState {

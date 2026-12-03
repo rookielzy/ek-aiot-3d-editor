@@ -137,7 +137,7 @@
     </section>
 
     <section class="ek-workbench__panel-section" :aria-label="t('dataSources.panel.label')" :hidden="activeView !== 'data'">
-      <DataSourcesPanel :context="context" :locate="dataLocate ?? null" @locate-handled="emit('dataLocateHandled')" @locate-object="emit('locateObject', $event)" />
+      <DataSourcesPanel :context="context" />
     </section>
 
     <section class="ek-workbench__panel-section" :aria-label="t('reactWorkbench.leftPanel.project.label')" :hidden="activeView !== 'project'">
@@ -244,15 +244,12 @@ interface AssetQueueItem {
 const props = defineProps<{
   context: ResolvedWorkbenchContext;
   activeView: "scene" | "assets" | "data" | "project";
-  dataLocate?: { connectionId: string; queryId: string } | null;
   assetLocate?: { assetId: string } | null;
   nodeLocate?: { nodeId: string } | null;
 }>();
 
 const emit = defineEmits<{
-  dataLocateHandled: [];
   focusHandled: [];
-  locateObject: [nodeId: string];
 }>();
 
 const recoveryState = reactive<AssetRecoveryState>({});

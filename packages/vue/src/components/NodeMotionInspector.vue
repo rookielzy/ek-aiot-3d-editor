@@ -142,7 +142,16 @@
             </div>
             <div class="ek-motion-color-rule__params">
               <InspectorSelect
-                v-if="ruleItem.valueKind === 'boolean'"
+                v-if="ruleItem.valueOptions"
+                :aria-label="i18n.t('inspector.motion.flowColorRuleValue', { index: ruleIndex + 1 })"
+                :disabled="playing"
+                :value="String(ruleItem.rule.value)"
+                :i18n="i18n"
+                :options="ruleItem.valueOptions"
+                :on-commit="(value) => commitFlowColorRule(index, ruleIndex, 'value', value)"
+              />
+              <InspectorSelect
+                v-else-if="ruleItem.valueKind === 'boolean'"
                 :aria-label="i18n.t('inspector.motion.flowColorRuleValue', { index: ruleIndex + 1 })"
                 :disabled="playing"
                 :value="String(Boolean(ruleItem.rule.value))"
@@ -237,6 +246,26 @@
         <p v-if="item.uvMaterialSlotMissing" class="ek-inspector-warning" role="status">
           {{ i18n.t("inspector.motion.material-slot-unresolved") }}
         </p>
+        <div
+          v-if="item.dataInspectorState && (item.dataInspectorState.enumHints.length > 0 || item.dataInspectorState.hintKey || item.showDataRefresh)"
+          class="ek-motion-data-status"
+        >
+          <small v-if="item.dataInspectorState.enumHints.length > 0" class="ek-motion-hint">
+            {{ formatEnumHints(item.dataInspectorState.enumHints) }}
+          </small>
+          <small v-if="item.dataInspectorState.hintKey" class="ek-motion-hint" role="status">
+            {{ i18n.t(item.dataInspectorState.hintKey) }}
+          </small>
+          <div v-if="item.showDataRefresh && item.dataInspectorState.connectionId" class="ek-inspector-button-row">
+            <button
+              type="button"
+              :disabled="playing || item.dataInspectorState.refreshing"
+              @click="refreshDataFields(item.dataInspectorState.connectionId)"
+            >
+              {{ i18n.t("inspector.motion.data-fields-refresh") }}
+            </button>
+          </div>
+        </div>
         <p v-if="item.dataProblemKey" class="ek-inspector-warning" role="status">
           {{ i18n.t(item.dataProblemKey) }}
         </p>
@@ -258,10 +287,10 @@
 </template>
 
 <script setup lang="ts">
-import { computed, ref, useId, watch } from "vue";
+import { computed, onBeforeUnmount, ref, useId, watch } from "vue";
 import {
-  addExplodeMotionPart, addFlowColorMappingRule, addPathMotionWaypoint, buildExplodePartOptions, buildNodeMotionFields, createNodeMotionForNode, getAvailableGlbAnimationClips, getAvailableNodeMotionKindActions, getExplodePartCandidates, getExplodePartStatusForInspector, getFlowColorRuleOperators, getFlowColorRuleValueKind, getNodeMotionDataProblemKey, getNodeMotionFieldProblemKey, getNodeMotionPreviewStatusKey, getNodeMotions, getNodeMotionTitleKey, isExplodePartStatusBroken, isNodeMotionCameraViewMissing, isNodeMotionClipMissing, isNodeMotionExplodePartsMissing, isNodeMotionFlowColorTargetTextureOnly, isNodeMotionFlowMissing, isNodeMotionPathMissing, isNodeMotionTargetMissing, isNodeMotionTriggerTargetMissing, isNodeMotionUvMaterialSlotMissing, removeExplodeMotionPart, removeFlowColorMappingRule, removePathMotionWaypoint, resolveNodeMotionPreviewStates, updateExplodeMotionPartDirection, updateExplodeMotionPartDistance, updateExplodeMotionPartNode, updateFlowColorMappingRuleField, updateNodeMotionField, updatePathMotionWaypoint,
-  type Editor, type EditorRuntime, type FlowColorDataMappingMotion, type NodeMotion, type NodeMotionFieldId, type NodeMotionKind, type NodeMotionPreviewState, type SceneSnapshot
+  addExplodeMotionPart, addFlowColorMappingRule, addPathMotionWaypoint, buildExplodePartOptions, buildNodeMotionFields, collectNodeMotionDataConnectionIds, createNodeMotionForNode, getAvailableGlbAnimationClips, getAvailableNodeMotionKindActions, getExplodePartCandidates, getExplodePartStatusForInspector, getFlowColorRuleOperators, getFlowColorRuleValueKind, getFlowColorRuleValueOptions, getNodeMotionDataProblemKey, getNodeMotionFieldProblemKey, getNodeMotionPreviewStatusKey, getNodeMotions, getNodeMotionTitleKey, isExplodePartStatusBroken, isNodeMotionCameraViewMissing, isNodeMotionClipMissing, isNodeMotionExplodePartsMissing, isNodeMotionFlowColorTargetTextureOnly, isNodeMotionFlowMissing, isNodeMotionPathMissing, isNodeMotionTargetMissing, isNodeMotionTriggerTargetMissing, isNodeMotionUvMaterialSlotMissing, removeExplodeMotionPart, removeFlowColorMappingRule, removePathMotionWaypoint, resolveNodeMotionDataInspectorState, resolveNodeMotionPreviewStates, updateExplodeMotionPartDirection, updateExplodeMotionPartDistance, updateExplodeMotionPartNode, updateFlowColorMappingRuleField, updateNodeMotionField, updatePathMotionWaypoint,
+  type DataDeviceRealtimeState, type Editor, type EditorDataService, type EditorRuntime, type FlowColorDataMappingMotion, type NodeMotion, type NodeMotionBoundPropertyEnumEntry, type NodeMotionFieldId, type NodeMotionKind, type NodeMotionPreviewState, type SceneSnapshot
 } from "@ek-aiot/3d-editor-core";
 import InspectorColorInput from "./InspectorColorInput.vue";
 import InspectorFieldControl from "./InspectorFieldControl.vue";
@@ -292,6 +321,59 @@ const booleanOptions = computed(() => [
   { value: "false", label: props.i18n.t("inspector.option.motion.boolean.false.label") }
 ]);
 const projectionVersion = ref(0);
+const realtimeVersion = ref(0);
+const dataService = computed<EditorDataService | null>(() => props.editor.getDataService?.() ?? null);
+const dataConnectionIdsKey = computed(() => collectNodeMotionDataConnectionIds(props.snapshot, props.nodeId).join("\0"));
+const realtimeSubscriptions = new Map<string, () => void>();
+const realtimeStates = new Map<string, DataDeviceRealtimeState>();
+let realtimeService: EditorDataService | null = null;
+
+watch([dataService, dataConnectionIdsKey], ([service, idsKey]) => {
+  if (realtimeService !== service) {
+    for (const unsubscribe of realtimeSubscriptions.values()) {
+      unsubscribe();
+    }
+    realtimeSubscriptions.clear();
+    realtimeStates.clear();
+    realtimeService = service;
+    realtimeVersion.value += 1;
+  }
+  if (!service) {
+    return;
+  }
+  const activeIds = idsKey ? idsKey.split("\0") : [];
+  const nextIds = new Set(activeIds);
+  for (const [connectionId, unsubscribe] of [...realtimeSubscriptions.entries()]) {
+    if (!nextIds.has(connectionId)) {
+      unsubscribe();
+      realtimeSubscriptions.delete(connectionId);
+      if (realtimeStates.delete(connectionId)) {
+        realtimeVersion.value += 1;
+      }
+    }
+  }
+  for (const connectionId of activeIds) {
+    if (realtimeSubscriptions.has(connectionId)) {
+      continue;
+    }
+    const unsubscribe = service.subscribeDeviceRealtime(connectionId, (nextState) => {
+      if (realtimeStates.get(connectionId) === nextState) return;
+      realtimeStates.set(connectionId, nextState);
+      realtimeVersion.value += 1;
+    });
+    realtimeSubscriptions.set(connectionId, unsubscribe);
+  }
+}, { immediate: true });
+
+onBeforeUnmount(() => {
+  for (const unsubscribe of realtimeSubscriptions.values()) {
+    unsubscribe();
+  }
+  realtimeSubscriptions.clear();
+  realtimeStates.clear();
+  realtimeService = null;
+});
+
 const previewState = computed(() => {
   void projectionVersion.value;
   return resolveNodeMotionPreviewStates(props.runtime, props.nodeId, props.motions, props.state);
@@ -304,6 +386,8 @@ const glbClips = computed(() => {
   return getAvailableGlbAnimationClips(props.snapshot, props.nodeId, props.runtime);
 });
 const items = computed(() => {
+  void realtimeVersion.value;
+  const service = dataService.value;
   const { playing: currentPlaying, items: previewItems } = previewState.value;
   const availableClips = glbClips.value;
   return props.motions.map((motion, index) => {
@@ -316,6 +400,14 @@ const items = computed(() => {
     const partsMissing = isNodeMotionExplodePartsMissing(props.snapshot, motion, props.runtime);
     const cameraMissing = isNodeMotionCameraViewMissing(props.snapshot, motion);
     const uvMaterialSlotMissing = isNodeMotionUvMaterialSlotMissing(props.snapshot, props.nodeId, motion);
+    const dataInspectorState = resolveNodeMotionDataInspectorState(props.snapshot, props.nodeId, motion, { dataService: service });
+    const showDataRefresh = Boolean(
+      dataInspectorState
+      && dataInspectorState.configStatus === "ok"
+      && dataInspectorState.canRefresh
+      && dataInspectorState.connectionId
+      && service
+    );
     const explodeParts = motion.kind === "explode"
       ? motion.parts.map((part, partIndex) => {
         const status = getExplodePartStatusForInspector(props.snapshot, part.nodeId, props.runtime);
@@ -329,11 +421,12 @@ const items = computed(() => {
       : [];
     const flowColorRules = motion.kind === "data-mapping" && motion.property === "flow-color"
       ? (motion.colorRules ?? []).map((rule) => {
-        const allowed = getFlowColorRuleOperators(props.snapshot, props.nodeId, motion);
+        const allowed = getFlowColorRuleOperators(props.snapshot, props.nodeId, motion, { dataService: service });
         const operators = allowed.includes(rule.operator) ? allowed : [...allowed, rule.operator];
         return {
           rule,
-          valueKind: getFlowColorRuleValueKind(rule, props.snapshot, props.nodeId, motion),
+          valueOptions: getFlowColorRuleValueOptions(rule, props.snapshot, props.nodeId, motion, { dataService: service }),
+          valueKind: getFlowColorRuleValueKind(rule, props.snapshot, props.nodeId, motion, { dataService: service }),
           operatorOptions: operators.map((op) => ({
             value: op,
             label: props.i18n.t(`inspector.option.motion.dataOperator.${op}.label`)
@@ -367,13 +460,16 @@ const items = computed(() => {
       explodeParts,
       flowColorRules,
       canAddExplodePart,
+      dataInspectorState,
+      showDataRefresh,
       previewStatusKey: getNodeMotionPreviewStatusKey(currentPlaying, itemState, { pathMissing, flowMissing, flowColorTextureOnly, targetMissing, clipMissing, partsMissing, cameraMissing, uvMaterialSlotMissing }),
       dataProblemKey: getNodeMotionDataProblemKey(props.snapshot, props.nodeId, motion),
       fields: buildNodeMotionFields(motion, currentPlaying ? "playing" : itemState, {
         snapshot: props.snapshot,
         nodeId: props.nodeId,
         runtime: props.runtime,
-        glbClips: availableClips
+        glbClips: availableClips,
+        dataService: service
       })
     };
   });
@@ -427,7 +523,7 @@ function save(next: readonly NodeMotion[]) {
 function add(kind: NodeMotionKind) {
   const latest = props.editor.getSnapshot();
   const current = getNodeMotions(latest.nodes[props.nodeId]);
-  return save([...current, createNodeMotionForNode(kind, latest, props.nodeId, { runtime: props.runtime })]);
+  return save([...current, createNodeMotionForNode(kind, latest, props.nodeId, { runtime: props.runtime, dataService: dataService.value })]);
 }
 
 function remove(index: number) {
@@ -440,7 +536,7 @@ function commit(index: number, field: NodeMotionFieldId, input: string) {
   const currentList = getNodeMotions(latest.nodes[props.nodeId]);
   const current = currentList[index];
   if (!current) return false;
-  const next = updateNodeMotionField(current, field, input, { nodeId: props.nodeId, snapshot: latest, runtime: props.runtime });
+  const next = updateNodeMotionField(current, field, input, { nodeId: props.nodeId, snapshot: latest, runtime: props.runtime, dataService: dataService.value });
   invalidTarget.value = next ? null : { index, field };
   if (next === null) return false;
   return save(currentList.map((entry, entryIndex) => entryIndex === index ? next : entry));
@@ -524,7 +620,7 @@ function updateFlowColorMotion(
 }
 
 function addFlowColorRule(index: number) {
-  return updateFlowColorMotion(index, (current, latest) => addFlowColorMappingRule(current, latest, props.nodeId));
+  return updateFlowColorMotion(index, (current, latest) => addFlowColorMappingRule(current, latest, props.nodeId, { dataService: dataService.value }));
 }
 
 function commitFlowColorRule(
@@ -534,7 +630,7 @@ function commitFlowColorRule(
   input: string
 ) {
   return updateFlowColorMotion(index, (current, latest) => {
-    const next = updateFlowColorMappingRuleField(current, ruleIndex, field, input, { snapshot: latest, nodeId: props.nodeId });
+    const next = updateFlowColorMappingRuleField(current, ruleIndex, field, input, { snapshot: latest, nodeId: props.nodeId, dataService: dataService.value });
     if (field !== "operator") {
       invalidFlowColorRule.value = next ? null : { index, ruleIndex, field };
     }
@@ -544,5 +640,13 @@ function commitFlowColorRule(
 
 function removeFlowColorRule(index: number, ruleIndex: number) {
   return updateFlowColorMotion(index, (current) => removeFlowColorMappingRule(current, ruleIndex));
+}
+
+function refreshDataFields(connectionId: string): void {
+  void dataService.value?.refreshDeviceRealtime(connectionId);
+}
+
+function formatEnumHints(entries: readonly NodeMotionBoundPropertyEnumEntry[]): string {
+  return entries.map((entry) => `${String(entry.value)}: ${entry.desc}`).join(" · ");
 }
 </script>

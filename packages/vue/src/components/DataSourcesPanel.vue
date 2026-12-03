@@ -50,19 +50,15 @@
           </p>
           <p>{{ t("dataSources.list.timeout", { seconds: connection.timeoutMs / 1000 }) }}</p>
           <p v-if="connection.headerCount > 0">{{ t("dataSources.list.headers", { count: connection.headerCount }) }}</p>
-          <p>{{ t("dataSources.list.queries", { count: connection.queryCount }) }}</p>
           <p>{{ boundObjectsLabel(connection.bindingCount) }}</p>
           <p v-if="connection.dataDisplayCount > 0">{{ dataDisplaysLabel(connection.dataDisplayCount) }}</p>
-          <p v-if="appliedNames(connection).length > 0">
-            {{ t("dataSources.list.appliedTo", { names: appliedNames(connection).join(", ") }) }}
+          <p v-if="(boundNodeNames.get(connection.id)?.length ?? 0) > 0">
+            {{ t("dataSources.list.appliedTo", { names: (boundNodeNames.get(connection.id) ?? []).join(", ") }) }}
           </p>
 
           <div class="ek-workbench__data-row-actions">
             <button type="button" :aria-label="t('dataSources.actions.editAria', { name: connection.name })" @click="startEditConnection(connection.id, $event)">
               {{ t("dataSources.actions.edit") }}
-            </button>
-            <button type="button" :aria-label="t('dataSources.actions.testAria', { name: connection.name })" @click="startTester(connection.id, $event)">
-              {{ t("dataSources.actions.test") }}
             </button>
             <button type="button" :aria-label="t('dataSources.actions.duplicateAria', { name: connection.name })" @click="duplicateConnection(connection.id, $event)">
               {{ t("dataSources.actions.duplicate") }}
@@ -79,38 +75,9 @@
               :key="kind"
               type="button"
               :aria-label="t(`dataSources.endpoints.${kind}Aria`, { name: connection.name })"
-              @click="startTester(connection.id, $event, kind)"
+              @click="startTester(connection.id, kind, $event)"
             >{{ t(`dataSources.endpoints.${kind}`) }}</button>
           </div>
-
-          <section v-if="connection.queries.length > 0" class="ek-workbench__data-queries" :aria-label="t('dataSources.queries.listAria', { name: connection.name })">
-            <h5>{{ t("dataSources.queries.label") }}</h5>
-            <ul>
-              <li v-for="query in connection.queries" :key="query.id">
-                <div>
-                  <strong>{{ query.name }}</strong>
-                  <small>{{ queryRequestLabel(query) }}</small>
-                  <small>{{ querySummary(query) }}</small>
-                  <small v-if="query.bindingCount > 0">{{ boundObjectsLabel(query.bindingCount) }}</small>
-                </div>
-                <div class="ek-workbench__data-row-actions">
-                  <button type="button" :aria-label="t('dataSources.queries.editAria', { name: query.name })" @click="startQueryEditor(connection.id, query.id, $event)">
-                    {{ t("dataSources.queries.edit") }}
-                  </button>
-                  <button type="button" :aria-label="t('dataBinding.queryDialog.openAria', { name: query.name })" @click="openBindings(query.id, $event)">
-                    {{ t("dataBinding.queryDialog.open") }}
-                  </button>
-                  <button type="button" :aria-label="t('dataSources.queries.duplicateAria', { name: query.name })" @click="duplicateQuery(query.id, $event)">
-                    {{ t("dataSources.queries.duplicate") }}
-                  </button>
-                  <button type="button" :aria-label="t('dataSources.queries.deleteAria', { name: query.name })" @click="deleteQuery(query, $event)" :disabled="query.referenced">
-                    {{ t("dataSources.queries.delete") }}
-                  </button>
-                </div>
-                <p v-if="query.referenced" class="ek-workbench__request-hint">{{ t("dataSources.queries.deleteReferenced") }}</p>
-              </li>
-            </ul>
-          </section>
         </article>
       </li>
     </ul>
@@ -133,33 +100,14 @@
       </div>
     </div>
 
-    <DataQueryEditor
-      v-if="queryEditor"
-      ref="queryEditorRef"
-      :context="context"
-      :connection-id="queryEditor.connectionId"
-      :query-id="queryEditor.queryId"
-      @close="closeQueryEditor"
-      @saved="onQuerySaved"
-    />
-
     <DataQueryTester
       v-if="tester"
-      :key="`${tester.connectionId}:${tester.endpointKind ?? ''}`"
+      :key="`${tester.connectionId}:${tester.endpointKind}`"
       ref="testerRef"
       :context="context"
       :connection-id="tester.connectionId"
       :endpoint-kind="tester.endpointKind"
       @close="closeTester"
-    />
-
-    <DataQueryBindingsDialog
-      v-if="bindingsQueryId"
-      :key="bindingsQueryId"
-      :context="context"
-      :query-id="bindingsQueryId"
-      @close="closeBindings"
-      @located="handleBindingLocated"
     />
   </section>
 </template>
@@ -167,36 +115,24 @@
 <script setup lang="ts">
 import { computed, nextTick, ref, watch } from "vue";
 import {
-  DATA_QUERY_DEFINITION_PROBLEM_MESSAGE_KEYS,
+  DATA_DEVICE_ENDPOINT_KINDS,
+  buildDataConnectionReferenceModel,
   buildDataSourcesWorkspaceModel,
   buildDeleteDataConnectionCommand,
-  buildDeleteDataQueryCommand,
   buildDuplicateDataConnectionCommand,
-  buildDuplicateDataQueryCommand,
   filterDataConnectionItems,
   type DataConnectionListItem,
-  DATA_DEVICE_ENDPOINT_KINDS,
   type DataConnectionProblemCode,
   type DataDeviceEndpointKind,
-  type DataQueryDefinitionProblem,
-  type DataQueryListItem,
   type EditorWithGlbImport
 } from "@ek-aiot/3d-editor-core";
 import type { ResolvedWorkbenchContext } from "../composables/use-workbench";
 import type { WorkbenchMessageKey, WorkbenchMessageValues } from "../i18n/workbench-i18n";
 import DataConnectionForm from "./DataConnectionForm.vue";
-import DataQueryBindingsDialog from "./DataQueryBindingsDialog.vue";
-import DataQueryEditor from "./DataQueryEditor.vue";
 import DataQueryTester from "./DataQueryTester.vue";
 
 const props = defineProps<{
   context: ResolvedWorkbenchContext;
-  locate?: { connectionId: string; queryId: string } | null;
-}>();
-
-const emit = defineEmits<{
-  locateHandled: [];
-  locateObject: [nodeId: string];
 }>();
 
 const t = (message: Parameters<ResolvedWorkbenchContext["i18n"]["t"]>[0], values?: WorkbenchMessageValues) =>
@@ -207,10 +143,7 @@ const panelRef = ref<HTMLElement | null>(null);
 const status = ref("");
 const connectionForm = ref<{ connectionId: string | null } | null>(null);
 const connectionFormRef = ref<InstanceType<typeof DataConnectionForm> | null>(null);
-const queryEditor = ref<{ connectionId: string; queryId: string } | null>(null);
-const queryEditorRef = ref<InstanceType<typeof DataQueryEditor> | null>(null);
-const bindingsQueryId = ref<string | null>(null);
-const tester = ref<{ connectionId: string; endpointKind?: DataDeviceEndpointKind } | null>(null);
+const tester = ref<{ connectionId: string; endpointKind: DataDeviceEndpointKind } | null>(null);
 const testerRef = ref<InstanceType<typeof DataQueryTester> | null>(null);
 const pendingAction = ref<(() => void) | null>(null);
 const keepEditingRef = ref<HTMLButtonElement | null>(null);
@@ -223,51 +156,31 @@ const workspace = computed(() => buildDataSourcesWorkspaceModel(props.context.sn
   credentials: props.context.editor.getDataCredentials?.() ?? []
 }));
 const visibleConnections = computed(() => filterDataConnectionItems(workspace.value.connections, { query: search.value }));
-const objectNames = computed(() => {
-  const names = new Map<string, string>();
-  for (const node of Object.values(props.context.snapshot.nodes)) {
-    names.set(node.id, node.kind === "object" ? node.name : node.name);
-  }
-  return names;
-});
+const boundNodeNames = computed(() => new Map(visibleConnections.value.map((connection) => [
+  connection.id,
+  buildDataConnectionReferenceModel(props.context.snapshot, connection.id).bindings.map((binding) => binding.nodeName)
+])));
 
 watch(() => props.context.editor, (editor) => {
   if (editor === sessionEditor.value) {
     return;
   }
-  // Drafts, response samples, and tester sessions belong to the editor that opened them.
+  // Drafts and endpoint tester sessions belong to the editor that opened them.
   sessionEditor.value = editor;
   connectionForm.value = null;
-  queryEditor.value = null;
   tester.value = null;
-  bindingsQueryId.value = null;
   pendingAction.value = null;
   dirty.value = false;
   status.value = "";
 });
 
 watch(
-  () => props.locate,
-  (locate) => {
-    if (!locate) {
-      return;
+  () => tester.value ? props.context.snapshot.dataSources.connections[tester.value.connectionId] : null,
+  (connection) => {
+    if (tester.value && !connection) {
+      tester.value = null;
     }
-    const query = props.context.snapshot.dataSources.queries[locate.queryId];
-    if (!query || query.connectionId !== locate.connectionId) {
-      return;
-    }
-    const open = () => {
-      closeSessions();
-      queryEditor.value = { connectionId: locate.connectionId, queryId: locate.queryId };
-      emit("locateHandled");
-    };
-    if (hasDirtyDraft()) {
-      guardDirty(open);
-      return;
-    }
-    open();
-  },
-  { immediate: true }
+  }
 );
 
 watch(focusTarget, async (label) => {
@@ -317,15 +230,12 @@ function guardDirty(action: () => void): void {
 
 function hasDirtyDraft(): boolean {
   return connectionFormRef.value?.isDirty() === true
-    || queryEditorRef.value?.isDirty() === true
     || testerRef.value?.isDirty() === true;
 }
 
 function closeSessions(): void {
   connectionForm.value = null;
-  queryEditor.value = null;
   tester.value = null;
-  bindingsQueryId.value = null;
 }
 
 function requestAction(action: () => void): void {
@@ -338,10 +248,6 @@ function keepEditing(): void {
   void nextTick(() => {
     if (connectionForm.value) {
       connectionFormRef.value?.focusPrimary();
-      return;
-    }
-    if (queryEditor.value) {
-      queryEditorRef.value?.focusPrimary();
       return;
     }
     testerRef.value?.focusPrimary();
@@ -379,42 +285,13 @@ function onConnectionSaved(_connectionId: string, created: boolean): void {
   restoreFocus();
 }
 
-function startTester(connectionId: string, event?: Event, endpointKind?: DataDeviceEndpointKind): void {
+function startTester(connectionId: string, endpointKind: DataDeviceEndpointKind, event?: Event): void {
   rememberTrigger(event);
   requestAction(() => {
     closeSessions();
     tester.value = { connectionId, endpointKind };
     focusTarget.value = null;
   });
-}
-
-function startQueryEditor(connectionId: string, queryId: string, event?: Event): void {
-  rememberTrigger(event);
-  requestAction(() => {
-    closeSessions();
-    status.value = "";
-    queryEditor.value = { connectionId, queryId };
-  });
-}
-
-function openBindings(queryId: string, event?: Event): void {
-  rememberTrigger(event);
-  requestAction(() => {
-    closeSessions();
-    status.value = "";
-    bindingsQueryId.value = queryId;
-  });
-}
-
-function closeQueryEditor(): void {
-  queryEditor.value = null;
-  restoreFocus();
-}
-
-function onQuerySaved(): void {
-  queryEditor.value = null;
-  status.value = t("dataSources.status.queryUpdated");
-  restoreFocus();
 }
 
 function closeTester(): void {
@@ -424,19 +301,6 @@ function closeTester(): void {
     const connection = connectionId ? props.context.snapshot.dataSources.connections[connectionId] : null;
     if (connection) restoreFocus();
   });
-}
-
-function closeBindings(): void {
-  const queryId = bindingsQueryId.value;
-  bindingsQueryId.value = null;
-  const query = queryId ? props.context.snapshot.dataSources.queries[queryId] : null;
-  if (query) restoreFocus();
-}
-
-function handleBindingLocated(node: { nodeId: string; name: string }): void {
-  bindingsQueryId.value = null;
-  emit("locateObject", node.nodeId);
-  status.value = t("dataBinding.queryDialog.locateDone", { name: node.name });
 }
 
 function duplicateConnection(connectionId: string, event?: Event): void {
@@ -480,63 +344,12 @@ function deleteConnection(connection: DataConnectionListItem, event?: Event): vo
     if (connectionForm.value?.connectionId === connection.id) {
       connectionForm.value = null;
     }
-    queryEditor.value = null;
     tester.value = null;
-    bindingsQueryId.value = null;
     status.value = t("dataSources.status.deleted", { name: connection.name });
     const nextConnection = Object.values(dispatched.snapshot.dataSources.connections)[0];
     focusTarget.value = nextConnection
       ? t("dataSources.actions.editAria", { name: nextConnection.name })
       : t("dataSources.new");
-  });
-}
-
-function duplicateQuery(queryId: string, event?: Event): void {
-  rememberTrigger(event);
-  requestAction(() => {
-    const result = buildDuplicateDataQueryCommand(props.context.snapshot, queryId);
-    if (!result.ok) {
-      status.value = result.problems.map((problem) => queryProblemMessage(problem)).join(" ");
-      return;
-    }
-    const previousIds = new Set(Object.keys(props.context.snapshot.dataSources.queries));
-    const dispatched = props.context.dispatch(result.command);
-    if (!dispatched.ok) {
-      status.value = t("dataSources.queryProblem.commandFailed", { detail: dispatched.error ?? "" });
-      return;
-    }
-    const copyId = Object.keys(dispatched.snapshot.dataSources.queries).find((id) => !previousIds.has(id));
-    closeSessions();
-    status.value = t("dataSources.status.queryDuplicated", {
-      name: copyId ? dispatched.snapshot.dataSources.queries[copyId].name : ""
-    });
-    if (copyId) {
-      focusTarget.value = t("dataSources.queries.editAria", { name: dispatched.snapshot.dataSources.queries[copyId].name });
-    }
-  });
-}
-
-function deleteQuery(query: DataQueryListItem, event?: Event): void {
-  rememberTrigger(event);
-  requestAction(() => {
-    const result = buildDeleteDataQueryCommand(props.context.snapshot, query.id);
-    if (!result.ok) {
-      status.value = result.problems.map((problem) => queryProblemMessage(problem)).join(" ");
-      return;
-    }
-    const dispatched = props.context.dispatch(result.command);
-    if (!dispatched.ok) {
-      status.value = t("dataSources.queryProblem.commandFailed", { detail: dispatched.error ?? "" });
-      return;
-    }
-    if (queryEditor.value?.queryId === query.id) {
-      queryEditor.value = null;
-    }
-    connectionForm.value = null;
-    tester.value = null;
-    bindingsQueryId.value = null;
-    status.value = t("dataSources.status.queryDeleted", { name: query.name });
-    focusTarget.value = t("dataSources.endpoints.deviceRealtimeAria", { name: props.context.snapshot.dataSources.connections[query.connectionId]?.name ?? "" });
   });
 }
 
@@ -559,8 +372,8 @@ function dataDisplaysLabel(count: number): string {
 }
 
 function referencedReason(connection: DataConnectionListItem): string {
-  if (connection.queryCount > 0 && connection.dataDisplayCount > 0) {
-    return t("dataSources.delete.referencedByQueriesAndDataDisplaysReason");
+  if (connection.bindingCount > 0 && connection.dataDisplayCount > 0) {
+    return t("dataSources.delete.referencedByBindingsAndDataDisplaysReason");
   }
   if (connection.dataDisplayCount > 0) {
     return t("dataSources.delete.referencedByDataDisplaysReason");
@@ -568,42 +381,8 @@ function referencedReason(connection: DataConnectionListItem): string {
   return t("dataSources.delete.referencedReason");
 }
 
-function appliedNames(connection: DataConnectionListItem): string[] {
-  const queryIds = new Set(connection.queries.map((query) => query.id));
-  const names: string[] = [];
-  for (const binding of Object.values(props.context.snapshot.dataSources.bindings)) {
-    if (!queryIds.has(binding.queryId)) {
-      continue;
-    }
-    const name = objectNames.value.get(binding.objectNodeId);
-    if (name) {
-      names.push(name);
-    }
-  }
-  return [...new Set(names)].sort();
-}
-
-function querySummary(query: DataQueryListItem): string {
-  return t("dataSources.queries.summary", {
-    count: query.propertyCount,
-    mode: t(query.mode === "array" ? "dataSources.queries.mode.array" : "dataSources.queries.mode.single")
-  });
-}
-
-function queryRequestLabel(query: DataQueryListItem): string {
-  return `${query.method} · ${query.path || t("dataSources.queries.manual")}`;
-}
-
 function problemMessage(problem: { code: keyof typeof CONNECTION_PROBLEM_MESSAGE_KEYS; message: string }): string {
   return t(CONNECTION_PROBLEM_MESSAGE_KEYS[problem.code], { detail: problem.message });
-}
-
-function queryProblemMessage(problem: DataQueryDefinitionProblem): string {
-  return t(DATA_QUERY_DEFINITION_PROBLEM_MESSAGE_KEYS[problem.code], {
-    detail: problem.message,
-    parameterName: problem.parameterName ?? "",
-    propertyKey: problem.propertyKey ?? ""
-  });
 }
 
 const CONNECTION_PROBLEM_MESSAGE_KEYS = {
