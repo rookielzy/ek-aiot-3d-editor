@@ -1,14 +1,14 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import {
   formatDeviceRealtimeField,
   type DataDeviceRealtimeItem,
   type DataDeviceRealtimeState,
   type Editor,
-  type EditorDataService,
   type Problem,
   type SceneDataDisplayNode,
   type SceneSnapshot
 } from "@ek-aiot/3d-editor-core";
+import { useDeviceRealtimeSubscriptions } from "./use-device-realtime-subscriptions";
 
 type RealtimeResult = { ok: true; devices: ReadonlyMap<string, DataDeviceRealtimeItem> } | { ok: false; message: string };
 
@@ -16,11 +16,6 @@ const SERVICE_UNAVAILABLE: RealtimeResult = { ok: false, message: "The editor do
 
 export function useDataDisplayRealtime(editor: Editor, snapshot: SceneSnapshot) {
   const [browsing, setBrowsing] = useState<{ editor: Editor; connectionId: string } | null>(null);
-  const [realtimeStates, setRealtimeStates] = useState<ReadonlyMap<string, {
-    service: EditorDataService; state: DataDeviceRealtimeState;
-  }>>(() => new Map());
-  const subscriptionsRef = useRef(new Map<string, () => void>());
-  const serviceRef = useRef<EditorDataService | undefined>(undefined);
   const service = editor.getDataService?.();
   const connectionMap = snapshot.dataSources.connections;
   const cards = useMemo(() =>
@@ -37,60 +32,7 @@ export function useDataDisplayRealtime(editor: Editor, snapshot: SceneSnapshot) 
     }
     return [...ids].sort();
   }, [browsing, cards, connectionMap, editor]);
-  const activeKey = activeConnectionIds.join("\0");
-
-  useEffect(() => {
-    const subscriptions = subscriptionsRef.current;
-    if (serviceRef.current !== service) {
-      for (const unsubscribe of subscriptions.values()) {
-        unsubscribe();
-      }
-      subscriptions.clear();
-      serviceRef.current = service;
-      setRealtimeStates(new Map());
-    }
-    if (!service) {
-      return;
-    }
-    const nextIds = new Set(activeConnectionIds);
-    for (const [id, unsubscribe] of [...subscriptions.entries()]) {
-      if (!nextIds.has(id)) {
-        unsubscribe();
-        subscriptions.delete(id);
-        setRealtimeStates((previous) => {
-          if (!previous.has(id)) return previous;
-          const next = new Map(previous);
-          next.delete(id);
-          return next;
-        });
-      }
-    }
-    for (const id of activeConnectionIds) {
-      if (subscriptions.has(id)) {
-        continue;
-      }
-      const unsubscribe = service.subscribeDeviceRealtime(id, (nextState) => {
-        setRealtimeStates((previous) => {
-          const existing = previous.get(id);
-          if (existing && existing.service === service && existing.state === nextState) {
-            return previous;
-          }
-          const next = new Map(previous);
-          next.set(id, { service, state: nextState });
-          return next;
-        });
-      });
-      subscriptions.set(id, unsubscribe);
-    }
-  }, [activeKey, service]);
-
-  useEffect(() => () => {
-    for (const unsubscribe of subscriptionsRef.current.values()) {
-      unsubscribe();
-    }
-    subscriptionsRef.current.clear();
-    serviceRef.current = undefined;
-  }, []);
+  const realtimeStates = useDeviceRealtimeSubscriptions(service, activeConnectionIds);
 
   const browse = useCallback((connectionId: string | null) => {
     setBrowsing(connectionId === null ? null : { editor, connectionId });
@@ -103,8 +45,7 @@ export function useDataDisplayRealtime(editor: Editor, snapshot: SceneSnapshot) 
   const getResult = useCallback((id: string): RealtimeResult | undefined => {
     if (!connectionMap[id]) return undefined;
     if (!service) return SERVICE_UNAVAILABLE;
-    const entry = realtimeStates.get(id);
-    const state = entry && entry.service === service ? entry.state : service.getDeviceRealtimeState(id);
+    const state = realtimeStates.get(id) ?? service.getDeviceRealtimeState(id);
     return toRealtimeResult(state);
   }, [connectionMap, realtimeStates, service]);
 

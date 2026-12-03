@@ -287,11 +287,12 @@
 </template>
 
 <script setup lang="ts">
-import { computed, onBeforeUnmount, ref, useId, watch } from "vue";
+import { computed, ref, useId, watch } from "vue";
 import {
   addExplodeMotionPart, addFlowColorMappingRule, addPathMotionWaypoint, buildExplodePartOptions, buildNodeMotionFields, collectNodeMotionDataConnectionIds, createNodeMotionForNode, getAvailableGlbAnimationClips, getAvailableNodeMotionKindActions, getExplodePartCandidates, getExplodePartStatusForInspector, getFlowColorRuleOperators, getFlowColorRuleValueKind, getFlowColorRuleValueOptions, getNodeMotionDataProblemKey, getNodeMotionFieldProblemKey, getNodeMotionPreviewStatusKey, getNodeMotions, getNodeMotionTitleKey, isExplodePartStatusBroken, isNodeMotionCameraViewMissing, isNodeMotionClipMissing, isNodeMotionExplodePartsMissing, isNodeMotionFlowColorTargetTextureOnly, isNodeMotionFlowMissing, isNodeMotionPathMissing, isNodeMotionTargetMissing, isNodeMotionTriggerTargetMissing, isNodeMotionUvMaterialSlotMissing, removeExplodeMotionPart, removeFlowColorMappingRule, removePathMotionWaypoint, resolveNodeMotionDataInspectorState, resolveNodeMotionPreviewStates, updateExplodeMotionPartDirection, updateExplodeMotionPartDistance, updateExplodeMotionPartNode, updateFlowColorMappingRuleField, updateNodeMotionField, updatePathMotionWaypoint,
-  type DataDeviceRealtimeState, type Editor, type EditorDataService, type EditorRuntime, type FlowColorDataMappingMotion, type NodeMotion, type NodeMotionBoundPropertyEnumEntry, type NodeMotionFieldId, type NodeMotionKind, type NodeMotionPreviewState, type SceneSnapshot
+  type Editor, type EditorDataService, type EditorRuntime, type FlowColorDataMappingMotion, type NodeMotion, type NodeMotionBoundPropertyEnumEntry, type NodeMotionFieldId, type NodeMotionKind, type NodeMotionPreviewState, type SceneSnapshot
 } from "@ek-aiot/3d-editor-core";
+import { useDeviceRealtimeSubscriptions } from "../composables/use-device-realtime-subscriptions";
 import InspectorColorInput from "./InspectorColorInput.vue";
 import InspectorFieldControl from "./InspectorFieldControl.vue";
 import InspectorNumberInput from "./InspectorNumberInput.vue";
@@ -321,58 +322,11 @@ const booleanOptions = computed(() => [
   { value: "false", label: props.i18n.t("inspector.option.motion.boolean.false.label") }
 ]);
 const projectionVersion = ref(0);
-const realtimeVersion = ref(0);
 const dataService = computed<EditorDataService | null>(() => props.editor.getDataService?.() ?? null);
-const dataConnectionIdsKey = computed(() => collectNodeMotionDataConnectionIds(props.snapshot, props.nodeId).join("\0"));
-const realtimeSubscriptions = new Map<string, () => void>();
-const realtimeStates = new Map<string, DataDeviceRealtimeState>();
-let realtimeService: EditorDataService | null = null;
-
-watch([dataService, dataConnectionIdsKey], ([service, idsKey]) => {
-  if (realtimeService !== service) {
-    for (const unsubscribe of realtimeSubscriptions.values()) {
-      unsubscribe();
-    }
-    realtimeSubscriptions.clear();
-    realtimeStates.clear();
-    realtimeService = service;
-    realtimeVersion.value += 1;
-  }
-  if (!service) {
-    return;
-  }
-  const activeIds = idsKey ? idsKey.split("\0") : [];
-  const nextIds = new Set(activeIds);
-  for (const [connectionId, unsubscribe] of [...realtimeSubscriptions.entries()]) {
-    if (!nextIds.has(connectionId)) {
-      unsubscribe();
-      realtimeSubscriptions.delete(connectionId);
-      if (realtimeStates.delete(connectionId)) {
-        realtimeVersion.value += 1;
-      }
-    }
-  }
-  for (const connectionId of activeIds) {
-    if (realtimeSubscriptions.has(connectionId)) {
-      continue;
-    }
-    const unsubscribe = service.subscribeDeviceRealtime(connectionId, (nextState) => {
-      if (realtimeStates.get(connectionId) === nextState) return;
-      realtimeStates.set(connectionId, nextState);
-      realtimeVersion.value += 1;
-    });
-    realtimeSubscriptions.set(connectionId, unsubscribe);
-  }
-}, { immediate: true });
-
-onBeforeUnmount(() => {
-  for (const unsubscribe of realtimeSubscriptions.values()) {
-    unsubscribe();
-  }
-  realtimeSubscriptions.clear();
-  realtimeStates.clear();
-  realtimeService = null;
-});
+const { version: realtimeVersion } = useDeviceRealtimeSubscriptions(
+  dataService,
+  () => collectNodeMotionDataConnectionIds(props.snapshot, props.nodeId)
+);
 
 const previewState = computed(() => {
   void projectionVersion.value;

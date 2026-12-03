@@ -1,4 +1,4 @@
-import { computed, onScopeDispose, ref, shallowReactive, watch, watchEffect } from "vue";
+import { computed, ref, watch, watchEffect } from "vue";
 import {
   formatDeviceRealtimeField,
   type DataDeviceRealtimeItem,
@@ -6,6 +6,7 @@ import {
   type Problem,
   type SceneDataDisplayNode
 } from "@ek-aiot/3d-editor-core";
+import { useDeviceRealtimeSubscriptions } from "./use-device-realtime-subscriptions";
 import type { UseWorkbenchResult } from "./use-workbench";
 
 type RealtimeResult = { ok: true; devices: ReadonlyMap<string, DataDeviceRealtimeItem> } | { ok: false; message: string };
@@ -21,8 +22,6 @@ export function useDataDisplayRealtime(workbench: Pick<UseWorkbenchResult, "edit
   const cards = computed(() => Object.values(workbench.snapshot.value.nodes)
     .filter((node): node is SceneDataDisplayNode => node.kind === "data-display"));
   const browsing = ref<string | null>(null);
-  const realtimeStates = shallowReactive(new Map<string, DataDeviceRealtimeState>());
-  const subscriptions = new Map<string, () => void>();
 
   const activeConnectionIds = computed(() => {
     const connections = workbench.snapshot.value.dataSources.connections;
@@ -37,50 +36,13 @@ export function useDataDisplayRealtime(workbench: Pick<UseWorkbenchResult, "edit
     }
     return [...ids].sort();
   });
-
-  watch([service, activeConnectionIds], ([currentService, ids], [previousService]) => {
-    if (currentService !== previousService) {
-      for (const unsubscribe of subscriptions.values()) {
-        unsubscribe();
-      }
-      subscriptions.clear();
-      realtimeStates.clear();
-    }
-    if (!currentService) {
-      return;
-    }
-    const nextIds = new Set(ids);
-    for (const [id, unsubscribe] of [...subscriptions.entries()]) {
-      if (!nextIds.has(id)) {
-        unsubscribe();
-        subscriptions.delete(id);
-        realtimeStates.delete(id);
-      }
-    }
-    for (const id of ids) {
-      if (subscriptions.has(id)) {
-        continue;
-      }
-      const unsubscribe = currentService.subscribeDeviceRealtime(id, (nextState) => {
-        realtimeStates.set(id, nextState);
-      });
-      subscriptions.set(id, unsubscribe);
-    }
-  }, { immediate: true });
-
-  onScopeDispose(() => {
-    for (const unsubscribe of subscriptions.values()) {
-      unsubscribe();
-    }
-    subscriptions.clear();
-    realtimeStates.clear();
-  });
+  const realtime = useDeviceRealtimeSubscriptions(service, activeConnectionIds);
 
   function getResult(id: string): RealtimeResult | undefined {
     if (!workbench.snapshot.value.dataSources.connections[id]) return undefined;
     const currentService = service.value;
     if (!currentService) return SERVICE_UNAVAILABLE;
-    const state = realtimeStates.get(id) ?? currentService.getDeviceRealtimeState(id);
+    const state = realtime.states.get(id) ?? currentService.getDeviceRealtimeState(id);
     return toRealtimeResult(state);
   }
 

@@ -1,13 +1,11 @@
 // Combobox composition adapted from shadcn/ui (MIT): https://ui.shadcn.com/docs/components/base/combobox
 import { Combobox } from "@base-ui/react/combobox";
-import { useVirtualizer, type Virtualizer } from "@tanstack/react-virtual";
-import { useRef, useState, type CSSProperties, type RefObject } from "react";
+import { useRef, useState, type CSSProperties } from "react";
 import type { DataDeviceListItem } from "@ek-aiot/3d-editor-core";
+import { DeviceOptions, type DeviceVirtualizer } from "./DeviceOptions";
 import { getPortalTheme } from "./Popover";
 import { Input } from "./Input";
 import "./device-select.css";
-
-type DeviceVirtualizer = Virtualizer<HTMLDivElement, Element>;
 
 export function DeviceMultiSelect({ items, value, onChange, label, empty }: {
   items: readonly DataDeviceListItem[];
@@ -53,36 +51,5 @@ export function DeviceMultiSelect({ items, value, onChange, label, empty }: {
         </Combobox.Positioner>
       </Combobox.Portal>
     </Combobox.Root>
-  );
-}
-
-function DeviceOptions({ virtualizer }: { virtualizer: RefObject<DeviceVirtualizer | null> }) {
-  const items = Combobox.useFilteredItems<DataDeviceListItem>();
-  const scroll = useRef<HTMLDivElement>(null);
-  const rows = useVirtualizer({
-    count: items.length,
-    getScrollElement: () => scroll.current,
-    estimateSize: () => 34,
-    getItemKey: (index) => items[index]!.deviceId,
-    overscan: 6
-  });
-  virtualizer.current = rows;
-  return (
-    <div className="ek-device-select-scroll" ref={scroll}>
-      <div role="presentation" style={{ position: "relative", height: rows.getTotalSize() }}>
-        {rows.getVirtualItems().map((row) => {
-          const item = items[row.index]!;
-          return (
-            <Combobox.Item key={row.key} value={item} index={row.index} className="ek-device-select-option"
-              aria-posinset={row.index + 1} aria-setsize={items.length}
-              style={{ height: row.size, transform: `translateY(${row.start}px)` }}>
-              <span className="ek-device-select-check" aria-hidden="true"><Combobox.ItemIndicator>✓</Combobox.ItemIndicator></span>
-              <span className="ek-device-select-name">{item.deviceName}</span>
-              <small className="ek-device-select-id">{item.deviceId}</small>
-            </Combobox.Item>
-          );
-        })}
-      </div>
-    </div>
   );
 }
