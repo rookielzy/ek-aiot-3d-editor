@@ -1,3 +1,4 @@
+import { formatConnectionInUseMessage } from "../data-sources/commands";
 import { createDataConnectionId, createUniqueDataConnectionName } from "../data-sources/defaults";
 import { countDataConnectionReferences } from "../data-sources/workspace";
 import type { DataConnection, DataConnectionDraft, DataConnectionProblem } from "../data-sources/types";
@@ -88,14 +89,7 @@ export function applyDeleteDataConnection(snapshot: SceneSnapshot, command: Dele
 
   const counts = countDataConnectionReferences(snapshot.dataSources, command.connectionId, snapshot.nodes);
   if (counts.bindingCount > 0 || counts.dataDisplayCount > 0) {
-    const parts: string[] = [];
-    if (counts.bindingCount > 0) {
-      parts.push(counts.bindingCount === 1 ? "1 device binding" : `${counts.bindingCount} device bindings`);
-    }
-    if (counts.dataDisplayCount > 0) {
-      parts.push(counts.dataDisplayCount === 1 ? "1 data display card" : `${counts.dataDisplayCount} data display cards`);
-    }
-    throw new Error(`connection-in-use: Connection ${command.connectionId} is in use by ${parts.join(" and ")}.`);
+    throw new Error(`connection-in-use: ${formatConnectionInUseMessage(command.connectionId, counts)}`);
   }
 
   const connections = { ...snapshot.dataSources.connections };

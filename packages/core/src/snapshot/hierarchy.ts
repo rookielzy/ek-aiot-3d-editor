@@ -14,6 +14,28 @@ export function collectNodeSubtreeIds(snapshot: SceneSnapshot, nodeId: string): 
   return ids;
 }
 
+export function containsImportedDescendants(
+  snapshot: Pick<SceneSnapshot, "nodes">,
+  nodeIds: readonly string[]
+): boolean {
+  const pending = [...nodeIds];
+  while (pending.length > 0) {
+    const nodeId = pending.pop()!;
+    const node = snapshot.nodes[nodeId];
+    if (!node) {
+      continue;
+    }
+    for (const childId of node.children) {
+      const child = snapshot.nodes[childId];
+      if (child?.kind === "imported") {
+        return true;
+      }
+      pending.push(childId);
+    }
+  }
+  return false;
+}
+
 export function isNodeAncestorOf(snapshot: SceneSnapshot, ancestorId: string, descendantId: string): boolean {
   let parentId = snapshot.nodes[descendantId]?.parentId ?? null;
   while (parentId) {

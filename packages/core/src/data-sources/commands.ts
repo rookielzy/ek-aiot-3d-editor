@@ -170,7 +170,7 @@ export function buildDeleteDataConnectionCommand(
   };
 }
 
-function formatConnectionInUseMessage(
+export function formatConnectionInUseMessage(
   connectionId: string,
   counts: { bindingCount: number; dataDisplayCount: number }
 ): string {

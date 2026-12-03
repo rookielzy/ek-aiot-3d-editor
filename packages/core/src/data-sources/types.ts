@@ -83,11 +83,7 @@ export interface NodeDeviceBinding {
   deviceId: string;
 }
 
-export interface NodeDeviceBindingInput {
-  nodeId: string;
-  connectionId: DataConnectionId;
-  deviceId: string;
-}
+export type NodeDeviceBindingInput = NodeDeviceBinding;
 
 export type DataBindingProblemField =
   | "node"
