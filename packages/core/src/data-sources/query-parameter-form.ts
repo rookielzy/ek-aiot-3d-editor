@@ -24,14 +24,7 @@ export interface QueryParameterForm {
   overrideText: string;
 }
 
-export interface QueryHeaderForm {
-  id: string;
-  name: string;
-  value: string;
-}
-
 let nextParameterId = 0;
-let nextHeaderId = 0;
 
 export function createQueryParameterForm(): QueryParameterForm {
   nextParameterId += 1;
@@ -45,11 +38,6 @@ export function createQueryParameterForm(): QueryParameterForm {
     override: false,
     overrideText: ""
   };
-}
-
-export function createQueryHeaderForm(name = "", value = ""): QueryHeaderForm {
-  nextHeaderId += 1;
-  return { id: `data-query-header-${nextHeaderId}`, name, value };
 }
 
 export function queryParameterFormsFromDrafts(parameters: readonly DataQueryParameterDraft[]): QueryParameterForm[] {

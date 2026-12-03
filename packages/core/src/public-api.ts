@@ -539,12 +539,10 @@ export {
 export { validateDataConnectionDraft } from "./data-sources/validation";
 export { DATA_DEVICE_ENDPOINT_KINDS } from "./data-sources/types";
 export type {
-  QueryHeaderForm,
   QueryParameterForm
 } from "./data-sources/query-parameter-form";
 export {
   collectQueryOverrides,
-  createQueryHeaderForm,
   createQueryParameterForm,
   hasQueryOverrides,
   parseParameterText,
