@@ -46,7 +46,7 @@ Snapshot 和 runtime 已有 HDR environment/background intent、资产解析和 
 
 ## 是否支持数据绑定、事件、动画或运行态发布？
 
-HTTP 数据源与模型节点设备绑定已经支持：v11 `snapshot.dataSources` 保存数据源连接（含标准 `deviceList` 与 `deviceRealtime` 双接口）与纯关联 **设备绑定**（`{ nodeId, connectionId, deviceId }`，支持 GLB 顶层对象与内部子节点），宿主通过 `createEditor({ executor, credentials })` 提供请求能力，`editor.getDataService()` 按数据源统一调度并共享标准 `deviceRealtime` 实时读数，供 **数据展示卡片**、**节点动效** 与宿主业务共同消费。定制详情弹窗与业务告警着色由宿主应用基于 core 公开的绑定查询与实时订阅接口自由实现，React 与 Vue Workbench 均提供等价的数据源管理、设备绑定与动效配置界面。
+HTTP 数据源与模型节点设备绑定已经支持：v11 `snapshot.dataSources` 保存数据源（含标准 `deviceList` 与 `deviceRealtime` 双接口）与纯关联 **设备绑定**（`{ nodeId, connectionId, deviceId }`，支持 GLB 顶层对象与内部子节点），宿主通过 `createEditor({ executor, credentials })` 提供请求能力，`editor.getDataService()` 按数据源统一调度并共享标准 `deviceRealtime` 实时读数，供 **数据展示卡片**、**节点动效** 与宿主业务共同消费。定制详情弹窗与业务告警着色由宿主应用基于 core 公开的绑定查询与实时订阅接口自由实现，React 与 Vue Workbench 均提供等价的数据源管理、设备绑定与动效配置界面。
 
 事件编排、动画和托管运行态发布仍不支持。这些属于 Le5le-like 低代码平台能力，不是当前 snapshot-first 3D editor contract 的范围。
 

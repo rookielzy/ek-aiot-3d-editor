@@ -1,8 +1,9 @@
-import { useCallback, useEffect, useId, useLayoutEffect, useRef, useState, useSyncExternalStore } from "react";
+import { useCallback, useId, useLayoutEffect, useRef, useState, useSyncExternalStore } from "react";
 import {
   addExplodeMotionPart, addFlowColorMappingRule, addPathMotionWaypoint, buildExplodePartOptions, buildNodeMotionFields, collectNodeMotionDataConnectionIds, createNodeMotionForNode, getAvailableGlbAnimationClips, getAvailableNodeMotionKindActions, getExplodePartCandidates, getExplodePartStatusForInspector, getFlowColorRuleOperators, getFlowColorRuleValueKind, getFlowColorRuleValueOptions, getNodeMotionDataProblemKey, getNodeMotionFieldProblemKey, getNodeMotionPreviewStatusKey, getNodeMotions, getNodeMotionTitleKey, isExplodePartStatusBroken, isNodeMotionCameraViewMissing, isNodeMotionClipMissing, isNodeMotionExplodePartsMissing, isNodeMotionFlowColorTargetTextureOnly, isNodeMotionFlowMissing, isNodeMotionPathMissing, isNodeMotionTargetMissing, isNodeMotionTriggerTargetMissing, isNodeMotionUvMaterialSlotMissing, removeExplodeMotionPart, removeFlowColorMappingRule, removePathMotionWaypoint, resolveNodeMotionDataInspectorState, resolveNodeMotionPreviewStates, updateExplodeMotionPartDirection, updateExplodeMotionPartDistance, updateExplodeMotionPartNode, updateFlowColorMappingRuleField, updateNodeMotionField, updatePathMotionWaypoint,
-  type DataDeviceRealtimeState, type Editor, type EditorDataService, type EditorRuntime, type FlowColorDataMappingMotion, type NodeMotion, type NodeMotionBoundPropertyEnumEntry, type NodeMotionFieldId, type NodeMotionKind, type NodeMotionPreviewState, type SceneSnapshot
+  type Editor, type EditorRuntime, type FlowColorDataMappingMotion, type NodeMotion, type NodeMotionBoundPropertyEnumEntry, type NodeMotionFieldId, type NodeMotionKind, type NodeMotionPreviewState, type SceneSnapshot
 } from "@ek-aiot/3d-editor-core";
+import { useDeviceRealtimeSubscriptions } from "../hooks/use-device-realtime-subscriptions";
 import { InspectorColorInput } from "./InspectorColorInput";
 import { InspectorFieldControl } from "./InspectorFieldControl";
 import { InspectorNumberInput } from "./InspectorNumberInput";
@@ -39,59 +40,7 @@ export function NodeMotionInspector({ editor, snapshot, runtime, nodeId, motions
   } | null>(null);
   const [editFailed, setEditFailed] = useState(false);
   const dataService = editor.getDataService?.() ?? null;
-  const dataConnectionIdsKey = collectNodeMotionDataConnectionIds(snapshot, nodeId).join("\0");
-  const [, setRealtimeStates] = useState<ReadonlyMap<string, DataDeviceRealtimeState>>(() => new Map());
-  const realtimeSubscriptionsRef = useRef(new Map<string, () => void>());
-  const realtimeServiceRef = useRef<EditorDataService | null>(null);
-  useEffect(() => {
-    const subscriptions = realtimeSubscriptionsRef.current;
-    if (realtimeServiceRef.current !== dataService) {
-      for (const unsubscribe of subscriptions.values()) {
-        unsubscribe();
-      }
-      subscriptions.clear();
-      realtimeServiceRef.current = dataService;
-      setRealtimeStates(new Map());
-    }
-    if (!dataService) {
-      return;
-    }
-    const activeIds = dataConnectionIdsKey ? dataConnectionIdsKey.split("\0") : [];
-    const nextIds = new Set(activeIds);
-    for (const [connectionId, unsubscribe] of [...subscriptions.entries()]) {
-      if (!nextIds.has(connectionId)) {
-        unsubscribe();
-        subscriptions.delete(connectionId);
-        setRealtimeStates((previous) => {
-          if (!previous.has(connectionId)) return previous;
-          const next = new Map(previous);
-          next.delete(connectionId);
-          return next;
-        });
-      }
-    }
-    for (const connectionId of activeIds) {
-      if (subscriptions.has(connectionId)) {
-        continue;
-      }
-      const unsubscribe = dataService.subscribeDeviceRealtime(connectionId, (nextState) => {
-        setRealtimeStates((previous) => {
-          if (previous.get(connectionId) === nextState) return previous;
-          const next = new Map(previous);
-          next.set(connectionId, nextState);
-          return next;
-        });
-      });
-      subscriptions.set(connectionId, unsubscribe);
-    }
-  }, [dataService, dataConnectionIdsKey]);
-  useEffect(() => () => {
-    for (const unsubscribe of realtimeSubscriptionsRef.current.values()) {
-      unsubscribe();
-    }
-    realtimeSubscriptionsRef.current.clear();
-    realtimeServiceRef.current = null;
-  }, []);
+  useDeviceRealtimeSubscriptions(dataService, collectNodeMotionDataConnectionIds(snapshot, nodeId));
   const projectionVersionRef = useRef(0);
   const subscribeProjection = useCallback(
     (notify: () => void) => runtime?.subscribeProjection?.(() => {

@@ -41,6 +41,9 @@
 
       <div v-if="savedDeviceMissingInList" class="ek-workbench__binding-notice" role="status">
         <p>{{ t("dataBinding.notice.missingInList", { deviceId: binding.deviceId }) }}</p>
+        <div class="ek-workbench__binding-notice-actions">
+          <Button @click="listRefresh++">{{ t("dataBinding.form.device.retry") }}</Button>
+        </div>
       </div>
 
       <div v-if="unresolvedImportedNode" class="ek-workbench__binding-notice" role="status">

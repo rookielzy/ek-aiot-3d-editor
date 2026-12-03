@@ -2,6 +2,7 @@ import { createClipboardPayload, createNodeClipboardPayload } from "../clipboard
 import type { EditorClipboardPayload } from "../clipboard/types";
 import type { CommandResult } from "../commands/types";
 import { getSelectedNodeIds } from "../selection/selection";
+import { containsImportedDescendants } from "../snapshot/hierarchy";
 import { findObjectNodeId } from "../snapshot/nodes";
 import type { SceneSnapshot } from "../snapshot/types";
 import type { Editor } from "./editor-api";
@@ -46,7 +47,7 @@ export function createAdvancedEditorOperations(editor: Editor, clipboard: Editor
         const objectNodeIds = objectIds
           .map((objectId) => findObjectNodeId(snapshot, objectId))
           .filter((nodeId): nodeId is string => Boolean(nodeId));
-        payload = objectSelectionContainsImportedDescendants(snapshot, objectNodeIds)
+        payload = containsImportedDescendants(snapshot, objectNodeIds)
           ? createNodeClipboardPayload(snapshot, objectNodeIds)
           : createClipboardPayload(snapshot, objectIds);
       } else {
@@ -71,7 +72,7 @@ export function createAdvancedEditorOperations(editor: Editor, clipboard: Editor
         return editor.dispatch({ type: "duplicate-objects", objectIds });
       }
       const selectedNodeIds = getSelectedNodeIds(snapshot);
-      if (isObjectOnlySelection(snapshot, selectedNodeIds) && !objectSelectionContainsImportedDescendants(snapshot, selectedNodeIds)) {
+      if (isObjectOnlySelection(snapshot, selectedNodeIds) && !containsImportedDescendants(snapshot, selectedNodeIds)) {
         return editor.dispatch({ type: "duplicate-objects", objectIds });
       }
       const payload = createNodeClipboardPayload(snapshot, selectedNodeIds);
@@ -123,7 +124,7 @@ function createClipboardPayloadForSelection(snapshot: SceneSnapshot): EditorClip
   const selectedNodeIds = getSelectedNodeIds(snapshot);
 
   return isObjectOnlySelection(snapshot, selectedNodeIds)
-    ? objectSelectionContainsImportedDescendants(snapshot, selectedNodeIds)
+    ? containsImportedDescendants(snapshot, selectedNodeIds)
       ? createNodeClipboardPayload(snapshot, selectedNodeIds)
       : createClipboardPayload(snapshot)
     : createNodeClipboardPayload(snapshot, selectedNodeIds);
@@ -134,23 +135,4 @@ function isObjectOnlySelection(
   selectedNodeIds = getSelectedNodeIds(snapshot)
 ): boolean {
   return selectedNodeIds.every((nodeId) => snapshot.nodes[nodeId]?.kind === "object");
-}
-
-function objectSelectionContainsImportedDescendants(snapshot: SceneSnapshot, selectedNodeIds: readonly string[]): boolean {
-  const pending = [...selectedNodeIds];
-  while (pending.length > 0) {
-    const nodeId = pending.pop()!;
-    const node = snapshot.nodes[nodeId];
-    if (!node) {
-      continue;
-    }
-    for (const childId of node.children) {
-      const child = snapshot.nodes[childId];
-      if (child?.kind === "imported") {
-        return true;
-      }
-      pending.push(childId);
-    }
-  }
-  return false;
 }

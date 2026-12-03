@@ -461,11 +461,13 @@ describe("React object device binding", () => {
       deviceId: "pump-1"
     });
 
-    // 2. Retry returns a device list that omits pump-1 -> keeps binding + shows missing-device notice
+    // 2. Retry returns a device list that omits pump-1 -> keeps binding + shows missing-device notice with inline Retry
     phase = "omitted";
     fireEvent.click(within(alert).getByRole("button", { name: "Retry" }));
     await waitFor(() => expect(requestCount).toBe(2));
-    expect(await inspector.findByText(/Saved device pump-1 was not found in the latest device list/i)).toBeTruthy();
+    const missingText = await inspector.findByText(/Saved device pump-1 was not found in the latest device list/i);
+    const missingNotice = missingText.closest(".ek-workbench__binding-notice") as HTMLElement | null;
+    expect(missingNotice).toBeTruthy();
     expect(inspector.getByRole("region", { name: "Current binding" }).textContent).toContain("pump-1");
     expect(editor.getSnapshot().dataSources.bindings["object-a"]).toEqual({
       nodeId: "object-a",
@@ -473,9 +475,9 @@ describe("React object device binding", () => {
       deviceId: "pump-1"
     });
 
-    // 3. Refresh list once backend restores pump-1 -> resolves display name & clears notice
+    // 3. Inline Retry inside missing-device notice refreshes deviceList -> resolves display name & clears notice
     phase = "restored";
-    fireEvent.click(inspector.getByRole("button", { name: "Refresh list" }));
+    fireEvent.click(within(missingNotice!).getByRole("button", { name: "Retry" }));
     await waitFor(() => expect(requestCount).toBe(3));
     await waitFor(() => {
       expect(inspector.getByRole("region", { name: "Current binding" }).textContent).toContain("Primary pump");

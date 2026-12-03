@@ -972,8 +972,13 @@ export class CoreDataService implements EditorDataService {
     }
     channel.method = prepared.method;
     channel.configuredEndpointMethod = prepared.method;
-    if (prepared.method === "POST" && (channel.status === "ready" || channel.status === "paused")) {
-      channel.phase = channel.status === "paused" ? "paused" : "waiting";
+    if (channel.status === "paused") {
+      channel.phase = "paused";
+      this.#syncRealtimeState(channel);
+      return false;
+    }
+    if (prepared.method === "POST" && channel.status === "ready") {
+      channel.phase = "waiting";
       this.#syncRealtimeState(channel);
       return false;
     }
@@ -997,34 +1002,8 @@ export class CoreDataService implements EditorDataService {
   #resetRealtimeChannels(reason: "host" | "reset"): void {
     const snapshot = this.#getSnapshot();
     for (const channel of [...this.#realtimeChannels.values()]) {
-      const hadConfiguredEndpoint = channel.configuredEndpointMethod !== null;
-      this.#abortRealtimeRun(channel);
       const connection = snapshot.dataSources.connections[channel.connectionId];
-      channel.configKey = realtimeConnectionKey(connection);
-      channel.configuredEndpointMethod = connection?.deviceEndpoints?.deviceRealtime?.method ?? null;
-      this.#clearRealtimeData(channel);
-
-      if (channel.subscribers.size === 0) {
-        this.#realtimeChannels.delete(channel.connectionId);
-        this.#resolveRealtimeWaiters(channel);
-        continue;
-      }
-
-      const prepared = this.#prepareRealtimeRequest(channel);
-      if (!prepared.ok) {
-        this.#setRealtimeConfigError(channel, prepared.method, prepared.problems);
-        this.#resolveRealtimeWaiters(channel);
-        continue;
-      }
-      channel.method = prepared.method;
-      if (prepared.method === "POST" && reason === "host" && hadConfiguredEndpoint) {
-        channel.status = "idle";
-        channel.phase = "waiting";
-        this.#publishRealtimeChannel(channel);
-        this.#resolveRealtimeWaiters(channel);
-        continue;
-      }
-      this.#enqueueRealtimeChannel(channel, { resetErrorToLoading: true });
+      this.#invalidateRealtimeChannel(channel, connection, realtimeConnectionKey(connection), reason === "host");
     }
     this.#pumpRealtimeQueue();
   }
@@ -1036,35 +1015,44 @@ export class CoreDataService implements EditorDataService {
       if (nextKey === channel.configKey) {
         continue;
       }
-      const hadConfiguredEndpoint = channel.configuredEndpointMethod !== null;
-      channel.configKey = nextKey;
-      channel.configuredEndpointMethod = connection?.deviceEndpoints?.deviceRealtime?.method ?? null;
-      this.#abortRealtimeRun(channel);
-      this.#clearRealtimeData(channel);
-
-      if (channel.subscribers.size === 0) {
-        this.#realtimeChannels.delete(channel.connectionId);
-        this.#resolveRealtimeWaiters(channel);
-        continue;
-      }
-
-      const prepared = this.#prepareRealtimeRequest(channel);
-      if (!prepared.ok) {
-        this.#setRealtimeConfigError(channel, prepared.method, prepared.problems);
-        this.#resolveRealtimeWaiters(channel);
-        continue;
-      }
-      channel.method = prepared.method;
-      if (prepared.method === "POST" && hadConfiguredEndpoint) {
-        channel.status = "idle";
-        channel.phase = "waiting";
-        this.#publishRealtimeChannel(channel);
-        this.#resolveRealtimeWaiters(channel);
-        continue;
-      }
-      this.#enqueueRealtimeChannel(channel, { resetErrorToLoading: true });
+      this.#invalidateRealtimeChannel(channel, connection, nextKey, true);
     }
     this.#pumpRealtimeQueue();
+  }
+
+  #invalidateRealtimeChannel(
+    channel: RealtimeChannel,
+    connection: DataConnection | undefined,
+    nextKey: string,
+    deferPostWhenPreviouslyConfigured: boolean
+  ): void {
+    const hadConfiguredEndpoint = channel.configuredEndpointMethod !== null;
+    channel.configKey = nextKey;
+    channel.configuredEndpointMethod = connection?.deviceEndpoints?.deviceRealtime?.method ?? null;
+    this.#abortRealtimeRun(channel);
+    this.#clearRealtimeData(channel);
+
+    if (channel.subscribers.size === 0) {
+      this.#realtimeChannels.delete(channel.connectionId);
+      this.#resolveRealtimeWaiters(channel);
+      return;
+    }
+
+    const prepared = this.#prepareRealtimeRequest(channel);
+    if (!prepared.ok) {
+      this.#setRealtimeConfigError(channel, prepared.method, prepared.problems);
+      this.#resolveRealtimeWaiters(channel);
+      return;
+    }
+    channel.method = prepared.method;
+    if (prepared.method === "POST" && deferPostWhenPreviouslyConfigured && hadConfiguredEndpoint) {
+      channel.status = "idle";
+      channel.phase = "waiting";
+      this.#publishRealtimeChannel(channel);
+      this.#resolveRealtimeWaiters(channel);
+      return;
+    }
+    this.#enqueueRealtimeChannel(channel, { resetErrorToLoading: true });
   }
 
   #disposeRealtimeChannels(): void {

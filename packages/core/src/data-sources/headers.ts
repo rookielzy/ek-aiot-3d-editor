@@ -99,18 +99,6 @@ export function validateDataHeaders(
   return { headers: problems.length === 0 ? headers : null, problems };
 }
 
-/** Later headers replace earlier ones regardless of letter case. */
-export function mergeDataHeaders(
-  base: Readonly<Record<string, string>>,
-  override: Readonly<Record<string, string>>
-): Record<string, string> {
-  const merged = new Map<string, { name: string; value: string }>();
-  for (const [name, value] of [...Object.entries(base), ...Object.entries(override)]) {
-    merged.set(name.toLowerCase(), { name, value });
-  }
-  return Object.fromEntries([...merged.values()].map(({ name, value }) => [name, value]));
-}
-
 export function findDataHeaderName(
   headers: Readonly<Record<string, string>>,
   name: string

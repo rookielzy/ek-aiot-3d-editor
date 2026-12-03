@@ -1,5 +1,6 @@
 import { createClipboardPayload, createNodeClipboardPayload } from "../clipboard/create-clipboard";
 import { getSelectedObjectIds } from "../selection/selection";
+import { containsImportedDescendants } from "../snapshot/hierarchy";
 import { findObjectNodeId } from "../snapshot/nodes";
 import type { SceneSnapshot } from "../snapshot/types";
 import { applyPasteObjects } from "./paste-objects";
@@ -18,23 +19,4 @@ export function applyDuplicateObjects(snapshot: SceneSnapshot, command: Duplicat
     payload,
     objectIdMap: command.objectIdMap
   });
-}
-
-function containsImportedDescendants(snapshot: SceneSnapshot, nodeIds: readonly string[]): boolean {
-  const pending = [...nodeIds];
-  while (pending.length > 0) {
-    const nodeId = pending.pop()!;
-    const node = snapshot.nodes[nodeId];
-    if (!node) {
-      continue;
-    }
-    for (const childId of node.children) {
-      const child = snapshot.nodes[childId];
-      if (child?.kind === "imported") {
-        return true;
-      }
-      pending.push(childId);
-    }
-  }
-  return false;
 }

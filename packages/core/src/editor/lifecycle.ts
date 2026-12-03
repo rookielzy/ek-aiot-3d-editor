@@ -143,7 +143,6 @@ export class CoreEditor implements EditorWithGlbImport {
   }
 
   undo(): CommandResult {
-    this.#stopDataRuntime();
     const result = this.dispatcher.undo();
     if (result.ok) {
       this.#notifyAssetWorkspaceSubscribers();
@@ -152,7 +151,6 @@ export class CoreEditor implements EditorWithGlbImport {
   }
 
   redo(): CommandResult {
-    this.#stopDataRuntime();
     const result = this.dispatcher.redo();
     if (result.ok) {
       this.#notifyAssetWorkspaceSubscribers();
@@ -169,7 +167,6 @@ export class CoreEditor implements EditorWithGlbImport {
   }
 
   restore(snapshot: SerializedSceneSnapshot): SceneSnapshot {
-    this.#stopDataRuntime();
     const restored = restoreSnapshot(snapshot);
     this.history.clear();
     this.projectAssets.clear();
@@ -224,7 +221,6 @@ export class CoreEditor implements EditorWithGlbImport {
 
   importProject(packageBytes: Uint8Array, options: ProjectImportOptions = {}): ProjectImportResult {
     this.#assertActive();
-    this.#stopDataRuntime();
     const previousAssets = [...this.projectAssets.entries()].map(([, asset]) => asset);
     const result = importProjectAssets(packageBytes, this.projectAssets, {
       ...options,
@@ -263,9 +259,6 @@ export class CoreEditor implements EditorWithGlbImport {
   async importGlbAsset(options: ImportGlbAssetOptions): Promise<ImportGlbAssetResult> {
     this.#assertActive();
     const commit = options.commit ?? true;
-    if (commit) {
-      this.#stopDataRuntime();
-    }
     const kind = options.asset.kind ?? "glb";
     if (kind !== "glb") {
       const diagnostic = createSourceInvalidDiagnostic("import-glb requires a GLB asset.");
@@ -367,9 +360,6 @@ export class CoreEditor implements EditorWithGlbImport {
   async reimportGlbAsset(options: ReimportGlbAssetOptions): Promise<ReimportGlbAssetResult> {
     this.#assertActive();
     const commit = options.commit ?? true;
-    if (commit) {
-      this.#stopDataRuntime();
-    }
     const snapshot = this.store.getSnapshot();
     const asset = snapshot.assets[options.assetId];
     if (!asset || asset.kind !== "glb") {
@@ -659,7 +649,6 @@ export class CoreEditor implements EditorWithGlbImport {
       };
     }
 
-    this.#stopDataRuntime();
     const commandResult = this.dispatch({
       type: "create-imported-glb-targets",
       ownerObjectId: options.ownerObjectId,
@@ -684,7 +673,6 @@ export class CoreEditor implements EditorWithGlbImport {
 
   async replaceAsset(input: ReplaceAssetInput): Promise<ReplaceAssetResult> {
     this.#assertActive();
-    this.#stopDataRuntime();
     const result = await replaceProjectAsset(this.store.getSnapshot(), this.projectAssets, input);
     if (result.ok) {
       this.#notifyAssetWorkspaceSubscribers();
@@ -770,11 +758,6 @@ export class CoreEditor implements EditorWithGlbImport {
     if (this.#disposed) {
       throw new Error("Editor has been disposed.");
     }
-  }
-
-  #stopDataRuntime(): void {
-    // Legacy data preview / color trials are retired in v11; realtime channels
-    // remain synchronized with snapshot/host lifecycle via CoreDataService.
   }
 
   #dataRestoreOutcome(snapshot: SceneSnapshot): ProjectRestoreOutcome {

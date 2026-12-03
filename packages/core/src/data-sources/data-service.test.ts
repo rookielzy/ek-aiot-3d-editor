@@ -529,7 +529,6 @@ describe("Editor data service", () => {
       method: "POST",
       readOnly: true,
       path: "/search/{area}",
-      headers: { "x-tenant": "override", "X-Trace": "trace-1" },
       parameters: [
         { name: "area", type: "string", defaultValue: "A", location: "path" },
         { name: "tag", type: "string", defaultValue: "a b", location: "query" },
@@ -548,9 +547,8 @@ describe("Editor data service", () => {
       credentialRef: "credential-ops"
     });
     expect(result.request?.headers).toEqual({
+      "X-Tenant": "plant-a",
       "X-Source": "connection",
-      "x-tenant": "override",
-      "X-Trace": "trace-1",
       "Content-Type": "application/json"
     });
     expect(requests[0]).toMatchObject({

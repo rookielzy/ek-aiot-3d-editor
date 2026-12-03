@@ -81,10 +81,6 @@ export function collectQueryOverrides(
   return overrides;
 }
 
-export function hasQueryOverrides(parameters: readonly QueryParameterForm[]): boolean {
-  return parameters.some((parameter) => parameter.override);
-}
-
 export function parseParameterText(type: DataParameterType, text: string): DataParameterValue {
   if (type === "string") {
     return text;

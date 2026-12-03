@@ -563,3 +563,44 @@ function camelCode(code: string): string {
       : segment.charAt(0).toUpperCase() + segment.slice(1))
     .join("");
 }
+
+export function collectNodeMotionDataConnectionIds(
+  snapshot: Pick<SceneSnapshot, "nodes" | "dataSources">,
+  nodeId?: string
+): string[] {
+  const connectionIds = new Set<string>();
+  const addForSourceNode = (sourceNodeId: string | null) => {
+    if (!sourceNodeId) return;
+    const sourceNode = snapshot.nodes[sourceNodeId];
+    if (!isBindableDeviceNode(sourceNode)) return;
+    if (sourceNode.kind === "imported" && sourceNode.remap?.status === "unresolved") return;
+    const binding = snapshot.dataSources.bindings[sourceNodeId];
+    if (!binding) return;
+    const connection = snapshot.dataSources.connections[binding.connectionId];
+    if (!connection?.deviceEndpoints?.deviceRealtime) return;
+    connectionIds.add(binding.connectionId);
+  };
+
+  if (nodeId !== undefined) {
+    const node = snapshot.nodes[nodeId];
+    addForSourceNode(resolveNodeMotionDataSourceNodeId(snapshot, nodeId));
+    if (supportsNodeMotion(node)) {
+      for (const motion of getNodeMotions(node)) {
+        const ref = getNodeMotionDataBindingRef(motion);
+        if (!ref) continue;
+        addForSourceNode(resolveNodeMotionDataSourceNodeId(snapshot, nodeId, ref.sourceNodeId));
+      }
+    }
+    return [...connectionIds].sort((left, right) => left.localeCompare(right));
+  }
+
+  for (const node of Object.values(snapshot.nodes)) {
+    if (!supportsNodeMotion(node)) continue;
+    for (const motion of getNodeMotions(node)) {
+      const ref = getNodeMotionDataBindingRef(motion);
+      if (!ref) continue;
+      addForSourceNode(resolveNodeMotionDataSourceNodeId(snapshot, node.id, ref.sourceNodeId));
+    }
+  }
+  return [...connectionIds].sort((left, right) => left.localeCompare(right));
+}

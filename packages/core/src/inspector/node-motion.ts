@@ -1,50 +1,15 @@
 import { isBindableDeviceNode } from "../data-sources/bindings";
-import { inspectNodeMotionDataConfig, type NodeMotionDataConfigInspection } from "../data-sources/config-problems";
+import {
+  collectNodeMotionDataConnectionIds,
+  inspectNodeMotionDataConfig,
+  type NodeMotionDataConfigInspection
+} from "../data-sources/config-problems";
 import type { DataDeviceRealtimeDeviceStatus } from "../data-sources/device-realtime";
 import { DATA_DEVICE_RUNNING_STATUS_KEY, type DataDeviceRealtimeItem } from "../data-sources/device-response";
 import { listNodeDeviceBindings } from "../data-sources/references";
 import type { EditorDataService } from "../data-sources/service";
 import type { DataParameterType, DataParameterValue } from "../data-sources/types";
 import type { MessageDescriptor } from "../i18n/messages";
-
-export interface NodeMotionBoundPropertyEnumEntry {
-  readonly value: DataParameterValue;
-  readonly desc: string;
-}
-
-export interface NodeMotionBoundProperty {
-  readonly key: string;
-  readonly label: string;
-  readonly labelDescriptor?: MessageDescriptor;
-  readonly source: "runningStatus" | "data";
-  readonly type: DataParameterType;
-  readonly unit: string | null;
-  readonly enumEntries: readonly NodeMotionBoundPropertyEnumEntry[];
-}
-
-export type NodeMotionDataHintKey =
-  | "inspector.motion.data-fields-loading"
-  | "inspector.motion.data-fields-unavailable"
-  | "inspector.motion.data-fields-offline"
-  | "inspector.motion.data-device-missing"
-  | "inspector.motion.data-field-omitted";
-
-export interface NodeMotionDataInspectorState {
-  readonly sourceNodeId: string | null;
-  readonly connectionId: string | null;
-  readonly deviceId: string | null;
-  readonly numericOnly: boolean;
-  readonly configStatus: NodeMotionDataConfigInspection["status"];
-  readonly realtimeStatus: DataDeviceRealtimeDeviceStatus | "unbound";
-  readonly refreshing: boolean;
-  readonly availableProperties: readonly NodeMotionBoundProperty[];
-  readonly selectedProperty: NodeMotionBoundProperty | null;
-  readonly savedPropertyKey: string;
-  readonly savedPropertyUnavailable: boolean;
-  readonly enumHints: readonly NodeMotionBoundPropertyEnumEntry[];
-  readonly canRefresh: boolean;
-  readonly hintKey: NodeMotionDataHintKey | null;
-}
 import { createDisplayMessageDescriptor } from "../i18n/display-messages";
 import type { EditorRuntime, NodeMotionExplodePartStatus, NodeMotionPreviewState } from "../runtime/editor-runtime";
 import { collectNodeSubtreeIds } from "../snapshot/hierarchy";
@@ -221,6 +186,47 @@ import {
 import { isColorString, isFiniteNumber } from "../snapshot/primitives";
 import type { SceneSnapshot } from "../snapshot/types";
 import { checkboxField, colorField, numberField, selectField, textField } from "./fields";
+
+export { collectNodeMotionDataConnectionIds };
+
+export interface NodeMotionBoundPropertyEnumEntry {
+  readonly value: DataParameterValue;
+  readonly desc: string;
+}
+
+export interface NodeMotionBoundProperty {
+  readonly key: string;
+  readonly label: string;
+  readonly labelDescriptor?: MessageDescriptor;
+  readonly source: "runningStatus" | "data";
+  readonly type: DataParameterType;
+  readonly unit: string | null;
+  readonly enumEntries: readonly NodeMotionBoundPropertyEnumEntry[];
+}
+
+export type NodeMotionDataHintKey =
+  | "inspector.motion.data-fields-loading"
+  | "inspector.motion.data-fields-unavailable"
+  | "inspector.motion.data-fields-offline"
+  | "inspector.motion.data-device-missing"
+  | "inspector.motion.data-field-omitted";
+
+export interface NodeMotionDataInspectorState {
+  readonly sourceNodeId: string | null;
+  readonly connectionId: string | null;
+  readonly deviceId: string | null;
+  readonly numericOnly: boolean;
+  readonly configStatus: NodeMotionDataConfigInspection["status"];
+  readonly realtimeStatus: DataDeviceRealtimeDeviceStatus | "unbound";
+  readonly refreshing: boolean;
+  readonly availableProperties: readonly NodeMotionBoundProperty[];
+  readonly selectedProperty: NodeMotionBoundProperty | null;
+  readonly savedPropertyKey: string;
+  readonly savedPropertyUnavailable: boolean;
+  readonly enumHints: readonly NodeMotionBoundPropertyEnumEntry[];
+  readonly canRefresh: boolean;
+  readonly hintKey: NodeMotionDataHintKey | null;
+}
 
 export type NodeMotionFieldId =
   | "motion.kind"
@@ -2666,47 +2672,6 @@ export function getNodeMotionBoundProperties(
     discoverDeviceRealtimeProperties(deviceState.device),
     Boolean(options.numericOnly)
   );
-}
-
-export function collectNodeMotionDataConnectionIds(
-  snapshot: Pick<SceneSnapshot, "nodes" | "dataSources">,
-  nodeId?: string
-): string[] {
-  const connectionIds = new Set<string>();
-  const addForSourceNode = (sourceNodeId: string | null) => {
-    if (!sourceNodeId) return;
-    const sourceNode = snapshot.nodes[sourceNodeId];
-    if (!isBindableDeviceNode(sourceNode)) return;
-    if (sourceNode.kind === "imported" && sourceNode.remap?.status === "unresolved") return;
-    const binding = snapshot.dataSources.bindings[sourceNodeId];
-    if (!binding) return;
-    const connection = snapshot.dataSources.connections[binding.connectionId];
-    if (!connection?.deviceEndpoints?.deviceRealtime) return;
-    connectionIds.add(binding.connectionId);
-  };
-
-  if (nodeId !== undefined) {
-    const node = snapshot.nodes[nodeId];
-    addForSourceNode(resolveNodeMotionDataSourceNodeId(snapshot, nodeId));
-    if (supportsNodeMotion(node)) {
-      for (const motion of getNodeMotions(node)) {
-        const ref = getNodeMotionDataBindingRef(motion);
-        if (!ref) continue;
-        addForSourceNode(resolveNodeMotionDataSourceNodeId(snapshot, nodeId, ref.sourceNodeId));
-      }
-    }
-    return [...connectionIds].sort((left, right) => left.localeCompare(right));
-  }
-
-  for (const node of Object.values(snapshot.nodes)) {
-    if (!supportsNodeMotion(node)) continue;
-    for (const motion of getNodeMotions(node)) {
-      const ref = getNodeMotionDataBindingRef(motion);
-      if (!ref) continue;
-      addForSourceNode(resolveNodeMotionDataSourceNodeId(snapshot, node.id, ref.sourceNodeId));
-    }
-  }
-  return [...connectionIds].sort((left, right) => left.localeCompare(right));
 }
 
 export function resolveNodeMotionDataInspectorState(

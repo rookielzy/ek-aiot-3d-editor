@@ -1,4 +1,5 @@
 import { isBindableDeviceNode } from "../data-sources/bindings";
+import { collectNodeMotionDataConnectionIds } from "../data-sources/config-problems";
 import { DATA_DEVICE_RUNNING_STATUS_KEY } from "../data-sources/device-response";
 import type { EditorDataService } from "../data-sources/service";
 import type { DataParameterValue } from "../data-sources/types";
@@ -153,7 +154,7 @@ export class CoreNodeMotionDataController {
   }
 
   #reconcileChannelSubscriptions(snapshot: SceneSnapshot): void {
-    const desired = collectPresentationMotionConnectionIds(snapshot);
+    const desired = new Set(collectNodeMotionDataConnectionIds(snapshot));
     this.#reconcilingChannels = true;
     try {
       for (const [connectionId, unsubscribe] of [...this.#channelUnsubscribes.entries()]) {
@@ -306,28 +307,6 @@ export class CoreNodeMotionDataController {
       // A disposed runtime ignores updates until another runtime is mounted.
     }
   }
-}
-
-function collectPresentationMotionConnectionIds(snapshot: SceneSnapshot): Set<string> {
-  const connectionIds = new Set<string>();
-  for (const node of Object.values(snapshot.nodes)) {
-    if (!supportsNodeMotion(node)) continue;
-    for (const motion of getNodeMotions(node)) {
-      const ref = getNodeMotionDataBindingRef(motion);
-      if (!ref) continue;
-      const sourceNodeId = resolveNodeMotionDataSourceNodeId(snapshot, node.id, ref.sourceNodeId);
-      if (!sourceNodeId) continue;
-      const sourceNode = snapshot.nodes[sourceNodeId];
-      if (!isBindableDeviceNode(sourceNode)) continue;
-      if (sourceNode.kind === "imported" && sourceNode.remap?.status === "unresolved") continue;
-      const binding = snapshot.dataSources.bindings[sourceNodeId];
-      if (!binding) continue;
-      const connection = snapshot.dataSources.connections[binding.connectionId];
-      if (!connection?.deviceEndpoints?.deviceRealtime) continue;
-      connectionIds.add(binding.connectionId);
-    }
-  }
-  return connectionIds;
 }
 
 function readStandardMotionField(

@@ -477,6 +477,95 @@ describe("Core unified deviceRealtime service", () => {
     editor.dispose();
   });
 
+  it("preserves GET 401/403 authentication pause across unsubscribe and resubscribe until auth changes or manual refresh", async () => {
+    let status = 401;
+    const executor = vi.fn<DataRequestExecutor>(async () =>
+      status === 200
+        ? jsonResponse(sampleRealtimePayload(34))
+        : jsonResponse({ error: "unauthorized" }, { status })
+    );
+    const editor = createRealtimeEditor({
+      executor,
+      method: "GET",
+      credentials: [{ ref: "cred-a", label: "Plant token", available: true }],
+      connections: {
+        "connection-a": {
+          id: "connection-a",
+          name: "Plant API",
+          baseUrl: "https://api.example.test/v1",
+          auth: { kind: "bearer", credentialRef: "cred-a" },
+          headers: {},
+          timeoutMs: 5_000,
+          deviceEndpoints: {
+            deviceList: { method: "GET", readOnly: true, path: "/devices", parameters: [] },
+            deviceRealtime: { method: "GET", readOnly: true, path: "/devices/realtime", parameters: [] }
+          }
+        }
+      }
+    });
+    const service = editor.getDataService!();
+
+    const unsub1 = service.subscribeDeviceRealtime("connection-a", () => {});
+    await flushPromises();
+    expect(executor).toHaveBeenCalledTimes(1);
+    expect(service.getDeviceRealtimeState("connection-a")).toMatchObject({
+      status: "paused",
+      phase: "paused",
+      paused: { kind: "authentication", status: 401 }
+    });
+
+    // Drop to zero subscribers and resubscribe before host auth changes: must stay paused without issuing a request.
+    unsub1();
+    const resubEvents: DataDeviceRealtimeState[] = [];
+    const unsub2 = service.subscribeDeviceRealtime("connection-a", (state) => resubEvents.push(state));
+    await flushPromises();
+    expect(executor).toHaveBeenCalledTimes(1);
+    expect(resubEvents.at(-1)).toMatchObject({
+      status: "paused",
+      phase: "paused",
+      paused: { kind: "authentication", status: 401 },
+      subscriberCount: 1,
+      nextRefreshAt: null
+    });
+    await vi.advanceTimersByTimeAsync(60_000);
+    expect(executor).toHaveBeenCalledTimes(1);
+
+    // Explicit manual refresh still attempts the request and preserves 403 pause across another resubscribe.
+    status = 403;
+    const refreshedForbidden = await service.refreshDeviceRealtime("connection-a");
+    expect(executor).toHaveBeenCalledTimes(2);
+    expect(refreshedForbidden).toMatchObject({
+      status: "paused",
+      phase: "paused",
+      paused: { kind: "authentication", status: 403 }
+    });
+    unsub2();
+    const unsub3 = service.subscribeDeviceRealtime("connection-a", () => {});
+    await flushPromises();
+    expect(executor).toHaveBeenCalledTimes(2);
+    expect(service.getDeviceRealtimeState("connection-a")).toMatchObject({
+      status: "paused",
+      phase: "paused",
+      paused: { kind: "authentication", status: 403 }
+    });
+
+    // Host auth update resumes GET polling cleanly.
+    status = 200;
+    service.setHostCapabilities({ authRevision: 1 });
+    await flushPromises();
+    expect(executor).toHaveBeenCalledTimes(3);
+    expect(service.getDeviceRealtimeState("connection-a")).toMatchObject({
+      status: "ready",
+      phase: "waiting",
+      paused: null,
+      authRevision: 1
+    });
+    expect(service.getDeviceRealtime("connection-a", "pump-01").data[0]?.value).toBe(34);
+
+    unsub3();
+    editor.dispose();
+  });
+
   it("backs off exponentially with Retry-After up to 60s and stops polling on non-retryable errors", async () => {
     let response: DataResponseDescriptor = jsonResponse({ error: "busy" }, { status: 429, headers: { "Retry-After": "12" } });
     const executor = vi.fn<DataRequestExecutor>(async () => response);
