@@ -43,7 +43,6 @@ import {
   buildDeleteNodeDeviceBindingCommand,
   buildSaveNodeDeviceBindingCommand,
   collectQueryOverrides,
-  createQueryHeaderForm,
   createQueryParameterForm,
   DATA_QUERY_PROBLEM_MESSAGE_KEYS,
   DATA_QUERY_RUN_STATUS_MESSAGE_KEYS,
@@ -370,6 +369,7 @@ describe("core public API", () => {
     expect(publicApi).not.toHaveProperty("evaluateDataColorRules");
     expect(publicApi).not.toHaveProperty("DataColorProjector");
     expect(publicApi).not.toHaveProperty("createQueryFormState");
+    expect(publicApi).not.toHaveProperty("createQueryHeaderForm");
     expect(publicApi).not.toHaveProperty("buildMappingFromForm");
     expect(publicApi).not.toHaveProperty("DATA_MAPPING_PROBLEM_MESSAGE_KEYS");
     expect(publicApi).not.toHaveProperty("DATA_QUERY_DEFINITION_PROBLEM_MESSAGE_KEYS");
@@ -728,7 +728,6 @@ describe("core public API", () => {
       dataConnection.id
     );
     const queryFormParameters = [createQueryParameterForm()];
-    const queryFormHeaders = [createQueryHeaderForm("X-Zone", "north")];
     const queryFormOverrides = collectQueryOverrides(queryFormParameters);
     const queryFormParameterDrafts = toQueryParameterDrafts(queryFormParameters);
     const queryProblemKeys = [
@@ -1000,7 +999,6 @@ describe("core public API", () => {
     expect(requestBuild.ok).toBe(true);
     expect(requestBuild.ok && requestBuild.summary.url).toBe("https://api.example.test/v1/devices/pump-1");
     expect(parameterLocations).toMatchObject({ ok: true, locations: { deviceId: "path" } });
-    expect(queryFormHeaders[0]).toMatchObject({ name: "X-Zone", value: "north" });
     expect(queryFormParameterDrafts).toEqual([{ name: "", type: "string", location: "auto", defaultValue: "" }]);
     expect(queryFormOverrides).toEqual({});
     expect(queryProblemKeys).toContain("dataSources.request.status.running");

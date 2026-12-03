@@ -22,7 +22,7 @@
 
 ## React/Vue 包会不会各自实现一套编辑器逻辑？
 
-不会。React/Vue 只做生命周期、UI 渲染和扩展区域适配。命令、history、Snapshot、runtime projection、asset/project package 逻辑，以及数据源的请求构造、映射求值、响应判定和预览调度都在 core。两个包的数据工作区因此行为一致，跨框架传递的 `.ek3d` 不需要任何转换。
+不会。React/Vue 只做生命周期、UI 渲染和扩展区域适配。命令、history、Snapshot、runtime projection、asset/project package 逻辑，以及数据源的请求构造、响应校验和统一的 `deviceRealtime` 实时调度都在 core。两个包的数据工作区和设备绑定面板因此行为一致，跨框架传递的 `.ek3d` 不需要任何转换。
 
 ## 为什么 core 直接依赖 Three.js？
 
@@ -46,13 +46,13 @@ Snapshot 和 runtime 已有 HDR environment/background intent、资产解析和 
 
 ## 是否支持数据绑定、事件、动画或运行态发布？
 
-HTTP 数据源与对象数据绑定已经支持：`snapshot.dataSources` 保存连接、查询和绑定，宿主通过 `createEditor({ executor, credentials })` 提供请求能力，`editor.getDataService()` 提供手动预览、刷新和对象数据状态，`editor.getDataColorService()` 按数据值驱动状态颜色。React 与 Vue Workbench 都提供等价的数据工作区与检查器界面。
+HTTP 数据源与模型节点设备绑定已经支持：v11 `snapshot.dataSources` 保存数据源连接（含标准 `deviceList` 与 `deviceRealtime` 双接口）与纯关联 **设备绑定**（`{ nodeId, connectionId, deviceId }`，支持 GLB 顶层对象与内部子节点），宿主通过 `createEditor({ executor, credentials })` 提供请求能力，`editor.getDataService()` 按数据源统一调度并共享标准 `deviceRealtime` 实时读数，供 **数据展示卡片**、**节点动效** 与宿主业务共同消费。定制详情弹窗与业务告警着色由宿主应用基于 core 公开的绑定查询与实时订阅接口自由实现，React 与 Vue Workbench 均提供等价的数据源管理、设备绑定与动效配置界面。
 
 事件编排、动画和托管运行态发布仍不支持。这些属于 Le5le-like 低代码平台能力，不是当前 snapshot-first 3D editor contract 的范围。
 
 ## 数据源的凭证会写进 `.ek3d` 吗？
 
-不会。连接只保存认证**类型**和 `credentialRef`，秘密由宿主执行器在发送时解析并注入请求头。响应正文、样本、`receivedAt`、预览开关和试运行结果同样只存在于当前会话的 runtime 状态。所以项目包可以在 React、Vue 和无框架宿主之间传递，接收方收到 `outcome.kind === "reconnect"` 后补齐自己的凭证即可，不需要重新配置。
+不会。连接只保存认证**类型**和 `credentialRef`，秘密由宿主执行器在发送时解析并注入请求头；**设备绑定** 也只保存 `{ nodeId, connectionId, deviceId }`，不写入设备显示名或属性元数据。实时响应正文、缓存读数、`receivedAt`、退避/暂停状态和端点测试结果同样只存在于当前会话的 runtime 状态。所以项目包可以在 React、Vue 和无框架宿主之间传递，接收方收到 `outcome.kind === "reconnect"` 后补齐自己的凭证即可，不需要重新配置。
 
 ## 是否支持 Agent 集成？
 

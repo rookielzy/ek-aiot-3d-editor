@@ -4,9 +4,14 @@ import { markRaw, nextTick } from "vue";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
   attachGlbImportManifestMetadata,
+  buildDataConfigProblems,
+  buildSaveDataDeviceEndpointCommand,
   buildSaveNodeDeviceBindingCommand,
   createEditor,
   createGlbImportManifest,
+  findBoundNodeIdsByDevice,
+  getNodeDeviceBinding,
+  listNodeDeviceBindings,
   type RendererLike
 } from "@ek-aiot/3d-editor-core";
 import { decodeArchiveJson, defaultArchiveAdapter, encodeArchiveJson } from "../../core/src/project/archive-adapter";
@@ -118,8 +123,144 @@ describe("Vue Workbench receives a project authored in another host", () => {
     expect(status.textContent).not.toMatch(/Project open failed/i);
     // The scene still opens so the user can repair it.
     expect(editor.getSnapshot().objects["plant-pump"]).toBeDefined();
+    expect(buildDataConfigProblems(editor.getSnapshot()).some((problem) => problem.code === "config-connection-missing")).toBe(true);
+  }, 20000);
+
+  it("round-trips v11 snapshots and cross-editor clipboard payloads including GLB internal child bindings", async () => {
+    const { snapshot: foreignSnapshot, childNodeId } = authoredProjectPackage();
+    const foreign = createEditor({
+      snapshot: foreignSnapshot,
+      credentials: [{ ref: "plant-token", label: "Plant token", available: true }]
+    });
+
+    // 1. v11 snapshot serialize/restore inside Vue Workbench preserves all connections, bindings, and cards.
+    editor = createEditor({
+      snapshot: foreign.serialize(),
+      credentials: [{ ref: "plant-token", label: "Plant token", available: true }]
+    });
+    wrapper = mount(EditorWorkbench, {
+      props: { editor: markRaw(editor), rendererFactory: fakeRenderer, locale: "en" },
+      attachTo: document.body
+    });
+    await settle();
+
+    expect(editor.getSnapshot().version).toBe(11);
+    expect(editor.getSnapshot().dataSources).toEqual(foreign.getSnapshot().dataSources);
+    expect(listNodeDeviceBindings(editor.getSnapshot())).toEqual([
+      { nodeId: "plant-pump", connectionId: "plant-api", deviceId: "pump-01" },
+      { nodeId: childNodeId, connectionId: "plant-api", deviceId: "impeller-01" }
+    ]);
+    expect(findBoundNodeIdsByDevice(editor.getSnapshot(), "plant-api", "impeller-01")).toEqual([childNodeId]);
+
+    // 2. Cross-editor clipboard copy from foreign editor -> paste into fresh Vue-hosted editor
+    // carries top-level GLB object, internal child node, both device bindings, and data source.
+    foreign.dispatch({ type: "select-node", nodeId: "plant-pump" });
+    const clipboardPayload = foreign.operations.copy();
+    expect(clipboardPayload).not.toBeNull();
+    expect(JSON.stringify(clipboardPayload)).not.toContain("plant-secret");
+
+    wrapper.unmount();
+    wrapper = null;
+    editor.dispose();
+
+    editor = createEditor({ credentials: [{ ref: "plant-token", label: "Plant token", available: true }] });
+    const sourceAsset = foreign.getSnapshot().assets["plant-pump-model"]!;
+    expect(editor.dispatch({
+      type: "register-asset",
+      asset: {
+        ...sourceAsset,
+        source: new Uint8Array([103, 108, 84, 70])
+      }
+    }).ok).toBe(true);
+    wrapper = mount(EditorWorkbench, {
+      props: { editor: markRaw(editor), rendererFactory: fakeRenderer, locale: "en" },
+      attachTo: document.body
+    });
+    await settle();
+
+    const pasted = editor.operations.paste(clipboardPayload!);
+    expect(pasted.ok, pasted.error).toBe(true);
+    await settle();
+
+    const pastedSnap = editor.getSnapshot();
+    expect(pastedSnap.dataSources.connections["plant-api"]).toEqual(foreign.getSnapshot().dataSources.connections["plant-api"]);
+    const pastedObject = Object.values(pastedSnap.nodes).find((node) => node.kind === "object" && node.name === "Plant pump");
+    const pastedChild = Object.values(pastedSnap.nodes).find((node) => node.kind === "imported" && node.source.kind === "node");
+    expect(pastedObject).toBeDefined();
+    expect(pastedChild).toBeDefined();
+    expect(getNodeDeviceBinding(pastedSnap, pastedObject!.id)).toEqual({
+      nodeId: pastedObject!.id,
+      connectionId: "plant-api",
+      deviceId: "pump-01"
+    });
+    expect(getNodeDeviceBinding(pastedSnap, pastedChild!.id)).toEqual({
+      nodeId: pastedChild!.id,
+      connectionId: "plant-api",
+      deviceId: "impeller-01"
+    });
+
+    const exportedBack = editor.exportProject().packageBytes as Uint8Array;
+    const roundTrip = createEditor({ credentials: [{ ref: "plant-token", label: "Plant token", available: true }] });
+    const restored = roundTrip.importProject(new Uint8Array(exportedBack));
+    expect(restored.ok).toBe(true);
+    expect(restored.outcome).toMatchObject({ kind: "none", missingCredentialCount: 0 });
+    expect(roundTrip.getSnapshot().dataSources).toEqual(pastedSnap.dataSources);
+
+    roundTrip.dispose();
+    foreign.dispose();
+  }, 20000);
+
+  it("opens packages with incomplete-endpoint data sources non-fatally with warnings and allows endpoint repair", async () => {
+    const { bytes, childNodeId } = authoredProjectPackage();
+    const incomplete = stripRealtimeEndpointFromPackage(bytes);
+    editor = createEditor({ credentials: [{ ref: "plant-token", label: "Plant token", available: true }] });
+    wrapper = mount(EditorWorkbench, {
+      props: { editor: markRaw(editor), rendererFactory: fakeRenderer, locale: "en" },
+      attachTo: document.body
+    });
+
+    await openPackage(wrapper, incomplete);
+
+    const status = projectStatus(wrapper);
+    expect(status.textContent).toMatch(/damaged/i);
+    expect(status.textContent).not.toMatch(/Project open failed/i);
+    expect(editor.getSnapshot().objects["plant-pump"]).toBeDefined();
+    expect(getNodeDeviceBinding(editor.getSnapshot(), "plant-pump")?.deviceId).toBe("pump-01");
+    expect(getNodeDeviceBinding(editor.getSnapshot(), childNodeId)?.deviceId).toBe("impeller-01");
+    expect(
+      buildDataConfigProblems(editor.getSnapshot()).some((problem) => problem.code === "config-connection-endpoints-incomplete")
+    ).toBe(true);
+
+    const repair = buildSaveDataDeviceEndpointCommand(editor.getSnapshot(), "plant-api", "deviceRealtime", {
+      method: "GET",
+      readOnly: true,
+      path: "/realtime",
+      parameters: []
+    });
+    expect(repair.ok).toBe(true);
+    if (repair.ok) {
+      expect(editor.dispatch(repair.command).ok).toBe(true);
+    }
+    expect(
+      buildDataConfigProblems(editor.getSnapshot()).some((problem) => problem.code === "config-connection-endpoints-incomplete")
+    ).toBe(false);
   }, 20000);
 });
+
+/** Remove `deviceRealtime` from the saved connection so its dual endpoints are incomplete. */
+function stripRealtimeEndpointFromPackage(bytes: Uint8Array): Uint8Array {
+  const entries = defaultArchiveAdapter.read(bytes);
+  const sceneEntry = entries.find((entry) => entry.path === PROJECT_SCENE_PATH)!;
+  const scene = decodeArchiveJson(sceneEntry.bytes) as {
+    dataSources: {
+      connections: Record<string, { deviceEndpoints?: Record<string, unknown> }>;
+    };
+  };
+  delete scene.dataSources.connections["plant-api"]?.deviceEndpoints?.deviceRealtime;
+  return defaultArchiveAdapter.write(entries.map((entry) => entry.path === PROJECT_SCENE_PATH
+    ? { path: entry.path, bytes: encodeArchiveJson(scene) }
+    : entry));
+}
 
 /** Remove the saved connection so the bindings dangle, keeping everything else intact. */
 function stripConnectionFromPackage(bytes: Uint8Array): Uint8Array {
@@ -134,7 +275,7 @@ function stripConnectionFromPackage(bytes: Uint8Array): Uint8Array {
     : entry));
 }
 
-function authoredProjectPackage(): { bytes: Uint8Array; childNodeId: string } {
+function authoredProjectPackage(): { bytes: Uint8Array; snapshot: ReturnType<ReturnType<typeof createEditor>["serialize"]>; childNodeId: string } {
   const source = createEditor();
   const connection = source.dispatch({
     type: "create-data-connection",
@@ -204,10 +345,11 @@ function authoredProjectPackage(): { bytes: Uint8Array; childNodeId: string } {
     throw new Error("Failed to create data display card.");
   }
 
+  const snapshot = source.serialize();
   const bytes = source.exportProject().packageBytes;
   if (!(bytes instanceof Uint8Array)) throw new Error("Expected a synchronous project package.");
   source.dispose();
-  return { bytes, childNodeId: childNode.id };
+  return { bytes, snapshot, childNodeId: childNode.id };
 }
 
 function okListResponse() {

@@ -44,7 +44,7 @@ React 和 Vue demo 的 `/local-api` 代理默认转发到 `http://127.0.0.1:4310
 | `http-500` | `500` | 返回 `{"error":"simulated-server-error"}` |
 | `auth-required` | `401` 或 `200` | 缺少或填错 `X-Api-Key` 时返回 401，固定测试值 `local-fixture-key` 可通过 |
 
-兼作通用请求调试的 `GET /api/devices/:code` 返回单台模拟设备，`POST /api/query` 接收 JSON 并回显请求体。POST 的 `business-error` 场景返回业务码 `7`，空或无效的请求体返回 HTTP 400。
+此外，服务也保留了 `GET /api/devices/:code` 和 `POST /api/query` 供脚本或命令行直接调试请求参数与错误返回（POST 的 `business-error` 场景返回业务码 `7`，空或无效的请求体返回 HTTP 400）。工作台数据管理区仅使用上述两项标准设备接口。
 
 ## 命令行验证
 

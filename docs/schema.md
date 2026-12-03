@@ -4,7 +4,9 @@ Scene Snapshot 是本项目的 durable editor state。它必须是 JSON-compatib
 
 当前版本：
 
-- `SceneSnapshot.version = 9`
+- `SceneSnapshot.version = 11`
+- `V10SceneSnapshot.version = 10`
+- `V9SceneSnapshot.version = 9`
 - `V8SceneSnapshot.version = 8`
 - `V7SceneSnapshot.version = 7`
 - `V6SceneSnapshot.version = 6`
@@ -14,13 +16,17 @@ Scene Snapshot 是本项目的 durable editor state。它必须是 JSON-compatib
 - `PreviousSceneSnapshot.version = 2`
 - `LegacySceneSnapshot.version = 1`
 
-Version 1/2/3/4/5/6/7/8 snapshot 会通过 migration 规范化为当前 schema。v4 scene node graph 会原样升级到 v5，再补齐 v6 presentation state，v6 environment `mode`/`background.mode` 会迁移为 v7 source-based environment，v7 shadow-capable lights 会补齐 disabled shadow defaults 并升级为 v8，v8 会补齐空 `dataSources` 并升级为 v9；migration 不会根据已有 GLB object metadata 自动生成 imported targets，也不会根据 transient runtime camera 自动生成 authored camera view，也不会自动开启 shadows 或合成连接/查询/绑定。
+Version 1–10 snapshot 会通过 migration 规范化为当前 v11 schema：
+
+- v1–v8：逐步升级节点图、presentation、source-based environment 与灯光阴影默认值，并补齐空 `dataSources`（`{ connections: {}, bindings: {} }`）；migration 不会根据已有 GLB object metadata 自动生成 imported targets，也不会根据 transient runtime camera 自动生成 authored camera view，也不会自动开启 shadows 或合成数据源或设备绑定。
+- v9：移除旧版实验性节点动效与时间轴，保留已配置的 `dataSources.connections`（包含已保存的标准 `deviceEndpoints`），清空已退役的 `dataSources.queries` 与旧格式 `bindings`。
+- v10：完整保留场景对象、节点、灯光、相机、**数据展示卡片**、**节点动效**、**时间轴**以及 `dataSources.connections`（包含已保存的标准 `deviceEndpoints`），仅移除已退役的 `dataSources.queries` 并清空旧格式 `bindings`。
 
 ## 顶层结构
 
 ```ts
 interface SceneSnapshot {
-  version: 9;
+  version: 11;
   scene: {
     id: string;
     name: string;
@@ -261,7 +267,7 @@ type SceneNode =
 - v3 object 默认迁移为同 ID 的 object node。
 - v3 light 默认迁移为同 ID 的 light node。
 - 如果 object ID 与 light ID 冲突，object node 保留 object ID，light payload ID 不变，light node ID 会稳定生成为类似 `light-a:light` 的 collision-safe ID。
-- v4 node graph 默认升级为 v5，再补齐 v6 empty presentation state，v8 会补齐空 `dataSources` 并升级为 v9，不会为已有 GLB object 合成 imported node、authored camera view、connection 或 query。
+- v4 node graph 默认升级为 v5，再补齐 v6 empty presentation state，v8 会补齐空 `dataSources`，v9–v10 保留 `dataSources.connections`（含标准 `deviceEndpoints`）并清理旧查询与旧格式绑定后升级为 v11；不会为已有 GLB object 合成 imported node、authored camera view、数据源连接或设备绑定。
 
 ## Imported GLB Targets
 
@@ -499,15 +505,37 @@ Snapshot 中的 `problems` 是 authored problem state。resolver、loader、PMRE
 
 ## Data Sources
 
-v9 新增顶层 `dataSources`，用于保存 HTTP JSON 数据源配置。当前切片落地连接配置、已保存查询、设备属性映射与对象绑定配置；绑定保存查询/设备/参数覆盖/详情字段引用，实时数据本身仍是 runtime-only。后续任务在同一 v9 schema 内扩展，不提升版本。
+自 v11 起（详见 [ADR-0004](./adr/0004-device-binding-model-and-runtime-boundary.md)），顶层 `dataSources` 精简为 `{ connections, bindings }` 两个持久化集合，彻底移除旧的手动查询集合（`queries`）、字段映射、对象级参数覆盖、点击详情字段、绑定启停开关与内置状态着色配置。
 
-`DataConnection.deviceEndpoints` 保存设备列表与设备实时数据的标准 HTTP 端点。每个端点保存方法、相对路径和参数，复用连接的地址、请求头、认证引用和超时。保存的查询是只读请求，两种端点可分别保存和测试。测试响应和诊断只存在于运行态。标准响应的字段与示例见[物联网设备数据源接口规范](../.scratch/iot-device-api/spec.md)。
+- **数据源**（`DataConnection`）：保存外部 HTTP/HTTPS 服务配置，包含名称、`baseUrl`、非秘密公共头、`none`/`bearer`/`api-key` 认证引用、超时，以及标准的 `deviceEndpoints`（`deviceList` 设备列表、`deviceRealtime` 设备实时数据）。两种标准接口均为只读请求，可分别配置、保存与测试；标准响应结构见[物联网设备数据源接口规范](../.scratch/iot-device-api/spec.md)。
+- **设备绑定**（`NodeDeviceBinding`）：是模型节点（GLB 顶层 `object` 节点与 GLB 内部 `imported` 子节点）与 **数据源** 中某台设备的纯关联记录，仅持久化 `{ nodeId, connectionId, deviceId }` 三个稳定字段。**绝不**将接口返回的设备名称（`deviceName`）、属性元数据（`desc`/`unit`/`valueEnum`/`runningStatusEnum`）、运行态实时读数或认证凭据内容写入持久快照。
 
 ```ts
 type DataConnectionAuth =
   | { kind: "none" }
   | { kind: "bearer"; credentialRef: string }
   | { kind: "api-key"; credentialRef: string; headerName: string };
+
+type DataQueryMethod = "GET" | "POST";
+type DataDeviceEndpointKind = "deviceList" | "deviceRealtime";
+type DataParameterType = "string" | "number" | "boolean";
+type DataParameterValue = string | number | boolean;
+type DataParameterLocation = "path" | "query" | "body";
+type DataParameterLocationInput = DataParameterLocation | "auto";
+
+interface DataQueryParameterDraft {
+  name: string;
+  type: DataParameterType;
+  defaultValue?: DataParameterValue;
+  location?: DataParameterLocationInput;
+}
+
+interface DataDeviceEndpointRequest {
+  method: DataQueryMethod;
+  readOnly: boolean;
+  path: string;
+  parameters: readonly DataQueryParameterDraft[];
+}
 
 interface DataConnection {
   id: string;
@@ -516,172 +544,41 @@ interface DataConnection {
   auth: DataConnectionAuth;
   headers: Record<string, string>;
   timeoutMs: number;
-  deviceEndpoints?: Partial<Record<"deviceList" | "deviceRealtime", DataDeviceEndpointRequest>>;
+  deviceEndpoints?: Partial<Record<DataDeviceEndpointKind, DataDeviceEndpointRequest>>;
 }
 
-type DataParameterType = "string" | "number" | "boolean";
-type DataParameterValue = string | number | boolean;
-type DataParameterLocation = "path" | "query" | "body";
-
-interface DataQueryParameter {
-  name: string;
-  type: DataParameterType;
-  defaultValue?: DataParameterValue;
-  location: DataParameterLocation;
-}
-
-interface DataDeviceEndpointRequest {
-  method: "GET" | "POST";
-  readOnly: boolean;
-  path: string;
-  parameters: readonly (Omit<DataQueryParameter, "location"> & { location?: DataParameterLocation | "auto" })[];
-}
-
-type DataPathSegment =
-  | { kind: "key"; key: string }
-  | { kind: "index"; index: number };
-
-type DataMappedValueType = "number" | "string" | "boolean";
-
-interface DataPropertyRange {
-  min: number | null;
-  max: number | null;
-}
-
-type DataPropertyTransform =
-  | { kind: "raw" }
-  | { kind: "number" }
-  | { kind: "scale"; factor: number; offset: number }
-  | { kind: "map"; entries: readonly { from: string | number | boolean | null; to: DataParameterValue }[] };
-
-interface DataPropertyMapping {
-  key: string;
-  label: string;
-  type: DataMappedValueType;
-  nullable: boolean;
-  unit: string | null;
-  source: readonly DataPathSegment[];
-  transform: DataPropertyTransform;
-  range: DataPropertyRange | null;
-  allowed: readonly DataParameterValue[] | null;
-}
-
-type DataIdentityMapping =
-  | { kind: "path"; path: readonly DataPathSegment[]; valueType: "string" | "number" }
-  | { kind: "parameter"; parameterName: string }
-  | { kind: "literal"; value: string };
-
-type DataTimeFormat = "iso" | "unix-seconds" | "unix-milliseconds";
-
-interface DataQueryMapping {
-  mode: "array" | "single";
-  root: readonly DataPathSegment[];
-  identity: DataIdentityMapping;
-  displayName: readonly DataPathSegment[] | null;
-  properties: readonly DataPropertyMapping[];
-  observedAt: { path: readonly DataPathSegment[]; format: DataTimeFormat } | null;
-  sourceQuality: {
-    path: readonly DataPathSegment[];
-    entries: readonly { from: string | number | boolean | null; quality: "good" | "uncertain" | "bad" | "unknown" }[];
-  } | null;
-}
-
-type DataQueryMethod = "GET" | "POST";
-
-interface DataSuccessCondition {
-  path: readonly DataPathSegment[];
-  equals: string | number | boolean | null;
-}
-
-interface DataQuery {
-  id: string;
+interface NodeDeviceBinding {
+  nodeId: string;
   connectionId: string;
-  name: string;
-  method: DataQueryMethod;
-  readOnly: boolean;
-  path: string;
-  headers: Record<string, string>;
-  parameters: readonly DataQueryParameter[];
-  successCondition: DataSuccessCondition | null;
-  mapping: DataQueryMapping;
-  updatePolicy: {
-    refreshIntervalMs: number;
-    maxAgeMs: number;
-  };
-}
-
-interface DataBindingDetailField {
-  key: string;
-  label: string | null;
-  precision: number | null;
-}
-
-type DataColorOperator = "eq" | "ne" | "gt" | "gte" | "lt" | "lte" | "between";
-
-interface DataColorRule {
-  operator: DataColorOperator;
-  value: DataParameterValue;
-  max: number | null;
-  color: string;
-}
-
-interface DataBindingColor {
-  propertyKey: string;
-  rules: readonly DataColorRule[];
-}
-
-interface DataObjectBinding {
-  objectNodeId: string;
-  queryId: string;
-  parameterOverrides: Readonly<Record<string, DataParameterValue>>;
   deviceId: string;
-  enabled: boolean;
-  details: readonly DataBindingDetailField[];
-  color: DataBindingColor | null;
 }
 
 interface SceneDataSources {
   connections: Record<string, DataConnection>;
-  queries: Record<string, DataQuery>;
-  bindings: Record<string, DataObjectBinding>;
+  bindings: Record<string, NodeDeviceBinding>;
 }
 ```
 
 Validation 规则：
 
-- `dataSources.connections`、`queries`、`bindings` 必须都是 plain object map；空 map 合法。
-- 每个 connection 的 `id` 必须和 map key 一致且非空。
-- connection 名称非空，且在整个 connection 范围内大小写不敏感去重。
-- `baseUrl` 必须是绝对 HTTP/HTTPS 地址；拒绝 userinfo、query string、fragment，以及空白/控制字符。保存时去掉末尾 `/`。
-- `headers` 只保存非秘密公共头；header name 必须是 HTTP token，拒绝 `authorization`、`proxy-authorization`、`cookie`、`set-cookie`，以及当前 API key auth 使用的 `headerName`（大小写不敏感），header value 不允许 CR/LF 或控制字符。
-- `timeoutMs` 必须是正的 finite safe integer；默认 `10000`。UI 以秒显示和编辑，Snapshot 内统一毫秒。
-- bearer/api-key auth 的 `credentialRef` 必须非空；api-key 的 `headerName` 必须是合法的非保留 HTTP header name。凭证是否存在、是否可用属于宿主能力，不是 Snapshot 校验错误；缺失凭证仍可恢复、编辑和保存。
-- 每个 query 的 `id` 必须和 map key 一致，`connectionId` 必须指向现有 connection；query 名称在同一 connection 内大小写不敏感去重，跨 connection 可同名。
-- query `method` 只能是 `GET` 或 `POST`；`POST` 必须显式保存 `readOnly: true`，未确认只读的 POST 不能保存或执行。query `headers` 的保留头规则与连接公共头一致，保存时按大小写不敏感方式合并，query 头覆盖同名连接头；`Content-Type` 只在 POST 有 body 且未显式提供时补 `application/json`。更新连接认证时，若新的认证保留头与同一连接下既有 query 头冲突，command 以 `header-reserved` 失败并保持 Snapshot/history 原子不变。
-- query `path` 只能是相对于连接 `baseUrl` 的路径；参数名、类型、默认值、位置、路径编码、穿越防护和占位符完整性复用 `buildDataQueryRequest()` 的规则。参数位置为 `path`/`query`/`body`，`body` 仅允许 POST；同一参数不能既出现在路径占位符中又声明为其他位置。body 由显式 `body` 参数组成扁平 JSON 对象，`0`、`false` 与空字符串都会保留。
-- `successCondition` 可为 `null`；非空时 `path` 必须是非空且合法的字段路径，`equals` 必须是 JSON scalar，执行时按严格相等与 HTTP 成功状态共同判定。响应大小上限属于宿主能力（默认 1 MiB），不写入 Snapshot；非 2xx 响应先按 HTTP/认证状态分类再判定是否超限，以保留 401/403 暂停与 GET 可重试错误的退避语义。
-- `updatePolicy.refreshIntervalMs` 必须是至少 `1000` 的 safe integer，`maxAgeMs` 必须是正 safe integer；GET 轮询时 `maxAgeMs` 不得小于间隔。默认分别为 `5000` 与 `15000` 毫秒。JSON 中统一保存毫秒，React UI 以秒显示和编辑。`maxAgeMs` 同时约束接收年龄与可用源采样年龄。POST 查询忽略 `refreshIntervalMs`，只在首次预览、显式刷新或手动测试时执行，因此允许 `maxAgeMs` 小于该未使用间隔。
-- Snapshot 中的 query 必须已经规范化，并显式保存映射默认字段（例如 scale 的 `offset: 0`、单侧 range 的另一侧 `null`）与 `updatePolicy`。草稿可通过 `validateDataQueryDefinition()` 取得规范化结果后交给保存 command；恢复不会隐式补全缺失映射字段。JSON 对象字段顺序不影响校验。
-- 为兼容同一未发布 v9 数据源迭代中早于更新策略或请求配置的 Snapshot，恢复时缺失 `updatePolicy` 的已保存 query 会补入当前默认策略，缺失 `method`/`readOnly`/`headers`/`successCondition` 的 query 会补为 GET、只读、空头和 `null`，缺失参数 `location` 会按路径占位符与 GET 规则推断；`validateSceneSnapshot()` 仍要求显式规范化字段，后续保存会持久化补全后的值。
-- mapping 至少包含一个属性；属性键在 query 内唯一，来源路径只能是对象键/非负数组索引，禁止通配、递归、脚本和原型链访问。
-- 属性类型、可空性、单位、可选范围/枚举与转换共同校验：range 仅适用于数字属性的 min/max 约束；allowed 是非空、无重复且类型匹配属性类型的值列表。转换输出必须符合声明类型。数组模式每行一个设备；单对象模式的身份可来自字段、参数或固定值。重复设备 ID 使整次映射失败，单字段错误按属性隔离。
-- 时间格式支持带明确时区的 ISO 与 Unix 秒/毫秒；ISO 日历日期必须真实存在，Unix 换算后的毫秒值必须有限且在 JavaScript Date 可表示范围内（包含正负 `8_640_000_000_000_000` 毫秒边界）。源时间超前接收时间超过 30 秒视为无效。source quality 只由明确映射产生，HTTP 成功不推断 `good`。
-- 每个 binding 的 key 必须是现有 object node ID，目标只允许整 object node；imported target 必须显式改绑 owner，group/light/camera 拒绝绑定。`queryId` 必须指向现有 query。
-- binding 的 `deviceId` 保存时去空白且不能为空；`enabled` 必须是布尔值。`parameterOverrides` 只能包含 query 已定义的参数，并且值类型必须匹配；未覆盖的参数继续使用 query 默认值。
-- `details` 至少包含一个字段，字段 `key` 必须由该 query 的 mapping 映射且不能重复；数字字段的 `precision` 是 `0..6` 的整数或 `null`，`null` 表示使用默认 2 位小数；`label` 去空白后为空则显式保存为 `null`。
-- `color` 可为 `null`；启用时 `propertyKey` 必须是 query 映射的属性。boolean/string 只允许 `eq`/`ne`，number 只允许 `gt`/`gte`/`lt`/`lte`/`between`；规则值必须匹配属性类型，`between` 的两个有限数字边界都包含在内且下界不大于上界，其他运算符显式保存 `max: null`。`rules` 至少一条，按数组顺序求值、首条命中生效；颜色规范化为小写 `#rrggbb`。无值、错误、过期、bad/uncertain 或无规则命中时不应用数据颜色，恢复作者材质；unknown 质量仍可使用有效值。材质不支持状态颜色只产生运行态能力诊断，不阻止保存 binding。
-- Snapshot 中的 binding 必须已经规范化（显式 `label`/`precision`/`color`、不含未知字段），恢复不会补全。`validateDataObjectBindingInput()` 与保存 command 共用同一校验。为兼容同一未发布 v9 迭代中早于状态颜色的 Snapshot，恢复时缺失 `color` 的 binding 会补为 `null`；后续保存会持久化补全后的值。
-- 已保存 query 的编辑不能删除/重命名/改变类型 binding 引用的属性，也不能删除或改变 binding 覆盖参数的类型；这些 guard 让 durable 引用始终可解析。
+- `dataSources.connections` 与 `dataSources.bindings` 必须都是 plain object map；空 map 合法，且不得保留未知顶层字段（例如已退役的 `queries`）。
+- 每个 connection 的 `id` 必须和 map key 一致且非空；connection 名称非空，且在全部连接范围内大小写不敏感去重。
+- `baseUrl` 必须是绝对 HTTP/HTTPS 地址；拒绝 userinfo、query string、fragment 以及空白/控制字符。保存时去掉末尾 `/`。
+- `headers` 只保存非秘密公共头；header name 必须是合法 HTTP token，拒绝 `authorization`、`proxy-authorization`、`cookie`、`set-cookie`，以及当前 API key auth 使用的 `headerName`（大小写不敏感），header value 不允许 CR/LF 或控制字符。
+- `timeoutMs` 必须是正 finite safe integer（默认 `10000` 毫秒；UI 以秒展示与编辑）。
+- `bearer`/`api-key` auth 的 `credentialRef` 必须非空；`api-key` 的 `headerName` 必须是合法的非保留 HTTP header name。凭证是否存在、是否可用属于宿主能力，不是 Snapshot 校验错误；缺失凭证仍可恢复、编辑和保存。
+- `deviceEndpoints` 中每个标准端点（`deviceList`、`deviceRealtime`）校验方法（`GET` 或显式 `readOnly: true` 的 `POST`）、相对路径（拒绝绝对 URL、协议相对地址、路径穿越与 query/fragment）以及类型化参数（`path`/`query`/`body`/`auto`，其中 `body` 仅允许 `POST`）。`hasStandardDeviceEndpoints(connection)` 用于判断该数据源是否已配齐双标准接口。
+- 每个 binding 的 map key 必须与 `binding.nodeId` 一致，仅包含 `{ nodeId, connectionId, deviceId }` 三个规范字段，不含任何运行态元数据或未知字段。
+- 绑定目标节点仅允许 GLB 顶层对象（`kind === "object"`）与 GLB 内部子节点（`kind === "imported"`）；拒绝不存在的节点以及 `group`、`light`、`camera`、`data-display`。
+- 每个模型节点最多拥有一条 **设备绑定**；允许将同一数据源的同一 `deviceId` 绑定到多个模型节点（表达多部位共属一台设备或安全复制已绑定节点）。`deviceId` 保存时去空白且不得为空或含控制字符。
+- 严格 `validateSceneSnapshot()` 校验每条绑定的 `connectionId` 指向现有数据源且目标为合法模型节点；通过 `.ek3d` 导入（`allowDanglingDataReferences: true`）时，指向缺失数据源或失效目标的绑定会降级为非致命 `project-data-config-invalid` 告警打开，指向未配齐双标准接口的数据源或未解析 GLB 内部子节点（`remap.status === "unresolved"`）的绑定会在配置诊断中报告非致命问题供修复。
 
-连接变更通过 `create-data-connection`、`update-data-connection`、`duplicate-data-connection`、`delete-data-connection` command 进入 command/history；一次保存对应一次可撤销编辑。失败会保持 Snapshot/history 原子不变。复制连接生成新 ID 和唯一名称，不复制 query。存在 query/binding 引用时拒绝删除 connection；引用统计由 `countDataConnectionReferences` 提供。
+命令、生命周期与运行态边界：
 
-对象绑定通过 `set-data-object-binding`、`delete-data-object-binding` command 进入 command/history；一次保存或解除对应一次可撤销编辑。删除 object node 会同步移除其 binding。binding 的运行态数据（原始响应、解析值、有效参数、预览开关、共享上下文、刷新阶段、时间、新鲜度、历史值和问题）不属于 Snapshot，由 `editor.getDataService()` 单独暴露。`editor.getDataColorService()` 单独暴露规则求值后的应用颜色、材质能力诊断和草稿试用；颜色覆盖使用投影拥有的 `MeshStandardMaterial` 克隆，停止、失败、过期、停用、解除、试用结束、重投影与销毁都恢复最新作者材质并释放克隆，不 dispose loader 纹理或其他对象材质。预览开启时，相同 query、有效参数、连接/查询配置与宿主认证 revision 的多个 binding 共用一个上下文，GET 每周期只发一次请求，POST 只在首次预览或显式刷新时执行；对象和设备身份不参与列表查询共享键。执行器替换、认证 revision 变化、配置变化、停止与 dispose 会使旧 generation 失效，晚到响应不会提交。
-
-查询变更通过 `create-data-query`、`update-data-query`、`duplicate-data-query`、`delete-data-query` command 进入 command/history。查询配置、映射与更新策略在同一 command 中保存，只增加一次编辑历史；复制查询生成新 ID 和同一 connection 内的唯一名称；存在 binding 引用时拒绝删除查询。`buildDataQueryList()` 与 `countDataQueryReferences()` 提供列表和引用统计。
-
-Host credential descriptors（`ref`、`label`、`available`）通过 `createEditor({ credentials })` 注入，只存在运行态；它们不会写入 Snapshot、项目包或 clipboard。Snapshot 与 clipboard 只在连接上保留 `credentialRef` 字符串引用，不包含凭证内容。React 数据工作区的连接列表由 `buildDataSourcesWorkspaceModel` 从 Snapshot 与 host credentials 派生。
-
-已保存的查询配置、映射与更新策略属于 durable `DataQuery`，通过 command 写入 Snapshot，并随项目包和 `.ek3d` 保存。未保存的请求/映射草稿、示例 JSON、请求结果、临时参数覆盖、原始响应及其 JSON、耗时、取消状态和 generation 只属于 editor session，不进入 Snapshot、项目包、`.ek3d` 或 clipboard。`buildDataQueryRequest()` 只接受相对于连接 `baseUrl` 的路径，拒绝绝对地址、协议相对地址、编码穿越和带 query/fragment 的路径（旧的 `buildDataGetRequest()` 继续作为 GET 兼容入口）；参数定义区分 `string`、finite `number` 和 `boolean`，默认值与临时覆盖分别解析，未提供、`""`、`0`、`false` 不会互相替代。宿主通过 `createEditor({ executor })` 注入请求执行器，收到 `method`、只读确认、最终 URL、合并后的非秘密 headers、typed JSON body、认证描述、`credentialRef`、`timeoutMs`、响应上限和 `AbortSignal`，返回状态、允许的响应头、content type 与文本 body。没有 executor 时返回结构化运行态问题，不会回退到浏览器 `fetch`。`mapDataQueryBody()` 从映射配置和内存中的响应 body 产生带 `connectionId`、`queryId`、`entityId`、属性值、`observedAt`、`receivedAt` 与 `sourceQuality` 的标准样本；这些样本不写入 Snapshot。
+- **数据源管理命令**：`create-data-connection`、`update-data-connection`、`duplicate-data-connection`、`delete-data-connection` 进入 command/history；标准端点保存通过 `buildSaveDataDeviceEndpointCommand()` 生成 `update-data-connection`。删除正在被任意 **设备绑定** 或 **数据展示卡片** 引用的数据源会被拒绝，引用统计由 `countDataConnectionReferences()` 与 `buildDataConnectionReferenceModel()` 提供。
+- **设备绑定命令**：`set-node-device-binding` 与 `delete-node-device-binding`（由 `buildSaveNodeDeviceBindingCommand()` / `buildDeleteNodeDeviceBindingCommand()` 生成）各自对应一次可撤销、可重做的原子历史记录。删除模型节点时自动级联清理该节点及其被删内部子节点上的绑定，撤销删除时完整恢复；GLB 资产替换导致已绑定的内部子节点进入 `unresolved` 状态时保留原绑定并产出诊断问题。
+- **宿主查询与统一实时数据 API**：core 导出 `getNodeDeviceBinding()`、`listNodeDeviceBindings()`、`findBoundNodeIdsByDevice()` 供宿主查询或反查绑定节点；`editor.getDataService()` 统一管理按数据源去重和缓存的标准 `deviceRealtime` 调度（`GET` 默认 5 秒轮询、`POST` 按需执行与手动刷新、最多 4 个并发通道、401/403 认证暂停与指数退避重试），对外提供 `getDeviceRealtimeState()`、`subscribeDeviceRealtime()`、`refreshDeviceRealtime()`、`getDeviceRealtime()`、`subscribeDeviceRealtimeDevice()`、`getNodeDeviceRealtime()`、`subscribeNodeDeviceRealtime()`，同时服务 **数据展示卡片**、**节点动效** 与宿主业务扩展。
+- **Host capabilities**：凭证描述（`ref`、`label`、`available`）、`DataRequestExecutor`、`authRevision` 与 `maxResponseBytes`（默认 1 MiB）均通过 `createEditor()` 或 `editor.getDataService().setHostCapabilities()` 注入运行态，永不写入 Snapshot、`.ek3d`、command history 或 clipboard。未保存的端点测试草稿、临时参数覆盖、原始响应、解析结果、耗时、取消状态与 generation 全部仅存在于会话运行态。
 
 ## Command 与 Snapshot 的关系
 
@@ -691,15 +588,22 @@ Host credential descriptors（`ref`、`label`、`available`）通过 `createEdit
 type Command =
   | BatchCommand
   | ImportGlbCommand
+  | ReimportGlbCommand
   | RegisterAssetCommand
   | SelectNodeCommand
   | SelectNodesCommand
   | CreateGroupCommand
+  | CreateDataDisplayCommand
+  | SetDataDisplayAnchorCommand
+  | UpdateDataDisplayStyleCommand
   | DeleteNodesCommand
   | GroupNodesCommand
   | UngroupNodesCommand
   | ReparentNodeCommand
   | SetNodeTransformCommand
+  | SetNodeMotionCommand
+  | SetNodeMotionsCommand
+  | SetTimelinesCommand
   | CreateImportedGlbTargetsCommand
   | SelectObjectCommand
   | SelectObjectsCommand
@@ -715,10 +619,16 @@ type Command =
   | AddLightCommand
   | UpdateLightCommand
   | RemoveLightCommand
+  | CreateCameraViewCommand
+  | UpdateCameraViewCommand
+  | DeleteCameraViewCommand
+  | SetDefaultCameraViewCommand
   | CreateDataConnectionCommand
   | UpdateDataConnectionCommand
   | DuplicateDataConnectionCommand
-  | DeleteDataConnectionCommand;
+  | DeleteDataConnectionCommand
+  | SetNodeDeviceBindingCommand
+  | DeleteNodeDeviceBindingCommand;
 ```
 
 不要从 React/Vue UI 直接改 Snapshot object。正确方式是：
@@ -731,31 +641,31 @@ editor.dispatch({
 });
 ```
 
-旧 object-only host code 可继续使用 `select-object`、`select-objects`、`set-transform` 等兼容命令；这些命令会解析 object payload ID 到对应 object node。Imported node 使用 node-native 命令：`select-node`、`set-node-transform`、`delete-nodes` 和 `reparent-node`。
+旧 object-only host code 可继续使用 `select-object`、`select-objects`、`set-transform` 等兼容命令；这些命令会解析 object payload ID 到对应 object node。Imported node 使用 node-native 命令：`select-node`、`set-node-transform`、`delete-nodes`、`reparent-node`、`set-node-device-binding` 和 `delete-node-device-binding`。
 
 ## Clipboard Payload
 
 Clipboard payload 是 transient JSON editor data，不属于 durable Snapshot：
 
 - v1 object clipboard：`kind: "ek-aiot-3d-editor-objects"`，保留旧 object-only copy/paste 行为。
-- v2 node clipboard：`kind: "ek-aiot-3d-editor-nodes"`，可携带 group/object/light node 子树、相关 object/light payload、material assignment、asset IDs。
-- v2 object clipboard / v3 node clipboard：在对应旧版本字段外增加可选 `dataSources`，只包含对象绑定以及绑定引用的已保存查询/连接配置。粘贴到同一或另一 editor 时，相同 ID 且定义相同的连接/查询直接复用；冲突 ID 生成新 ID 和连接作用域内唯一名称，并重写查询的连接引用与绑定的对象 NodeId，不覆盖目标 editor 的现有配置。
+- v2 node clipboard：`kind: "ek-aiot-3d-editor-nodes"`，可携带 group/object/light/imported node 子树、相关 object/light payload、material assignment、asset IDs。
+- 携带 `dataSources` 的剪贴板载荷（`{ connections, bindings }`）：包含被复制节点（含 GLB 顶层对象及其内部子节点）的 **设备绑定** 与所引用的 **数据源**（含标准 `deviceEndpoints` 与 `credentialRef`，不含凭据秘密）。粘贴到同一或另一 editor 时，同 ID 且结构一致（含 `deviceEndpoints`）的数据源直接复用；同 ID 但结构冲突时生成新 ID 与唯一名称并重写绑定引用，不覆盖目标 editor 已有配置；同时将全部顶层对象与内部子节点的绑定键重映射到粘贴后的新 `NodeId`。
 
-所有 payload 都必须 JSON-compatible，不包含 browser/system clipboard 状态、`File`、`Blob`、object URL、Three.js runtime object、resolver 输出或 `.ek3d` asset payload bytes。`dataSources` 只保留 durable 配置和连接上的 `credentialRef` 字符串引用，不包含凭证内容、请求草稿、示例 JSON、响应、测试值、executor 或运行态对象。`.ek3d` 项目包仍只保存 `scene.json` Snapshot 和 `assets/*` payload；clipboard payload 不会写入项目包。
+所有 payload 都必须 JSON-compatible，不包含 browser/system clipboard 状态、`File`、`Blob`、object URL、Three.js runtime object、resolver 输出或 `.ek3d` asset payload bytes。`dataSources` 只保留 durable 配置和连接上的 `credentialRef` 字符串引用，不包含凭证内容、请求草稿、响应、测试值、executor 或运行态对象。`.ek3d` 项目包仍只保存 `scene.json` Snapshot 和 `assets/*` payload；clipboard payload 不会写入项目包。
 
 ## 序列化与恢复
 
 - `editor.serialize()` 返回 `SerializedSceneSnapshot`。
 - `editor.restore(snapshot)` 校验并恢复 Snapshot。
 - `createEditor({ snapshot })` 可直接用已有 Snapshot 初始化。
-- `migrateSerializedSnapshot()` 可迁移 legacy snapshot。
+- `migrateSerializedSnapshot()` 可迁移 legacy snapshot（v1–v10 → v11）。
 - `validateSceneSnapshot()` 和 `validateSerializedSceneSnapshot()` 用于 schema 校验。
 
 ## 示例 Snapshot 片段
 
 ```json
 {
-  "version": 9,
+  "version": 11,
   "scene": {
     "id": "scene",
     "name": "Untitled scene"
@@ -811,7 +721,6 @@ Clipboard payload 是 transient JSON editor data，不属于 durable Snapshot：
   },
   "dataSources": {
     "connections": {},
-    "queries": {},
     "bindings": {}
   }
 }

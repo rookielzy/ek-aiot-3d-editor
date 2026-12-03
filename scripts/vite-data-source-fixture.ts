@@ -139,18 +139,6 @@ export function dataSourceHttpFixturePlugin(): Plugin {
             response.end(JSON.stringify({ source: "same-origin-fixture", requestCount, code: 7, items: [] }));
             return;
           }
-          if (request.method === "GET" && url.pathname === "/__fixtures__/http-data-source/devices") {
-            response.statusCode = 200;
-            response.end(JSON.stringify({
-              source: "same-origin-fixture",
-              requestCount,
-              items: [
-                { deviceCode: "pump-1", name: "Pump 1", reading: requestCount },
-                { deviceCode: "pump-2", name: "Pump 2", reading: requestCount }
-              ]
-            }));
-            return;
-          }
           if (request.method === "GET") {
             response.statusCode = 200;
             response.end(JSON.stringify({

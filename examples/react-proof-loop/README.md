@@ -34,18 +34,21 @@ third-party asset host at runtime.
 ## Data source request fixture
 
 The dev server exposes a same-origin JSON fixture at
-`/__fixtures__/http-data-source/*`; it echoes the path, query, and an
-`X-Fixture-Probe` header from the request. The demo host already provides a
-browser fetch executor. To verify a real manual GET:
+`/__fixtures__/http-data-source/*`, including standard device endpoints
+`/standard-device-list` and `/standard-device-realtime`. The demo host already
+provides a browser fetch executor. To verify the standard dual-endpoint flow:
 
 1. Open **Data**, create a connection with service URL
    `http://localhost:5173/__fixtures__/http-data-source` (use the actual dev
-   origin), and add the public header `X-Fixture-Probe: demo`.
-2. Save, choose **Test request**, enter `/pumps/{areaId}`, add a string
-   `areaId` parameter with default `A`, and run.
-3. The response echoes the received path/query/header. Raw responses, test
-   overrides, and diagnostics stay in the browser session and are never written
-   into the scene snapshot or exported project.
+   origin), and optionally add a non-secret header such as
+   `X-Fixture-Probe: demo`.
+2. Save, configure **Device list** with `GET /standard-device-list` and
+   **Device realtime data** with `GET /standard-device-realtime`, and run each
+   endpoint test to confirm the validated record count.
+3. Select a GLB object or internal child node, open **Device data** in the
+   Object inspector, pick the connection, and select a device to bind it. Raw
+   responses, device names, test overrides, and diagnostics stay in the browser
+   session and are never written into the scene snapshot or exported project.
 
 The fixture is dev-only, same-origin, and never contacts an external service.
 

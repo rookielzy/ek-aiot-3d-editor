@@ -369,7 +369,7 @@ const editor = core.createEditor();
 if (!core.validateSceneSnapshot(editor.getSnapshot()).ok) throw new Error("core runtime smoke check failed");
 editor.dispose();
 
-// Cross-framework delivery: a data-bound project authored through the published
+// Cross-framework delivery: a v11 data-bound project authored through the published
 // package API must restore in a second editor (the other framework's host) with
 // identical durable configuration, and must not carry runtime state.
 const source = core.createEditor({ credentials: [{ ref: "token", label: "Token", available: true }] });
@@ -381,46 +381,23 @@ const connection = source.dispatch({
     baseUrl: "https://api.example.test",
     auth: { kind: "bearer", credentialRef: "token" },
     headers: {},
-    timeoutMs: 10000
+    timeoutMs: 10000,
+    deviceEndpoints: {
+      deviceList: { method: "GET", readOnly: true, path: "/api/devices", parameters: [] },
+      deviceRealtime: { method: "GET", readOnly: true, path: "/api/devices/realtime", parameters: [] }
+    }
   }
 });
 if (!connection.ok) throw new Error(\`create-data-connection failed: \${connection.error}\`);
 const imported = source.dispatch({ type: "import-glb", objectId: "pump", name: "Pump", asset: { id: "pump-model" } });
 if (!imported.ok) throw new Error(\`import-glb failed: \${imported.error}\`);
 source.registerAsset({ id: "pump-model", kind: "glb", label: "pump.glb", source: new Uint8Array([103, 108, 84, 70]) });
-const query = core.buildSaveDataQueryCommand(source.getSnapshot(), {
-  id: "status",
+const binding = core.buildSaveNodeDeviceBindingCommand(source.getSnapshot(), {
+  nodeId: "pump",
   connectionId: "api",
-  name: "Status",
-  path: "/devices",
-  parameters: [],
-  mapping: {
-    mode: "array",
-    root: [{ kind: "key", key: "items" }],
-    identity: { kind: "path", path: [{ kind: "key", key: "deviceCode" }], valueType: "string" },
-    displayName: null,
-    properties: [{
-      key: "temperature",
-      label: "Temperature",
-      type: "number",
-      source: [{ kind: "key", key: "tempRaw" }],
-      transform: { kind: "raw" }
-    }],
-    observedAt: null,
-    sourceQuality: null
-  },
-  updatePolicy: { refreshIntervalMs: 60000, maxAgeMs: 120000 }
+  deviceId: "pump-1"
 });
-if (!query.ok) throw new Error(\`buildSaveDataQueryCommand failed: \${JSON.stringify(query.problems)}\`);
-if (!source.dispatch(query.command).ok) throw new Error("save query failed");
-const binding = core.buildSaveDataObjectBindingCommand(source.getSnapshot(), {
-  objectNodeId: "pump",
-  queryId: "status",
-  deviceId: "pump-1",
-  enabled: true,
-  details: [{ key: "temperature" }]
-});
-if (!binding.ok) throw new Error(\`buildSaveDataObjectBindingCommand failed: \${JSON.stringify(binding.problems)}\`);
+if (!binding.ok) throw new Error(\`buildSaveNodeDeviceBindingCommand failed: \${JSON.stringify(binding.problems)}\`);
 if (!source.dispatch(binding.command).ok) throw new Error("save binding failed");
 const authoredState = source.getSnapshot().dataSources;
 const packageBytes = source.exportProject().packageBytes;
@@ -433,11 +410,14 @@ if (!restored.ok) throw new Error(\`importProject failed: \${JSON.stringify(rest
 if (JSON.stringify(receiver.getSnapshot().dataSources) !== JSON.stringify(authoredState)) {
   throw new Error("restored data sources differ from the authored project");
 }
+if (core.getNodeDeviceBinding(receiver.getSnapshot(), "pump")?.deviceId !== "pump-1") {
+  throw new Error("getNodeDeviceBinding did not return restored v11 binding");
+}
 if (restored.outcome.kind !== "reconnect" || restored.outcome.missingCredentialCount !== 1) {
   throw new Error(\`expected a reconnect outcome, got \${JSON.stringify(restored.outcome)}\`);
 }
-if (receiver.getDataService().getObjectDataState().preview.enabled) {
-  throw new Error("restoring a project must not start preview traffic");
+if (receiver.getDataService().getDeviceRealtimeState("api").phase !== "idle") {
+  throw new Error("restoring a project must not start deviceRealtime traffic");
 }
 receiver.dispose();
 
