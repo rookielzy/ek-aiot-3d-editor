@@ -2,9 +2,7 @@ import { useEffect, useId, useMemo, useRef, useState, type CSSProperties, type R
 import { buildWorkbenchModel, resolveEditorShortcut, type EditorAction, type Problem, type AssetResolverBridge, type EditorRuntime, type EditorRuntimeOptions } from "@ek-aiot/3d-editor-core";
 import { useWorkbench, type ResolvedWorkbenchContext, type UseWorkbenchOptions } from "../hooks/use-workbench";
 import { EditorViewport } from "./EditorViewport";
-import { DataDetailCard } from "./DataDetailCard";
 import { useDataDisplayRealtime } from "../hooks/use-data-display-realtime";
-import { DataPreviewControls } from "./DataPreviewControls";
 import { InspectorView } from "./InspectorView";
 import { TimelinePanel } from "./TimelinePanel";
 import { WorkbenchLeftPanel, type WorkbenchPanelView } from "./WorkbenchLeftPanel";
@@ -110,7 +108,6 @@ export function EditorWorkbench({
     projectProblems,
     assetPayloads: session.assets.payloads,
     dataCredentials: session.editor.getDataCredentials?.() ?? [],
-    dataState: session.dataState,
     history: session.historyState,
     snap: session.snap,
     viewportHelpers: session.viewportHelperState,
@@ -127,8 +124,6 @@ export function EditorWorkbench({
   const [activeView, setActiveView] = useState<WorkbenchPanelView>("scene");
   const [leftCollapsed, setLeftCollapsed] = useState(false);
   const [rightCollapsed, setRightCollapsed] = useState(false);
-  const [dataLocate, setDataLocate] = useState<{ connectionId: string; queryId: string } | null>(null);
-  const [dataDetailFocus, setDataDetailFocus] = useState<{ nodeId: string; propertyKey?: string } | null>(null);
   const [panelFocus, setPanelFocus] = useState<PanelLocateRequest | null>(null);
   const [objectOperationNotice, setObjectOperationNotice] = useState<string | null>(null);
   const panels = useWorkbenchPanelWidths(rootRef);
@@ -272,34 +267,15 @@ export function EditorWorkbench({
       setPanelFocus({ kind: "asset", assetId: request.assetId });
       return;
     }
-    if (request.kind === "node") {
-      session.dispatch({
-        type: "select-nodes",
-        mode: "replace",
-        nodeIds: [request.nodeId],
-        primaryNodeId: request.nodeId
-      });
-      setDataDetailFocus(null);
-      setActiveView("scene");
-      setLeftCollapsed(false);
-      setPanelFocus({ kind: "node", nodeId: request.nodeId });
-      return;
-    }
-    if (request.kind === "data-query") {
-      setActiveView("data");
-      setLeftCollapsed(false);
-      setDataLocate({ connectionId: request.connectionId, queryId: request.queryId });
-      return;
-    }
     session.dispatch({
       type: "select-nodes",
       mode: "replace",
       nodeIds: [request.nodeId],
       primaryNodeId: request.nodeId
     });
-    setDataDetailFocus(request.kind === "data-field"
-      ? { nodeId: request.nodeId, propertyKey: request.propertyKey }
-      : { nodeId: request.nodeId });
+    setActiveView("scene");
+    setLeftCollapsed(false);
+    setPanelFocus({ kind: "node", nodeId: request.nodeId });
   }
 
   return (
@@ -385,7 +361,6 @@ export function EditorWorkbench({
             onToggleMarqueeSelection={() => setMarqueeSelectionEnabled((enabled) => !enabled)}
           />
         ) : null}
-        {!presentationMode ? <DataPreviewControls context={workbench} /> : null}
         {!presentationMode && objectOperationNotice ? (
           <div className="ek-workbench__object-operation-notice" role="status">
             <span>{objectOperationNotice}</span>
@@ -395,14 +370,6 @@ export function EditorWorkbench({
               onClick={() => setObjectOperationNotice(null)}
             >{t("reactWorkbench.nodeOperation.dismiss")}</button>
           </div>
-        ) : null}
-        {!presentationMode ? (
-          <DataDetailCard
-            context={workbench}
-            locate={dataDetailFocus?.nodeId === workbench.selection.nodeId
-              ? dataDetailFocus
-              : null}
-          />
         ) : null}
       </section>
       {!presentationMode && timelineOpen ? (
@@ -419,14 +386,6 @@ export function EditorWorkbench({
             <WorkbenchLeftPanel
               context={workbench}
               activeView={activeView}
-              dataLocate={dataLocate}
-              onDataLocateHandled={() => setDataLocate(null)}
-              onLocateObject={(nodeId) => {
-                setDataDetailFocus(null);
-                setActiveView("scene");
-                setLeftCollapsed(false);
-                setPanelFocus({ kind: "node", nodeId });
-              }}
               focus={panelFocus}
               onFocusHandled={() => setPanelFocus(null)}
             />
@@ -461,6 +420,10 @@ export function EditorWorkbench({
               i18n={workbench.i18n}
               onReplaceAsset={(assetId, file) => {
                 void workbench.replaceAsset({ assetId, source: file, label: file.name, mimeType: file.type });
+              }}
+              onOpenDataSources={() => {
+                setActiveView("data");
+                setLeftCollapsed(false);
               }}
               className={inspectorClassName}
             />

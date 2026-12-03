@@ -8,9 +8,6 @@ import type { PanelLocateRequest } from "./problem-locate";
 export interface WorkbenchLeftPanelProps {
   context: ResolvedWorkbenchContext;
   activeView: WorkbenchPanelView;
-  dataLocate?: { connectionId: string; queryId: string } | null;
-  onDataLocateHandled?(): void;
-  onLocateObject?(nodeId: string): void;
   /** A problem's target that one of these regions can reveal and focus. */
   focus?: PanelLocateRequest | null;
   onFocusHandled?(): void;
@@ -21,9 +18,6 @@ export type WorkbenchPanelView = "scene" | "assets" | "data" | "project";
 export function WorkbenchLeftPanel({
   context,
   activeView,
-  dataLocate,
-  onDataLocateHandled,
-  onLocateObject,
   focus,
   onFocusHandled
 }: WorkbenchLeftPanelProps) {
@@ -69,7 +63,7 @@ export function WorkbenchLeftPanel({
         aria-label={t("dataSources.panel.label")}
         hidden={activeView !== "data"}
       >
-        <DataSourcesPanel context={context} locate={dataLocate} onLocateHandled={onDataLocateHandled} onLocateObject={onLocateObject} />
+        <DataSourcesPanel context={context} />
       </section>
 
       <section

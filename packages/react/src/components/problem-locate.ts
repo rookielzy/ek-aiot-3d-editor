@@ -6,19 +6,16 @@ import type { ProblemTarget, WorkbenchHierarchyRow, WorkbenchModel, WorkbenchPro
  * home here reports no request at all instead of offering a press that goes nowhere.
  */
 export type ProblemLocateRequest =
-  | { kind: "data-query"; connectionId: string; queryId: string }
-  | { kind: "data-object"; nodeId: string; queryId: string }
-  | { kind: "data-field"; nodeId: string; queryId: string; propertyKey: string }
   | { kind: "node"; nodeId: string }
   | { kind: "asset"; assetId: string };
 
 /** The requests a left-panel region can carry out itself, once the shell has brought it forward. */
-export type PanelLocateRequest = Extract<ProblemLocateRequest, { kind: "node" | "asset" }>;
+export type PanelLocateRequest = ProblemLocateRequest;
 
 /**
  * Where the user has to go to act on a problem.
  *
- * Data targets name their own region. Everything else resolves against what the model reports:
+ * Data targets name their own node. Everything else resolves against what the model reports:
  * a recoverable asset problem lands in the asset workspace, because that is where the missing file
  * is supplied, even when a scene object is what references the asset; the remaining problems land
  * on the deepest scene row that reported them.
@@ -27,7 +24,7 @@ export function locateProblemRequest(
   problem: WorkbenchProblemItem,
   model: WorkbenchModel
 ): ProblemLocateRequest | null {
-  const dataRequest = dataRequestFor(problem.target);
+  const dataRequest = dataRequestFor(problem.target, model);
   if (dataRequest) return dataRequest;
 
   const assetId = problem.assetId ?? assetIdOf(problem.target);
@@ -42,18 +39,14 @@ export function locateProblemRequest(
   return assetId !== null && assetListed ? { kind: "asset", assetId } : null;
 }
 
-/** Data targets name the panel they live in, so they need no lookup. */
-function dataRequestFor(target: ProblemTarget): ProblemLocateRequest | null {
-  switch (target.kind) {
-    case "data-query":
-      return { kind: "data-query", connectionId: target.connectionId, queryId: target.queryId };
-    case "data-object":
-      return { kind: "data-object", nodeId: target.nodeId, queryId: target.queryId };
-    case "data-field":
-      return { kind: "data-field", nodeId: target.nodeId, queryId: target.queryId, propertyKey: target.propertyKey };
-    default:
-      return null;
+/** Data binding targets locate their model node when it is present in the hierarchy. */
+function dataRequestFor(target: ProblemTarget, model: WorkbenchModel): ProblemLocateRequest | null {
+  if (target.kind === "data-object") {
+    return model.hierarchy.rows.some((row) => row.id === target.nodeId)
+      ? { kind: "node", nodeId: target.nodeId }
+      : null;
   }
+  return null;
 }
 
 /** The asset a target names itself, for the targets that carry one. */
