@@ -170,8 +170,8 @@
         </dl>
         <ul v-if="model.problems.totalCount > 0" class="ek-workbench__problem-list" :aria-label="t('reactWorkbench.leftPanel.project.problems.label')">
           <li
-            v-for="problem in model.problems.items.slice(0, 4)"
-            :key="problem.id"
+            v-for="(problem, index) in model.problems.items.slice(0, 4)"
+            :key="`${problem.id}:${index}`"
             :data-severity="problem.severity"
           >
             <span>{{ problem.titleDescriptor ? t(problem.titleDescriptor) : problem.title }}</span>

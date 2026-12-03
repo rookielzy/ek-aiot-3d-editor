@@ -96,8 +96,8 @@ export function WorkbenchProblemsDrawer({
       </header>
       {totalCount === 0 ? <p className="ek-workbench__empty">{t("reactWorkbench.problems.empty")}</p> : null}
       <ul className="ek-workbench__problem-list">
-        {problems.map((problem) => {
-          const titleId = `${id}-${problem.id}-title`;
+        {problems.map((problem, index) => {
+          const titleId = `${id}-${problem.id}-${index}-title`;
           const locate = locateProblemRequest(problem, context.model);
           const targetValues = Object.entries(problem.target)
             .filter(([key]) => key !== "kind")
@@ -106,7 +106,7 @@ export function WorkbenchProblemsDrawer({
           const detail = problem.detailDescriptor ? t(problem.detailDescriptor) : problem.detail;
           const running = problem.assetId ? progress[problem.assetId] : undefined;
           return (
-            <li key={`${problem.id}:${problem.assetId ?? ""}:${problem.objectId ?? ""}`} data-severity={problem.severity} data-source={problem.source}>
+            <li key={`${problem.id}:${problem.assetId ?? ""}:${problem.objectId ?? ""}:${index}`} data-severity={problem.severity} data-source={problem.source}>
               <div className="ek-workbench__problem-head">
                 <strong id={titleId}>{problem.titleDescriptor ? t(problem.titleDescriptor) : problem.title}</strong>
                 <small>

@@ -99,8 +99,8 @@ export function WorkbenchLeftPanel({
         </dl>
         {model.problems.totalCount > 0 ? (
           <ul className="ek-workbench__problem-list" aria-label={t("reactWorkbench.leftPanel.project.problems.label")}>
-            {model.problems.items.slice(0, 4).map((problem) => (
-              <li key={problem.id} data-severity={problem.severity}>
+            {model.problems.items.slice(0, 4).map((problem, index) => (
+              <li key={`${problem.id}:${index}`} data-severity={problem.severity}>
                 <span>{problem.titleDescriptor ? t(problem.titleDescriptor) : problem.title}</span>
                 <small>
                   {problem.severity}

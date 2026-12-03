@@ -16,8 +16,8 @@
     <p v-if="context.model.problems.totalCount === 0">{{ t("reactWorkbench.problems.empty") }}</p>
     <ul class="ek-workbench__problem-list">
       <li
-      v-for="problem in problems"
-        :key="`${problem.id}:${problem.assetId ?? ''}:${problem.objectId ?? ''}`"
+        v-for="(problem, index) in problems"
+        :key="`${problem.id}:${problem.assetId ?? ''}:${problem.objectId ?? ''}:${index}`"
         :data-severity="problem.severity"
       >
         <div class="ek-workbench__problem-head">
