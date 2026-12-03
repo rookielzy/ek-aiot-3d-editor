@@ -1,10 +1,9 @@
 import { useEffect, useState, useSyncExternalStore } from "react";
-import {
-  DEFAULT_DATA_QUERY_REFRESH_INTERVAL_MS,
-  type DataConnection,
-  type DataDeviceEndpointKind,
-  type DataDeviceReadResult,
-  type EditorDataService
+import type {
+  DataConnection,
+  DataDeviceEndpointKind,
+  DataDeviceReadResult,
+  EditorDataService
 } from "@ek-aiot/3d-editor-core";
 
 const unavailable = { ok: false, message: "The editor does not provide device requests." } as const;
@@ -28,20 +27,14 @@ export function useDeviceEndpoint<Kind extends DataDeviceEndpointKind>(
   useEffect(() => {
     if (!connectionId || !method || !service?.readDeviceEndpoint) return;
     const controller = new AbortController();
-    let timer: ReturnType<typeof setTimeout> | undefined;
     const readEndpoint = service.readDeviceEndpoint.bind(service);
-    const read = async () => {
+    void (async () => {
       const result = await readEndpoint(connectionId, kind, controller.signal);
       if (controller.signal.aborted) return;
       setState({ key, service, result });
-      if (kind === "deviceRealtime" && method === "GET") {
-        timer = setTimeout(() => { void read(); }, DEFAULT_DATA_QUERY_REFRESH_INTERVAL_MS);
-      }
-    };
-    void read();
+    })();
     return () => {
       controller.abort();
-      clearTimeout(timer);
     };
   }, [service, connectionId, method, kind, key]);
   if (!connectionId) return undefined;

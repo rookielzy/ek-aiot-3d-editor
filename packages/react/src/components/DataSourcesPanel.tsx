@@ -671,6 +671,11 @@ function ConnectionRow({
   onDeleteQuery(query: DataQueryListItem): void;
 }) {
   const t = i18n.t;
+  const referencedReason = connection.queryCount > 0 && connection.dataDisplayCount > 0
+    ? t("dataSources.delete.referencedByQueriesAndDataDisplaysReason")
+    : connection.dataDisplayCount > 0
+      ? t("dataSources.delete.referencedByDataDisplaysReason")
+      : t("dataSources.delete.referencedReason");
   const credentialText = connection.authKind === "none"
     ? null
     : connection.credentialLabel
@@ -699,6 +704,9 @@ function ConnectionRow({
         <span>{connection.referenced ? t("dataSources.list.referenced") : t("dataSources.list.unreferenced")}</span>
       </div>
       <small className="ek-workbench__connection-usage">{t("dataSources.list.queries", { count: connection.queryCount })} · {boundObjectLabel(t, connection.bindingCount)}</small>
+      {connection.dataDisplayCount > 0 ? (
+        <small className="ek-workbench__connection-usage">{dataDisplayLabel(t, connection.dataDisplayCount)}</small>
+      ) : null}
       {boundObjectNames.length > 0 ? (
         <small className="ek-workbench__connection-usage">
           {t("dataSources.list.appliedTo", { names: boundObjectNames.join(", ") })}
@@ -711,12 +719,12 @@ function ConnectionRow({
         <button
           type="button"
           aria-label={t("dataSources.actions.deleteAria", { name: connection.name })}
-          title={connection.referenced ? t("dataSources.delete.referencedReason") : undefined}
+          title={connection.referenced ? referencedReason : undefined}
           disabled={connection.referenced}
           onClick={onDelete}
         >{t("dataSources.actions.delete")}</button>
       </div>
-      {connection.referenced ? <small>{t("dataSources.delete.referencedReason")}</small> : null}
+      {connection.referenced ? <small>{referencedReason}</small> : null}
       <div className="ek-workbench__connection-actions">
         {DATA_DEVICE_ENDPOINT_KINDS.map((kind) => (
           <button
@@ -1082,4 +1090,10 @@ function boundObjectLabel(t: WorkbenchI18n["t"], count: number): string {
   return t(count === 1
     ? "dataSources.list.boundObjects.one"
     : "dataSources.list.boundObjects.other", { count });
+}
+
+function dataDisplayLabel(t: WorkbenchI18n["t"], count: number): string {
+  return t(count === 1
+    ? "dataSources.list.dataDisplays.one"
+    : "dataSources.list.dataDisplays.other", { count });
 }

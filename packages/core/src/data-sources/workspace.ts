@@ -32,6 +32,7 @@ export interface DataConnectionListItem {
   headerCount: number;
   queryCount: number;
   bindingCount: number;
+  dataDisplayCount: number;
   referenced: boolean;
   missingCredential: boolean;
   queries: DataQueryListItem[];
@@ -54,13 +55,13 @@ export interface FilterDataConnectionsOptions {
 }
 
 export function buildDataSourcesWorkspaceModel(
-  snapshot: Pick<SceneSnapshot, "dataSources">,
+  snapshot: Pick<SceneSnapshot, "dataSources"> & Partial<Pick<SceneSnapshot, "nodes">>,
   options: BuildDataSourcesWorkspaceOptions = {}
 ): DataSourcesWorkspaceModel {
   const credentialsByRef = new Map((options.credentials ?? []).map((credential) => [credential.ref, credential]));
   const connections = Object.values(snapshot.dataSources.connections)
     .map((connection): DataConnectionListItem => {
-      const counts = countDataConnectionReferences(snapshot.dataSources, connection.id);
+      const counts = countDataConnectionReferences(snapshot.dataSources, connection.id, snapshot.nodes);
       const credentialRef = connection.auth.kind === "none" ? null : connection.auth.credentialRef;
       const credential = credentialRef ? credentialsByRef.get(credentialRef) : undefined;
       const credentialAvailable = credentialRef ? Boolean(credential?.available) : null;
@@ -78,7 +79,8 @@ export function buildDataSourcesWorkspaceModel(
         headerCount: Object.keys(connection.headers).length,
         queryCount: counts.queryCount,
         bindingCount: counts.bindingCount,
-        referenced: counts.queryCount > 0,
+        dataDisplayCount: counts.dataDisplayCount,
+        referenced: counts.queryCount > 0 || counts.bindingCount > 0 || counts.dataDisplayCount > 0,
         missingCredential: credentialRef !== null && !credentialAvailable,
         queries: buildDataQueryList(snapshot.dataSources, connection.id)
       };
@@ -96,16 +98,23 @@ export function buildDataSourcesWorkspaceModel(
 
 export function countDataConnectionReferences(
   dataSources: Pick<SceneDataSources, "queries" | "bindings">,
-  connectionId: string
+  connectionId: string,
+  nodes?: SceneSnapshot["nodes"]
 ): DataConnectionReferenceCounts {
   const queryIds = new Set(
     Object.values(dataSources.queries)
       .filter((query) => query.connectionId === connectionId)
       .map((query) => query.id)
   );
+  const dataDisplayCount = nodes
+    ? Object.values(nodes).filter(
+        (node) => node.kind === "data-display" && node.source.connectionId === connectionId
+      ).length
+    : 0;
   return {
     queryCount: queryIds.size,
-    bindingCount: Object.values(dataSources.bindings).filter((binding) => queryIds.has(binding.queryId)).length
+    bindingCount: Object.values(dataSources.bindings).filter((binding) => queryIds.has(binding.queryId)).length,
+    dataDisplayCount
   };
 }
 

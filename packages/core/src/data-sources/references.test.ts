@@ -80,6 +80,24 @@ describe("data source reference locations", () => {
     expect(model.bindings).toEqual([
       expect.objectContaining({ objectNodeId: "object-a", queryId, deviceId: "pump-01" })
     ]);
+    expect(model.dataDisplays).toEqual([]);
+    editor.dispose();
+  });
+
+  it("locates data display cards referencing a connection", () => {
+    const editor = createEditor();
+    const { connectionId } = createQuery(editor);
+    expect(editor.dispatch({
+      type: "create-data-display",
+      nodeId: "card-temp",
+      name: "Pump A · Temperature",
+      source: { connectionId, deviceId: "pump-01", fieldKey: "temperature" }
+    }).ok).toBe(true);
+
+    const model = buildDataConnectionReferenceModel(editor.getSnapshot(), connectionId);
+    expect(model.dataDisplays).toEqual([
+      { nodeId: "card-temp", name: "Pump A · Temperature", deviceId: "pump-01", fieldKey: "temperature" }
+    ]);
     editor.dispose();
   });
 
@@ -94,7 +112,8 @@ describe("data source reference locations", () => {
     expect(buildDataConnectionReferenceModel(editor.getSnapshot(), "connection-missing")).toEqual({
       connectionId: "connection-missing",
       queries: [],
-      bindings: []
+      bindings: [],
+      dataDisplays: []
     });
     editor.dispose();
   });

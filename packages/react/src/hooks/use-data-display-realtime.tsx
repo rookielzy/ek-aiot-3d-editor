@@ -1,49 +1,112 @@
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   formatDeviceRealtimeField,
-  type DataConnection,
   type DataDeviceRealtimeItem,
+  type DataDeviceRealtimeState,
   type Editor,
   type EditorDataService,
   type Problem,
   type SceneDataDisplayNode,
   type SceneSnapshot
 } from "@ek-aiot/3d-editor-core";
-import { useDeviceEndpoint } from "./use-device-endpoint";
 
 type RealtimeResult = { ok: true; devices: ReadonlyMap<string, DataDeviceRealtimeItem> } | { ok: false; message: string };
 
+const SERVICE_UNAVAILABLE: RealtimeResult = { ok: false, message: "The editor does not provide device requests." };
+
 export function useDataDisplayRealtime(editor: Editor, snapshot: SceneSnapshot) {
   const [browsing, setBrowsing] = useState<{ editor: Editor; connectionId: string } | null>(null);
-  const [refreshes, setRefreshes] = useState<ReadonlyMap<string, number>>(() => new Map());
-  const [results, setResults] = useState<ReadonlyMap<string, {
-    service: EditorDataService | undefined; key: string; result: RealtimeResult;
+  const [realtimeStates, setRealtimeStates] = useState<ReadonlyMap<string, {
+    service: EditorDataService; state: DataDeviceRealtimeState;
   }>>(() => new Map());
+  const subscriptionsRef = useRef(new Map<string, () => void>());
+  const serviceRef = useRef<EditorDataService | undefined>(undefined);
   const service = editor.getDataService?.();
+  const connectionMap = snapshot.dataSources.connections;
   const cards = useMemo(() =>
     Object.values(snapshot.nodes).filter((node): node is SceneDataDisplayNode => node.kind === "data-display"), [snapshot.nodes]);
-  const activeConnections = new Set(cards.map((card) => card.source.connectionId));
-  if (browsing?.editor === editor) activeConnections.add(browsing.connectionId);
-  const receive = useCallback((id: string, key: string, result: RealtimeResult | undefined) => {
-    setResults((previous) => {
-      if (!result && previous.get(id)?.key !== key) return previous;
-      const next = new Map(previous);
-      if (result) next.set(id, { service, key, result });
-      if (!result) next.delete(id);
-      return next;
-    });
-  }, [service]);
+  const activeConnectionIds = useMemo(() => {
+    const ids = new Set<string>();
+    for (const card of cards) {
+      if (connectionMap[card.source.connectionId]) {
+        ids.add(card.source.connectionId);
+      }
+    }
+    if (browsing?.editor === editor && connectionMap[browsing.connectionId]) {
+      ids.add(browsing.connectionId);
+    }
+    return [...ids].sort();
+  }, [browsing, cards, connectionMap, editor]);
+  const activeKey = activeConnectionIds.join("\0");
+
+  useEffect(() => {
+    const subscriptions = subscriptionsRef.current;
+    if (serviceRef.current !== service) {
+      for (const unsubscribe of subscriptions.values()) {
+        unsubscribe();
+      }
+      subscriptions.clear();
+      serviceRef.current = service;
+      setRealtimeStates(new Map());
+    }
+    if (!service) {
+      return;
+    }
+    const nextIds = new Set(activeConnectionIds);
+    for (const [id, unsubscribe] of [...subscriptions.entries()]) {
+      if (!nextIds.has(id)) {
+        unsubscribe();
+        subscriptions.delete(id);
+        setRealtimeStates((previous) => {
+          if (!previous.has(id)) return previous;
+          const next = new Map(previous);
+          next.delete(id);
+          return next;
+        });
+      }
+    }
+    for (const id of activeConnectionIds) {
+      if (subscriptions.has(id)) {
+        continue;
+      }
+      const unsubscribe = service.subscribeDeviceRealtime(id, (nextState) => {
+        setRealtimeStates((previous) => {
+          const existing = previous.get(id);
+          if (existing && existing.service === service && existing.state === nextState) {
+            return previous;
+          }
+          const next = new Map(previous);
+          next.set(id, { service, state: nextState });
+          return next;
+        });
+      });
+      subscriptions.set(id, unsubscribe);
+    }
+  }, [activeKey, service]);
+
+  useEffect(() => () => {
+    for (const unsubscribe of subscriptionsRef.current.values()) {
+      unsubscribe();
+    }
+    subscriptionsRef.current.clear();
+    serviceRef.current = undefined;
+  }, []);
+
   const browse = useCallback((connectionId: string | null) => {
     setBrowsing(connectionId === null ? null : { editor, connectionId });
   }, [editor]);
+
   const refresh = useCallback((id: string) => {
-    setRefreshes((previous) => new Map(previous).set(id, (previous.get(id) ?? 0) + 1));
-  }, []);
-  const connectionMap = snapshot.dataSources.connections;
-  const getResult = useCallback((id: string) => {
-    const entry = results.get(id);
-    return entry && entry.service === service && entry.key === JSON.stringify(connectionMap[id]) ? entry.result : undefined;
-  }, [connectionMap, results, service]);
+    void service?.refreshDeviceRealtime(id);
+  }, [service]);
+
+  const getResult = useCallback((id: string): RealtimeResult | undefined => {
+    if (!connectionMap[id]) return undefined;
+    if (!service) return SERVICE_UNAVAILABLE;
+    const entry = realtimeStates.get(id);
+    const state = entry && entry.service === service ? entry.state : service.getDeviceRealtimeState(id);
+    return toRealtimeResult(state);
+  }, [connectionMap, realtimeStates, service]);
 
   useEffect(() => {
     const values = new Map<string, string>();
@@ -76,30 +139,23 @@ export function useDataDisplayRealtime(editor: Editor, snapshot: SceneSnapshot) 
     return editor.subscribeRuntime(sync);
   }, [cards, connectionMap, editor, getResult, snapshot.scene.id]);
 
-  const readers = [...activeConnections].flatMap((id) => {
-    const connection = connectionMap[id];
-    return connection ? [<RealtimeDeviceRead key={id} service={service} connection={connection}
-      refresh={refreshes.get(id)} receive={receive} />] : [];
-  });
-  return { cards, service, getResult, browse, refresh, readers };
+  return { cards, service, getResult, browse, refresh };
 }
 
-function RealtimeDeviceRead({ service, connection, refresh, receive }: {
-  service: EditorDataService | undefined;
-  connection: DataConnection;
-  refresh: number | undefined;
-  receive(id: string, key: string, result: RealtimeResult | undefined): void;
-}) {
-  const response = useDeviceEndpoint(service, connection, "deviceRealtime", refresh);
-  const result = useMemo<RealtimeResult | undefined>(() => response?.ok
-    ? { ok: true, devices: new Map(response.records.map((device) => [device.deviceId, device])) }
-    : response, [response]);
-  const key = JSON.stringify(connection);
-  useEffect(() => {
-    receive(connection.id, key, result);
-    return () => receive(connection.id, key, undefined);
-  }, [connection.id, key, receive, result]);
-  return null;
+function toRealtimeResult(state: DataDeviceRealtimeState): RealtimeResult | undefined {
+  if (state.status === "ready") {
+    return {
+      ok: true,
+      devices: new Map(state.records.map((device) => [device.deviceId, device]))
+    };
+  }
+  if (state.status === "error" || state.status === "paused") {
+    return {
+      ok: false,
+      message: state.problems[0]?.message ?? "Failed to load realtime device data."
+    };
+  }
+  return undefined;
 }
 
 export type DataDisplayRealtimeContext = ReturnType<typeof useDataDisplayRealtime>;

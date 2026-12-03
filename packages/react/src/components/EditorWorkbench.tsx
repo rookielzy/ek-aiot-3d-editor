@@ -310,7 +310,6 @@ export function EditorWorkbench({
       "--ek-workbench-left-handle": leftCollapsed ? "0px" : "6px",
       "--ek-workbench-right-handle": rightCollapsed ? "0px" : "6px"
     } as CSSProperties} data-desktop={panels.desktop} data-mode={presentationMode ? "presentation" : "edit"} data-timeline-open={!presentationMode && timelineOpen ? "true" : "false"} tabIndex={0} aria-label={t("reactWorkbench.shell.main.label")}>
-      {dataDisplays.readers}
       {!presentationMode ? (
         <WorkbenchNavigation
           context={workbench}

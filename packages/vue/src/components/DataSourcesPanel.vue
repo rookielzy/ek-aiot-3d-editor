@@ -52,6 +52,7 @@
           <p v-if="connection.headerCount > 0">{{ t("dataSources.list.headers", { count: connection.headerCount }) }}</p>
           <p>{{ t("dataSources.list.queries", { count: connection.queryCount }) }}</p>
           <p>{{ boundObjectsLabel(connection.bindingCount) }}</p>
+          <p v-if="connection.dataDisplayCount > 0">{{ dataDisplaysLabel(connection.dataDisplayCount) }}</p>
           <p v-if="appliedNames(connection).length > 0">
             {{ t("dataSources.list.appliedTo", { names: appliedNames(connection).join(", ") }) }}
           </p>
@@ -66,11 +67,11 @@
             <button type="button" :aria-label="t('dataSources.actions.duplicateAria', { name: connection.name })" @click="duplicateConnection(connection.id, $event)">
               {{ t("dataSources.actions.duplicate") }}
             </button>
-            <button type="button" :aria-label="t('dataSources.actions.deleteAria', { name: connection.name })" @click="deleteConnection(connection, $event)" :disabled="connection.referenced">
+            <button type="button" :aria-label="t('dataSources.actions.deleteAria', { name: connection.name })" :title="connection.referenced ? referencedReason(connection) : undefined" @click="deleteConnection(connection, $event)" :disabled="connection.referenced">
               {{ t("dataSources.actions.delete") }}
             </button>
           </div>
-          <p v-if="connection.referenced" class="ek-workbench__request-hint">{{ t("dataSources.delete.referencedReason") }}</p>
+          <p v-if="connection.referenced" class="ek-workbench__request-hint">{{ referencedReason(connection) }}</p>
 
           <div class="ek-workbench__data-row-actions">
             <button
@@ -551,6 +552,20 @@ function authLabel(connection: DataConnectionListItem): string {
 
 function boundObjectsLabel(count: number): string {
   return t(count === 1 ? "dataSources.list.boundObjects.one" : "dataSources.list.boundObjects.other", { count });
+}
+
+function dataDisplaysLabel(count: number): string {
+  return t(count === 1 ? "dataSources.list.dataDisplays.one" : "dataSources.list.dataDisplays.other", { count });
+}
+
+function referencedReason(connection: DataConnectionListItem): string {
+  if (connection.queryCount > 0 && connection.dataDisplayCount > 0) {
+    return t("dataSources.delete.referencedByQueriesAndDataDisplaysReason");
+  }
+  if (connection.dataDisplayCount > 0) {
+    return t("dataSources.delete.referencedByDataDisplaysReason");
+  }
+  return t("dataSources.delete.referencedReason");
 }
 
 function appliedNames(connection: DataConnectionListItem): string[] {

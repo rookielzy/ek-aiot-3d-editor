@@ -1,10 +1,9 @@
 import { shallowRef, watch, type Ref } from "vue";
-import {
-  DEFAULT_DATA_QUERY_REFRESH_INTERVAL_MS,
-  type DataConnection,
-  type DataDeviceEndpointKind,
-  type DataDeviceReadResult,
-  type EditorDataService
+import type {
+  DataConnection,
+  DataDeviceEndpointKind,
+  DataDeviceReadResult,
+  EditorDataService
 } from "@ek-aiot/3d-editor-core";
 
 interface DeviceRequestSource {
@@ -46,18 +45,12 @@ export function startDeviceEndpoint<Kind extends DataDeviceEndpointKind>(
 
   const readEndpoint = service.readDeviceEndpoint.bind(service);
   const controller = new AbortController();
-  let timer: ReturnType<typeof setTimeout> | undefined;
-  const read = async () => {
+  void (async () => {
     const result = await readEndpoint(connection.id, kind, controller.signal);
     if (controller.signal.aborted) return;
     receive(result);
-    if (kind === "deviceRealtime" && method === "GET") {
-      timer = setTimeout(() => { void read(); }, DEFAULT_DATA_QUERY_REFRESH_INTERVAL_MS);
-    }
-  };
-  void read();
+  })();
   return () => {
     controller.abort();
-    clearTimeout(timer);
   };
 }

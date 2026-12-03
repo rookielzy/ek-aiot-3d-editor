@@ -4,6 +4,7 @@ import {
   formatDataDisplayText,
   formatDeviceRealtimeField,
   getDataDisplayAnchorOptions,
+  hasStandardDeviceEndpoints,
   type DataDeviceListItem,
   type Transform
 } from "@ek-aiot/3d-editor-core";
@@ -32,8 +33,7 @@ export function DataDisplayInspector({ context, data, active }: {
 }) {
   const { editor, snapshot, i18n } = context;
   const t = resolveDataDisplayMessage.bind(null, i18n);
-  const connections = Object.values(snapshot.dataSources.connections).filter((connection) =>
-    connection.deviceEndpoints?.deviceList && connection.deviceEndpoints.deviceRealtime);
+  const connections = Object.values(snapshot.dataSources.connections).filter(hasStandardDeviceEndpoints);
   const [preferredConnection, setPreferredConnection] = useState("");
   const [selections, setSelections] = useState<ReadonlyMap<string, DataDeviceListItem[]>>(() => new Map());
   const [listRefresh, setListRefresh] = useState(0);

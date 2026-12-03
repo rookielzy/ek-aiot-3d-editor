@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, onScopeDispose, ref, shallowReactive, watch } from "vue";
 import {
-  buildSetDataDisplayAnchorCommand, formatDataDisplayText, formatDeviceRealtimeField, getDataDisplayAnchorOptions,
+  buildSetDataDisplayAnchorCommand, formatDataDisplayText, formatDeviceRealtimeField, getDataDisplayAnchorOptions, hasStandardDeviceEndpoints,
   type Command, type DataDeviceListItem, type DataDisplayStyle, type Transform
 } from "@ek-aiot/3d-editor-core";
 import type { DataDisplayRealtimeContext } from "../composables/use-data-display-realtime";
@@ -27,8 +27,7 @@ function t(key: Parameters<typeof resolveDataDisplayMessage>[1], values?: Parame
 }
 
 const cards = computed(() => props.data.cards.value);
-const connections = computed(() => Object.values(props.context.snapshot.dataSources.connections).filter((connection) =>
-  connection.deviceEndpoints?.deviceList && connection.deviceEndpoints.deviceRealtime));
+const connections = computed(() => Object.values(props.context.snapshot.dataSources.connections).filter(hasStandardDeviceEndpoints));
 const preferredConnection = ref("");
 const selections = shallowReactive(new Map<string, DataDeviceListItem[]>());
 const listRefresh = ref(0);
