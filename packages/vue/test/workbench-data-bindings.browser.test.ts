@@ -1,11 +1,11 @@
 import {
-  buildSaveDataObjectBindingCommand,
-  buildSaveDataQueryCommand,
+  attachGlbImportManifestMetadata,
   createEditor,
+  createGlbImportManifest,
   type RendererLike
 } from "@ek-aiot/3d-editor-core";
 import { afterEach, beforeEach, expect, it } from "vitest";
-import { page, userEvent } from "vitest/browser";
+import { page } from "vitest/browser";
 import { createApp, h, markRaw, type App } from "vue";
 import EditorWorkbench from "../src/components/EditorWorkbench.vue";
 import "../src/styles.css";
@@ -16,6 +16,7 @@ let app: App;
 
 beforeEach(() => {
   editor = createSeedEditor();
+  host.style.height = "700px";
   document.body.append(host);
   app = createApp({
     render: () => h(EditorWorkbench, {
@@ -33,89 +34,103 @@ afterEach(() => {
   host.remove();
 });
 
-it("keeps the binding draft behind confirmation and locates the object from the dialog", async () => {
-  await page.getByRole("button", { name: /^Data / }).click();
-  const manage = page.getByRole("button", { name: "Manage bindings for Pump status" });
-  await manage.click();
+it("searches virtualized device lists, binds top-level and internal child nodes immediately, and undoes/unbinds cleanly", async () => {
+  await page.getByRole("treeitem", { name: "Pump object" }).click();
+  await page.getByRole("tab", { name: "Device data" }).click();
 
-  const dialog = page.getByRole("dialog", { name: "Bindings for Pump status" });
-  await expect.element(dialog).toBeVisible();
-  await expect.poll(() => dialog.element().getBoundingClientRect().width)
-    .toBeGreaterThan(Math.min(600, window.innerWidth - 64));
-  const device = dialog.getByRole("textbox", { name: "Device ID" });
-  await device.fill("pump-draft");
-  await userEvent.keyboard("{Escape}");
-  const prompt = dialog.getByRole("alertdialog", { name: "Discard binding changes?" });
-  await expect.element(prompt).toBeVisible();
-  await prompt.getByRole("button", { name: "Keep editing" }).click();
-  await expect.element(device).toHaveFocus();
-  await userEvent.keyboard("{Escape}");
-  await prompt.getByRole("button", { name: "Discard changes" }).click();
-  await expect.element(dialog).not.toBeInTheDocument();
-  expect(editor.getSnapshot().dataSources.bindings["object-a"]!.deviceId).toBe("pump-01");
+  await expect.element(page.getByRole("button", { name: "Start data preview" })).not.toBeInTheDocument();
+  await page.getByRole("combobox", { name: "Data source" }).click();
+  await page.getByRole("option", { name: "Plant API" }).click();
 
-  await manage.click();
-  const reopened = page.getByRole("dialog", { name: "Bindings for Pump status" });
-  await reopened.getByRole("button", { name: "Locate Pump object in the scene" }).click();
-  await expect.element(reopened).not.toBeInTheDocument();
-  await expect.element(page.getByRole("button", { name: /^Scene / })).toHaveAttribute("aria-pressed", "true");
-  await expect.element(page.getByRole("treeitem", { name: "Pump object" })).toHaveAttribute("aria-selected", "true");
+  const search = page.getByRole("combobox", { name: "Search by device name or ID" });
+  await expect.element(search).toBeVisible();
+  await search.click();
+  await expect.element(page.getByRole("option", { name: /Water pump 0/ })).toBeVisible();
+  expect(document.querySelectorAll('[role="option"]').length).toBeLessThan(100);
+
+  await search.fill("pump-1999");
+  await page.getByRole("option", { name: /Water pump 1999/ }).click();
+
+  expect(editor.getSnapshot().dataSources.bindings["object-a"]).toEqual({
+    nodeId: "object-a",
+    connectionId: "connection-a",
+    deviceId: "pump-1999"
+  });
+  await expect.element(page.getByRole("region", { name: "Current binding" })).toHaveTextContent("Water pump 1999");
+
+  await page.getByRole("button", { name: "Expand Pump object" }).click();
+  await page.getByRole("treeitem", { name: "Impeller" }).click();
+  const imported = Object.values(editor.getSnapshot().nodes).find((node) =>
+    node.kind === "imported" && node.ownerObjectId === "object-a" && node.source.kind === "node"
+  )!;
+  await page.getByRole("combobox", { name: "Data source" }).click();
+  await page.getByRole("option", { name: "Plant API" }).click();
+  const childSearch = page.getByRole("combobox", { name: "Search by device name or ID" });
+  await childSearch.click();
+  await childSearch.fill("pump-42");
+  await page.getByRole("option", { name: /Water pump 42/ }).click();
+
+  expect(editor.getSnapshot().dataSources.bindings[imported.id]).toEqual({
+    nodeId: imported.id,
+    connectionId: "connection-a",
+    deviceId: "pump-42"
+  });
+
+  await page.getByRole("button", { name: "Unbind" }).click();
+  expect(editor.getSnapshot().dataSources.bindings[imported.id]).toBeUndefined();
+  expect(editor.undo().snapshot.dataSources.bindings[imported.id]?.deviceId).toBe("pump-42");
 });
 
 function createSeedEditor() {
-  const next = createEditor();
+  const next = createEditor({
+    executor: async (request) => {
+      const path = new URL(request.url).pathname;
+      return {
+        status: 200,
+        contentType: "application/json",
+        body: JSON.stringify(path === "/devices"
+          ? Array.from({ length: 2000 }, (_, i) => ({ deviceId: `pump-${i}`, deviceName: `Water pump ${i}` }))
+          : [{ deviceId: "pump-1999", runningStatus: 1, data: [] }])
+      };
+    }
+  });
   const connection = next.dispatch({
     type: "create-data-connection",
     connection: {
       id: "connection-a",
       name: "Plant API",
-      baseUrl: "https://api.example.test/v1",
+      baseUrl: "https://api.example.test",
       auth: { kind: "none" },
       headers: {},
-      timeoutMs: 10_000
+      timeoutMs: 10_000,
+      deviceEndpoints: {
+        deviceList: { method: "GET", readOnly: true, path: "/devices", parameters: [] },
+        deviceRealtime: { method: "GET", readOnly: true, path: "/realtime", parameters: [] }
+      }
     }
   });
   if (!connection.ok) throw new Error(connection.error);
-  const query = buildSaveDataQueryCommand(next.getSnapshot(), {
-    id: "query-a",
-    connectionId: "connection-a",
-    name: "Pump status",
-    path: "/pumps",
-    parameters: [],
-    mapping: {
-      mode: "single",
-      root: [],
-      identity: { kind: "literal", value: "pump-01" },
-      displayName: [{ kind: "key", key: "name" }],
-      properties: [{
-        key: "temperature",
-        label: "Temperature",
-        type: "number",
-        nullable: false,
-        unit: "C",
-        source: [{ kind: "key", key: "temperature" }],
-        transform: { kind: "raw" },
-        range: null,
-        allowed: null
-      }],
-      observedAt: null,
-      sourceQuality: null
+  const imported = next.dispatch({
+    type: "import-glb",
+    objectId: "object-a",
+    name: "Pump object",
+    expandImportedTargets: true,
+    asset: {
+      id: "asset-a",
+      metadata: attachGlbImportManifestMetadata(undefined, createGlbImportManifest({
+        gltf: {
+          parser: {
+            json: {
+              nodes: [{ name: "Impeller", mesh: 0 }],
+              meshes: [{ name: "ImpellerMesh", primitives: [{ attributes: { POSITION: 0 }, material: 0 }] }],
+              materials: [{ name: "Default" }]
+            }
+          }
+        }
+      }))
     }
   });
-  if (!query.ok) throw new Error(query.problems.map((problem) => problem.message).join("\n"));
-  if (!next.dispatch(query.command).ok) throw new Error("Failed to save query");
-  const imported = next.dispatch({ type: "import-glb", objectId: "object-a", name: "Pump object", asset: { id: "asset-a" } });
   if (!imported.ok) throw new Error(imported.error);
-  const binding = buildSaveDataObjectBindingCommand(next.getSnapshot(), {
-    objectNodeId: "object-a",
-    queryId: "query-a",
-    deviceId: "pump-01",
-    enabled: true,
-    details: [{ key: "temperature" }],
-    color: null
-  });
-  if (!binding.ok) throw new Error(binding.problems.map((problem) => problem.message).join("\n"));
-  if (!next.dispatch(binding.command).ok) throw new Error("Failed to save binding");
   return next;
 }
 

@@ -53,16 +53,10 @@
         <strong>{{ context.i18n.t("reactWorkbench.shell.empty.title") }}</strong>
         <p>{{ context.i18n.t("reactWorkbench.shell.empty.description") }}</p>
       </div>
-      <DataPreviewControls v-if="!presentationMode" :context="context" />
       <div v-if="!presentationMode && objectOperationNotice" class="ek-workbench__object-operation-notice" role="status">
         <span>{{ objectOperationNotice }}</span>
         <button type="button" :aria-label="context.i18n.t('reactWorkbench.nodeOperation.dismiss')" @click="objectOperationNotice = null">{{ context.i18n.t("reactWorkbench.nodeOperation.dismiss") }}</button>
       </div>
-      <DataDetailCard
-        v-if="!presentationMode"
-        :context="context"
-        :focus-field="dataFieldFocus?.nodeId === context.selection.nodeId ? dataFieldFocus : null"
-      />
       <div v-if="$slots.viewportOverlay" class="ek-workbench__overlay">
         <slot name="viewportOverlay" v-bind="context" />
       </div>
@@ -81,12 +75,9 @@
         v-else
         :context="context"
         :active-view="activeView"
-        :data-locate="dataLocate"
         :asset-locate="panelFocus?.kind === 'asset' ? panelFocus : null"
         :node-locate="panelFocus?.kind === 'node' ? panelFocus : null"
-        @data-locate-handled="handleDataLocateHandled"
         @focus-handled="panelFocus = null"
-        @locate-object="handleBindingLocated"
       />
     </aside>
 
@@ -111,6 +102,7 @@
         @update:active-light-id="workbench.setActiveLightId"
         @update:active-camera-view-id="workbench.setActiveCameraViewId"
         @replace-asset="replaceAsset"
+        @open-data-sources="openDataSources"
       />
     </aside>
 
@@ -126,12 +118,9 @@ import { computed, getCurrentInstance, onBeforeUnmount, onMounted, ref, toRef, u
 import { buildWorkbenchModel, resolveEditorShortcut, type EditorAction, type EditorRuntimeOptions, type Problem } from "@ek-aiot/3d-editor-core";
 import { useWorkbench, type ResolvedWorkbenchContext } from "../composables/use-workbench";
 import { useDataDisplayRealtime } from "../composables/use-data-display-realtime";
-import type { DataProblemTarget } from "./workbench-problem-target";
 import type { PanelLocateRequest, ProblemLocateRequest } from "./problem-locate";
 import type { EditorWorkbenchEmitDefinitions, EditorWorkbenchProps, EditorWorkbenchSlots } from "./EditorWorkbench.types";
 import EditorViewport from "./EditorViewport.vue";
-import DataDetailCard from "./DataDetailCard.vue";
-import DataPreviewControls from "./DataPreviewControls.vue";
 import InspectorView from "./InspectorView.vue";
 import TimelinePanel from "./TimelinePanel.vue";
 import WorkbenchLeftPanel from "./WorkbenchLeftPanel.vue";
@@ -201,7 +190,6 @@ const context = computed<ResolvedWorkbenchContext>(() => {
     projectProblems: projectProblems.value,
     assetPayloads: base.assets.payloads,
     dataCredentials: workbench.editor.getDataCredentials?.() ?? [],
-    dataState: workbench.dataState.value,
     history: workbench.editor.getHistoryState(),
     snap: workbench.snap.value,
     viewportHelpers: workbench.viewportHelperState.value,
@@ -293,9 +281,7 @@ const root = ref<HTMLElement | null>(null);
 const panelId = useId();
 type PanelView = "scene" | "assets" | "data" | "project";
 const activeView = ref<PanelView>("scene");
-const dataLocate = ref<{ connectionId: string; queryId: string } | null>(null);
 const panelFocus = ref<PanelLocateRequest | null>(null);
-const dataFieldFocus = ref<{ nodeId: string; propertyKey: string } | null>(null);
 const objectOperationNotice = ref<string | null>(null);
 const leftCollapsed = ref(false);
 const rightCollapsed = ref(false);
@@ -318,37 +304,9 @@ function selectView(view: PanelView): void {
   activeView.value = view;
 }
 
-function handleDataLocateHandled(): void {
-  dataLocate.value = null;
-}
-
-function handleBindingLocated(nodeId: string): void {
-  activeView.value = "scene";
+function openDataSources(): void {
+  activeView.value = "data";
   leftCollapsed.value = false;
-  panelFocus.value = { kind: "node", nodeId };
-  dataFieldFocus.value = null;
-}
-
-function locateDataTarget(target: DataProblemTarget): void {
-  if (target.kind === "data-query") {
-    const query = context.value.snapshot.dataSources.queries[target.queryId];
-    if (!query) {
-      return;
-    }
-    activeView.value = "data";
-    leftCollapsed.value = false;
-    dataLocate.value = { connectionId: query.connectionId, queryId: target.queryId };
-    return;
-  }
-  workbench.dispatch({
-    type: "select-nodes",
-    mode: "replace",
-    nodeIds: [target.nodeId],
-    primaryNodeId: target.nodeId
-  });
-  dataFieldFocus.value = target.kind === "data-field"
-    ? { nodeId: target.nodeId, propertyKey: target.propertyKey }
-    : null;
 }
 
 function locateProblem(request: ProblemLocateRequest): void {
@@ -358,22 +316,10 @@ function locateProblem(request: ProblemLocateRequest): void {
     panelFocus.value = request;
     return;
   }
-  if (request.kind === "node") {
-    workbench.dispatch({ type: "select-nodes", mode: "replace", nodeIds: [request.nodeId], primaryNodeId: request.nodeId });
-    activeView.value = "scene";
-    leftCollapsed.value = false;
-    panelFocus.value = request;
-    dataFieldFocus.value = null;
-    return;
-  }
-  if (request.kind === "data-query") {
-    activeView.value = "data";
-    leftCollapsed.value = false;
-    dataLocate.value = { connectionId: request.connectionId, queryId: request.queryId };
-    return;
-  }
   workbench.dispatch({ type: "select-nodes", mode: "replace", nodeIds: [request.nodeId], primaryNodeId: request.nodeId });
-  dataFieldFocus.value = request.kind === "data-field" ? { nodeId: request.nodeId, propertyKey: request.propertyKey } : null;
+  activeView.value = "scene";
+  leftCollapsed.value = false;
+  panelFocus.value = request;
 }
 
 function replaceAsset(assetId: string, file: File): void {

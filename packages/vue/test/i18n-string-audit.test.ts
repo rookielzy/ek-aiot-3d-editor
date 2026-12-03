@@ -20,10 +20,10 @@ const DEFAULT_WORKBENCH_COMPONENTS = [
   "packages/vue/src/components/ProblemsPanel.vue",
   "packages/vue/src/components/DataBindingInspector.vue",
   "packages/vue/src/components/DataBindingForm.vue",
-  "packages/vue/src/components/DataDetailCard.vue",
-  "packages/vue/src/components/DataPreviewControls.vue",
-  "packages/vue/src/components/DataQueryBindingsDialog.vue",
+  "packages/vue/src/components/ui/DeviceSelect.vue",
   "packages/vue/src/components/DataSourcesPanel.vue",
+  "packages/vue/src/components/DataQueryTester.vue",
+  "packages/vue/src/components/NodeMotionInspector.vue",
 ] as const;
 
 describe("Vue Workbench hardcoded string audit", () => {

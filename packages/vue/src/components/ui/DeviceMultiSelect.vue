@@ -7,6 +7,7 @@ import {
 import type { DataDeviceListItem } from "@ek-aiot/3d-editor-core";
 import Input from "./Input.vue";
 import { getPortalTheme } from "./utils";
+import "./device-select.css";
 
 const props = defineProps<{
   items: readonly DataDeviceListItem[];
