@@ -8,7 +8,7 @@ import {
 } from "../index";
 
 describe("HTTP read request contract", () => {
-  it("builds a read-only POST with typed body values, overridden headers, and auth by reference", () => {
+  it("builds a read-only POST with typed body values, connection headers, and auth by reference", () => {
     const editor = createEditor({
       credentials: [{ ref: "credential-ops", label: "Operations key", available: true }]
     });
@@ -30,7 +30,6 @@ describe("HTTP read request contract", () => {
       method: "POST",
       readOnly: true,
       path: "/search/{areaId}/pumps",
-      headers: { "x-tenant": "override", "X-Trace": "trace-1" },
       parameters: [
         { name: "areaId", type: "string", defaultValue: "A B", location: "path" },
         { name: "tag", type: "string", defaultValue: "a b", location: "query" },
@@ -46,9 +45,8 @@ describe("HTTP read request contract", () => {
     expect(result.summary.url).toBe("https://api.example.test/v1/search/A%20B/pumps?tag=a+b");
     expect(result.summary.body).toEqual({ enabled: false, offset: 0, note: "" });
     expect(result.summary.headers).toEqual({
+      "X-Tenant": "plant-a",
       "X-Source": "connection",
-      "x-tenant": "override",
-      "X-Trace": "trace-1",
       "Content-Type": "application/json"
     });
     expect(result.summary.auth).toEqual({
@@ -104,12 +102,25 @@ describe("HTTP read request contract", () => {
       parameters: [{ name: "area", type: "string", defaultValue: "A", location: "path" }]
     }))).toEqual(["parameter-location-invalid"]);
 
-    expect(problemCodes(build({
+    const baseSnapshot = editor.getSnapshot();
+    const snapshotWithReservedHeaders = {
+      ...baseSnapshot,
+      dataSources: {
+        ...baseSnapshot.dataSources,
+        connections: {
+          ...baseSnapshot.dataSources.connections,
+          "connection-a": {
+            ...baseSnapshot.dataSources.connections["connection-a"]!,
+            headers: { Authorization: "Bearer raw-secret", "x-api-key": "raw-secret" }
+          }
+        }
+      }
+    };
+    expect(problemCodes(buildDataQueryRequest(snapshotWithReservedHeaders, {
       connectionId: "connection-a",
       method: "POST",
       readOnly: true,
       path: "/devices",
-      headers: { Authorization: "Bearer raw-secret", "x-api-key": "raw-secret" },
       parameters: []
     }))).toEqual(["header-reserved", "header-reserved"]);
     editor.dispose();

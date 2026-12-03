@@ -1,7 +1,7 @@
 import type { JsonValue } from "../snapshot/json";
 import { isPlainRecord } from "../snapshot/json";
 import type { SceneSnapshot } from "../snapshot/types";
-import { findDataHeaderName, mergeDataHeaders, reservedDataHeaderNames, validateDataHeaders } from "./headers";
+import { findDataHeaderName, reservedDataHeaderNames, validateDataHeaders } from "./headers";
 import type {
   DataConnection,
   DataConnectionId,
@@ -25,7 +25,6 @@ export interface DataQueryDraft {
   method?: DataQueryMethod;
   readOnly?: boolean;
   path: string;
-  headers?: Readonly<Record<string, string>>;
   parameters: readonly DataQueryParameterDraft[];
 }
 
@@ -175,7 +174,6 @@ export function buildDataQueryRequest(
   const body = buildRequestBody(method, draft.parameters, locations, resolution.values);
   const headers = buildRequestHeaders(
     connection,
-    draft.headers,
     method,
     body !== null
   );
@@ -436,14 +434,12 @@ function buildRequestBody(
 
 function buildRequestHeaders(
   connection: DataConnection,
-  queryHeaders: Readonly<Record<string, string>> | undefined,
   method: DataQueryMethod,
   hasBody: boolean
 ): { headers: Record<string, string> | null; problems: DataQueryProblem[] } {
   const reserved = reservedDataHeaderNames(connection.auth);
   const connectionHeaders = validateDataHeaders(connection.headers, { reserved });
-  const draftHeaders = validateDataHeaders(queryHeaders ?? {}, { reserved });
-  const problems = [...connectionHeaders.problems, ...draftHeaders.problems].map((problem): DataQueryProblem => ({
+  const problems = connectionHeaders.problems.map((problem): DataQueryProblem => ({
     code: problem.code === "reserved" ? "header-reserved" : "header-invalid",
     field: "request",
     connectionId: connection.id,
@@ -453,7 +449,7 @@ function buildRequestHeaders(
     return { headers: null, problems };
   }
 
-  const headers = mergeDataHeaders(connectionHeaders.headers!, draftHeaders.headers!);
+  const headers = { ...connectionHeaders.headers! };
   if (method === "POST" && hasBody && !findDataHeaderName(headers, "content-type")) {
     headers["Content-Type"] = "application/json";
   }

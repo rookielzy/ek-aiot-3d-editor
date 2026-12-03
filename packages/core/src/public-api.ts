@@ -544,7 +544,6 @@ export type {
 export {
   collectQueryOverrides,
   createQueryParameterForm,
-  hasQueryOverrides,
   parseParameterText,
   queryParameterFormsFromDrafts,
   toQueryParameterDrafts

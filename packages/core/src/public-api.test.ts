@@ -370,6 +370,7 @@ describe("core public API", () => {
     expect(publicApi).not.toHaveProperty("DataColorProjector");
     expect(publicApi).not.toHaveProperty("createQueryFormState");
     expect(publicApi).not.toHaveProperty("createQueryHeaderForm");
+    expect(publicApi).not.toHaveProperty("hasQueryOverrides");
     expect(publicApi).not.toHaveProperty("buildMappingFromForm");
     expect(publicApi).not.toHaveProperty("DATA_MAPPING_PROBLEM_MESSAGE_KEYS");
     expect(publicApi).not.toHaveProperty("DATA_QUERY_DEFINITION_PROBLEM_MESSAGE_KEYS");
