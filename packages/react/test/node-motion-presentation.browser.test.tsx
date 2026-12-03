@@ -7,9 +7,7 @@ import { page, userEvent } from "vitest/browser";
 import {
   buildDataConfigProblems,
   buildSaveDataConnectionCommand,
-  buildSaveDataObjectBindingCommand,
-  buildSaveDataQueryCommand,
-  createDefaultDataQueryUpdatePolicy,
+  buildSaveNodeDeviceBindingCommand,
   createEditor,
   getNodeAvailableMaterialSlots,
   getNodeMotions,
@@ -766,8 +764,26 @@ describe("node motion click-open-door browser acceptance", () => {
     ]);
 
     const valveGlb = createValveStationGlb();
+    const authorExecutor: DataRequestExecutor = async (request): Promise<DataResponseDescriptor> => ({
+      status: 200,
+      contentType: "application/json",
+      body: JSON.stringify(
+        new URL(request.url).pathname === "/api/devices"
+          ? [{ deviceId: "valve-01", deviceName: "Main Control Valve" }]
+          : [{
+            deviceId: "valve-01",
+            runningStatus: 1,
+            runningStatusEnum: [{ value: 1, desc: "Running" }],
+            data: [
+              { key: "temperature", desc: "Temperature", valueType: "number", value: 45, unit: "°C" },
+              { key: "valveOpening", desc: "Valve Opening", valueType: "number", value: 42, unit: "%" }
+            ]
+          }]
+      )
+    });
     const authorEditor = createEditor({
-      credentials: [{ ref: "plant-api-key", label: "Plant API Key", available: true }]
+      credentials: [{ ref: "plant-api-key", label: "Plant API Key", available: true }],
+      executor: authorExecutor
     });
     const imported = await authorEditor.importGlbAsset({
       objectId: "valve-station",
@@ -785,67 +801,26 @@ describe("node motion click-open-door browser acceptance", () => {
       (node) => node.kind === "imported" && node.source?.kind === "node" && node.name === "AlarmBeacon"
     )!.id;
 
-    // Configure connection (with auth credential), telemetry query, and object binding on owner object.
+    // Configure connection (with auth credential + standard endpoints) and device binding on owner object.
     const connCmd = buildSaveDataConnectionCommand(authorEditor.getSnapshot(), {
       id: "conn-plant",
       name: "Plant Telemetry API",
       baseUrl: "https://telemetry.plant.local",
       auth: { kind: "api-key", credentialRef: "plant-api-key", headerName: "X-Api-Key" },
       headers: {},
-      timeoutMs: 5_000
+      timeoutMs: 5_000,
+      deviceEndpoints: {
+        deviceList: { method: "GET", readOnly: true, path: "/api/devices", parameters: [] },
+        deviceRealtime: { method: "GET", readOnly: true, path: "/api/devices/realtime", parameters: [] }
+      }
     });
     expect(connCmd.ok).toBe(true);
     expect(authorEditor.dispatch(connCmd.ok ? connCmd.command : { type: "select-node", nodeId: null }).ok).toBe(true);
 
-    const queryCmd = buildSaveDataQueryCommand(authorEditor.getSnapshot(), {
-      id: "query-valve-realtime",
+    const bindingCmd = buildSaveNodeDeviceBindingCommand(authorEditor.getSnapshot(), {
+      nodeId: "valve-station",
       connectionId: "conn-plant",
-      name: "Valve Realtime",
-      path: "/api/devices/realtime",
-      parameters: [],
-      updatePolicy: createDefaultDataQueryUpdatePolicy(),
-      mapping: {
-        mode: "array",
-        root: [{ kind: "key", key: "items" }],
-        identity: { kind: "path", path: [{ kind: "key", key: "deviceId" }], valueType: "string" },
-        displayName: [{ kind: "key", key: "deviceName" }],
-        observedAt: null,
-        sourceQuality: null,
-        properties: [
-          {
-            key: "temperature",
-            label: "Temperature",
-            type: "number",
-            nullable: false,
-            unit: "°C",
-            source: [{ kind: "key", key: "metrics" }, { kind: "key", key: "temperature" }],
-            transform: { kind: "raw" },
-            range: null,
-            allowed: null
-          },
-          {
-            key: "valveOpening",
-            label: "Valve Opening",
-            type: "number",
-            nullable: false,
-            unit: "%",
-            source: [{ kind: "key", key: "metrics" }, { kind: "key", key: "valveOpening" }],
-            transform: { kind: "raw" },
-            range: null,
-            allowed: null
-          }
-        ]
-      }
-    });
-    expect(queryCmd.ok).toBe(true);
-    expect(authorEditor.dispatch(queryCmd.ok ? queryCmd.command : { type: "select-node", nodeId: null }).ok).toBe(true);
-
-    const bindingCmd = buildSaveDataObjectBindingCommand(authorEditor.getSnapshot(), {
-      objectNodeId: "valve-station",
-      queryId: "query-valve-realtime",
-      deviceId: "valve-01",
-      enabled: true,
-      details: [{ key: "temperature" }, { key: "valveOpening" }]
+      deviceId: "valve-01"
     });
     expect(bindingCmd.ok).toBe(true);
     expect(authorEditor.dispatch(bindingCmd.ok ? bindingCmd.command : { type: "select-node", nodeId: null }).ok).toBe(true);
@@ -926,15 +901,16 @@ describe("node motion click-open-door browser acceptance", () => {
         expect(request.credentialRef).toBe("plant-api-key");
         return {
           status: 200,
-          body: JSON.stringify({
-            items: [
-              {
-                deviceId: "valve-01",
-                deviceName: "Main Control Valve",
-                metrics: { temperature: fixtureTemperature, valveOpening: fixtureOpening }
-              }
+          contentType: "application/json",
+          body: JSON.stringify([{
+            deviceId: "valve-01",
+            runningStatus: 1,
+            runningStatusEnum: [{ value: 1, desc: "Running" }],
+            data: [
+              { key: "temperature", desc: "Temperature", valueType: "number", value: fixtureTemperature, unit: "°C" },
+              { key: "valveOpening", desc: "Valve Opening", valueType: "number", value: fixtureOpening, unit: "%" }
             ]
-          })
+          }])
         };
       };
 
@@ -991,20 +967,20 @@ describe("node motion click-open-door browser acceptance", () => {
       // Next telemetry reading arrives: temperature rises 45 -> 86 (> 80 triggers alarm!), opening updates 42 -> 80 (72°)
       fixtureTemperature = 86;
       fixtureOpening = 80;
-      await reopened.getDataService!().refreshPreview();
+      await reopened.getDataService!().refreshDeviceRealtime("conn-plant");
       await waitForCondition(() => Math.abs(angleDeg() - 72) < 0.5, `${framework} valve angle updates to 72 deg`);
       await waitForCondition(
         () => (beaconMesh.material as MeshStandardMaterial).emissive.getHex() === 0xf59e0b,
         `${framework} alarm highlight triggers on threshold crossing`
       );
 
-      // Exit presentation mode cleanly restores base pose, authored material, and stops auto-started preview
+      // Exit presentation mode cleanly restores base pose, authored material, and unsubscribes realtime channel
       await clickByText(mounted.host, locale === "en" ? "Exit presentation" : "退出展示");
       await waitForCondition(() => !runtime.isPresentationMode?.(), `${framework} exit presentation`);
       expect(angleDeg(), `${framework} valve rotation restored`).toBeLessThan(0.5);
       expect(handleObj.position.y, `${framework} valve position restored`).toBeCloseTo(basePosY, 2);
       expect(beaconMesh.material, `${framework} alarm material restored`).toBe(beaconBaseMat);
-      expect(reopened.getDataService!().getObjectDataState().preview.enabled).toBe(false);
+      expect(reopened.getDataService!().getDeviceRealtimeState("conn-plant").phase).toBe("idle");
 
       mounted.cleanup();
       cleanup = null;
@@ -1017,7 +993,18 @@ describe("node motion click-open-door browser acceptance", () => {
       { name: "AgvCruise", translation: [-1, 0, -2], halfSize: 0.4, color: [0.2, 0.55, 0.9, 1] },
       { name: "AgvLive", translation: [1, 0, -2], halfSize: 0.4, color: [0.15, 0.75, 0.45, 1] }
     ]);
-    const authorEditor = createEditor();
+    const authorEditor = createEditor({
+      executor: async (): Promise<DataResponseDescriptor> => ({
+        status: 200,
+        contentType: "application/json",
+        body: JSON.stringify([{
+          deviceId: "agv-01",
+          runningStatus: 1,
+          runningStatusEnum: [{ value: 1, desc: "Running" }],
+          data: [{ key: "progress", desc: "Route Progress", valueType: "number", value: 42, unit: "%" }]
+        }])
+      })
+    });
     const loader = new ThreeGltfLoaderAdapter();
     const imported = await authorEditor.importGlbAsset({
       objectId: "agv-fleet",
@@ -1037,43 +1024,17 @@ describe("node motion click-open-door browser acceptance", () => {
       baseUrl: "https://fleet.plant.local",
       auth: { kind: "none" },
       headers: {},
-      timeoutMs: 5_000
-    });
-    expect(connCmd.ok && authorEditor.dispatch(connCmd.command).ok).toBe(true);
-    const queryCmd = buildSaveDataQueryCommand(authorEditor.getSnapshot(), {
-      id: "query-fleet",
-      connectionId: "conn-fleet",
-      name: "AGV Position",
-      path: "/api/agv/position",
-      parameters: [],
-      updatePolicy: createDefaultDataQueryUpdatePolicy(),
-      mapping: {
-        mode: "array",
-        root: [{ kind: "key", key: "items" }],
-        identity: { kind: "path", path: [{ kind: "key", key: "deviceId" }], valueType: "string" },
-        displayName: null,
-        observedAt: null,
-        sourceQuality: null,
-        properties: [{
-          key: "progress",
-          label: "Route Progress",
-          type: "number",
-          nullable: false,
-          unit: "%",
-          source: [{ kind: "key", key: "progress" }],
-          transform: { kind: "raw" },
-          range: null,
-          allowed: null
-        }]
+      timeoutMs: 5_000,
+      deviceEndpoints: {
+        deviceList: { method: "GET", readOnly: true, path: "/api/devices", parameters: [] },
+        deviceRealtime: { method: "GET", readOnly: true, path: "/api/agv/position", parameters: [] }
       }
     });
-    expect(queryCmd.ok && authorEditor.dispatch(queryCmd.command).ok).toBe(true);
-    const bindingCmd = buildSaveDataObjectBindingCommand(authorEditor.getSnapshot(), {
-      objectNodeId: "agv-fleet",
-      queryId: "query-fleet",
-      deviceId: "agv-01",
-      enabled: true,
-      details: [{ key: "progress" }]
+    expect(connCmd.ok && authorEditor.dispatch(connCmd.command).ok).toBe(true);
+    const bindingCmd = buildSaveNodeDeviceBindingCommand(authorEditor.getSnapshot(), {
+      nodeId: "agv-fleet",
+      connectionId: "conn-fleet",
+      deviceId: "agv-01"
     });
     expect(bindingCmd.ok && authorEditor.dispatch(bindingCmd.command).ok).toBe(true);
 
@@ -1172,7 +1133,13 @@ describe("node motion click-open-door browser acceptance", () => {
       let fixtureProgress = 42;
       const fleetExecutor: DataRequestExecutor = async (): Promise<DataResponseDescriptor> => ({
         status: 200,
-        body: JSON.stringify({ items: [{ deviceId: "agv-01", progress: fixtureProgress }] })
+        contentType: "application/json",
+        body: JSON.stringify([{
+          deviceId: "agv-01",
+          runningStatus: 1,
+          runningStatusEnum: [{ value: 1, desc: "Running" }],
+          data: [{ key: "progress", desc: "Route Progress", valueType: "number", value: fixtureProgress, unit: "%" }]
+        }])
       });
 
       const reopened = createEditor({ executor: fleetExecutor });
@@ -1215,7 +1182,7 @@ describe("node motion click-open-door browser acceptance", () => {
 
       // Update live progress past turn to 75% -> (4, 0, 2) facing +Z!
       fixtureProgress = 75;
-      await reopened.getDataService!().refreshPreview();
+      await reopened.getDataService!().refreshDeviceRealtime("conn-fleet");
       await waitForCondition(
         () => Math.abs(liveObj.position.x - 4) < 0.05 && Math.abs(liveObj.position.z - 2) < 0.05,
         `${framework} AgvLive at 75% (4, 0, 2)`
@@ -1853,15 +1820,18 @@ describe("node motion click-open-door browser acceptance", () => {
 
     let telemetry = { flowRate: 25, temperature: 30 };
     const createExecutor = (): DataRequestExecutor => async () => ({
-      ok: true,
       status: 200,
       contentType: "application/json",
-      body: JSON.stringify({
+      body: JSON.stringify([{
         deviceId: "pipe-01",
-        flowRate: telemetry.flowRate,
-        temperature: telemetry.temperature
-      })
-    } as DataResponseDescriptor);
+        runningStatus: 1,
+        runningStatusEnum: [{ value: 1, desc: "Running" }],
+        data: [
+          { key: "flowRate", desc: "Flow rate", valueType: "number", value: telemetry.flowRate, unit: "L/min" },
+          { key: "temperature", desc: "Temperature", valueType: "number", value: telemetry.temperature, unit: "°C" }
+        ]
+      }])
+    });
 
     const author = createEditor({ executor: createExecutor() });
     const importEq = await author.importGlbAsset({
@@ -1890,40 +1860,17 @@ describe("node motion click-open-door browser acceptance", () => {
       baseUrl: "https://telemetry.example.com",
       auth: { kind: "none" },
       headers: {},
-      timeoutMs: 5000
+      timeoutMs: 5000,
+      deviceEndpoints: {
+        deviceList: { method: "GET", readOnly: true, path: "/devices", parameters: [] },
+        deviceRealtime: { method: "GET", readOnly: true, path: "/pipe-01", parameters: [] }
+      }
     });
     expect(connCmd.ok && author.dispatch(connCmd.command).ok).toBe(true);
-    const queryCmd = buildSaveDataQueryCommand(author.getSnapshot(), {
-      id: "query-flow",
+    const bindCmd = buildSaveNodeDeviceBindingCommand(author.getSnapshot(), {
+      nodeId: "pipe",
       connectionId: "conn-flow",
-      name: "Pipe Telemetry",
-      method: "GET",
-      readOnly: true,
-      path: "/pipe-01",
-      headers: {},
-      parameters: [],
-      successCondition: null,
-      mapping: {
-        mode: "single",
-        root: [],
-        identity: { kind: "path", path: [{ kind: "key", key: "deviceId" }], valueType: "string" },
-        displayName: null,
-        properties: [
-          { key: "flowRate", label: "Flow rate", type: "number", nullable: false, unit: "L/min", source: [{ kind: "key", key: "flowRate" }], transform: { kind: "number" }, range: null, allowed: null },
-          { key: "temperature", label: "Temperature", type: "number", nullable: false, unit: "°C", source: [{ kind: "key", key: "temperature" }], transform: { kind: "number" }, range: null, allowed: null }
-        ],
-        observedAt: null,
-        sourceQuality: null
-      },
-      updatePolicy: createDefaultDataQueryUpdatePolicy()
-    });
-    expect(queryCmd.ok && author.dispatch(queryCmd.command).ok).toBe(true);
-    const bindCmd = buildSaveDataObjectBindingCommand(author.getSnapshot(), {
-      objectNodeId: "pipe",
-      queryId: "query-flow",
-      deviceId: "pipe-01",
-      enabled: true,
-      details: [{ key: "flowRate" }, { key: "temperature" }]
+      deviceId: "pipe-01"
     });
     expect(bindCmd.ok && author.dispatch(bindCmd.command).ok).toBe(true);
 
@@ -2120,7 +2067,7 @@ describe("node motion click-open-door browser acceptance", () => {
 
       // Update device speed ONLY (flowRate = 90 -> speed = 3.6), color stays #22c55e
       telemetry = { flowRate: 90, temperature: 30 };
-      await reopened.getDataService!().refreshPreview();
+      await reopened.getDataService!().refreshDeviceRealtime("conn-flow");
       const pFastStart = readPhase();
       const tFastStart = performance.now();
       await waitFrames(8);
@@ -2130,7 +2077,7 @@ describe("node motion click-open-door browser acceptance", () => {
 
       // Update device color (temperature = 90 -> #ef4444)
       telemetry = { flowRate: 90, temperature: 90 };
-      await reopened.getDataService!().refreshPreview();
+      await reopened.getDataService!().refreshDeviceRealtime("conn-flow");
       await waitForCondition(() => readHex() === "ef4444", `${framework} flow color updated to alarm red`);
 
       // Exit presentation mode -> all temporary scan-light and flow overlays cleaned up
@@ -3392,13 +3339,20 @@ describe("node motion click-open-door browser acceptance", () => {
     try {
       const texturePng = await createStripedPngBytes();
       const uvPipeGlb = createUvBoxMeshBrowserGlb("PipeMesh", [2.6, 0.9, 0.9]);
-      let telemetry = { flowRate: 25, temperature: 30 };
+      let telemetry: { flowRate: number; temperature: number } | null = { flowRate: 25, temperature: 30 };
       const createExecutor = (): DataRequestExecutor => async () => ({
-        ok: true,
         status: 200,
         contentType: "application/json",
-        body: JSON.stringify({ deviceId: "uv-pipe-01", ...telemetry })
-      } as DataResponseDescriptor);
+        body: JSON.stringify(telemetry ? [{
+          deviceId: "uv-pipe-01",
+          runningStatus: 1,
+          runningStatusEnum: [{ value: 1, desc: "Running" }],
+          data: [
+            { key: "flowRate", desc: "Flow rate", valueType: "number", value: telemetry.flowRate, unit: "m3/h" },
+            { key: "temperature", desc: "Temperature", valueType: "number", value: telemetry.temperature, unit: "C" }
+          ]
+        }] : [])
+      });
 
       const author = createEditor({ executor: createExecutor() });
       expect(author.dispatch({
@@ -3441,42 +3395,19 @@ describe("node motion click-open-door browser acceptance", () => {
         baseUrl: "https://uv-browser.example.com",
         auth: { kind: "none" },
         headers: {},
-        timeoutMs: 5000
+        timeoutMs: 5000,
+        deviceEndpoints: {
+          deviceList: { method: "GET", readOnly: true, path: "/devices", parameters: [] },
+          deviceRealtime: { method: "GET", readOnly: true, path: "/uv-pipe", parameters: [] }
+        }
       });
       expect(connCmd.ok && author.dispatch(connCmd.command).ok).toBe(true);
-      const queryCmd = buildSaveDataQueryCommand(author.getSnapshot(), {
-        id: "query-uv-browser",
-        connectionId: "conn-uv-browser",
-        name: "UV Pipe Data",
-        method: "GET",
-        readOnly: true,
-        path: "/uv-pipe",
-        headers: {},
-        parameters: [],
-        successCondition: null,
-        mapping: {
-          mode: "single",
-          root: [],
-          identity: { kind: "path", path: [{ kind: "key", key: "deviceId" }], valueType: "string" },
-          displayName: null,
-          properties: [
-            { key: "flowRate", label: "Flow rate", type: "number", nullable: false, unit: "m3/h", source: [{ kind: "key", key: "flowRate" }], transform: { kind: "raw" }, range: null, allowed: null },
-            { key: "temperature", label: "Temperature", type: "number", nullable: false, unit: "C", source: [{ kind: "key", key: "temperature" }], transform: { kind: "raw" }, range: null, allowed: null }
-          ],
-          observedAt: null,
-          sourceQuality: null
-        },
-        updatePolicy: createDefaultDataQueryUpdatePolicy()
-      });
-      expect(queryCmd.ok && author.dispatch(queryCmd.command).ok).toBe(true);
 
-      for (const objectNodeId of ["preset-pipe", "tex-pipe"] as const) {
-        const bindCmd = buildSaveDataObjectBindingCommand(author.getSnapshot(), {
-          objectNodeId,
-          queryId: "query-uv-browser",
-          deviceId: "uv-pipe-01",
-          enabled: true,
-          details: [{ key: "flowRate" }, { key: "temperature" }]
+      for (const nodeId of ["preset-pipe", "tex-pipe"] as const) {
+        const bindCmd = buildSaveNodeDeviceBindingCommand(author.getSnapshot(), {
+          nodeId,
+          connectionId: "conn-uv-browser",
+          deviceId: "uv-pipe-01"
         });
         expect(bindCmd.ok && author.dispatch(bindCmd.command).ok).toBe(true);
       }
@@ -3638,7 +3569,7 @@ describe("node motion click-open-door browser acceptance", () => {
 
         // 2. Zero speed (0) -> both freeze in place while preset overlay remains VISIBLE
         telemetry = { flowRate: 0, temperature: 30 };
-        await reopened.getDataService!().refreshPreview();
+        await reopened.getDataService!().refreshDeviceRealtime("conn-uv-browser");
         await waitFrames(2);
         const pZero = readPhase();
         const tZero = readTexOffset();
@@ -3649,7 +3580,7 @@ describe("node motion click-open-door browser acceptance", () => {
 
         // 3. Negative speed (-2.0) + alarm (90 -> #ef4444) -> both reverse smoothly, preset arrow flips & turns red, tex color untouched
         telemetry = { flowRate: -50, temperature: 90 };
-        await reopened.getDataService!().refreshPreview();
+        await reopened.getDataService!().refreshDeviceRealtime("conn-uv-browser");
         await waitForCondition(
           () => presetMat.uniforms.uFlowDir!.value === -1 && readHex() === "ef4444",
           `${framework} negative speed flip and alarm color`
@@ -3664,11 +3595,12 @@ describe("node motion click-open-door browser acceptance", () => {
         }, `${framework} both preset and texture UV reverse smoothly`);
         expect((texMesh.material as MeshStandardMaterial).color.getHexString(), `${framework} tex color protected from flow-color`).toBe(authoredColorHex);
 
-        // 4. Stop data preview -> restores base speed (0.5 forward, uFlowDir = +1) & base color (#0ea5e9)
-        reopened.getDataService!().stopPreview();
+        // 4. Missing realtime telemetry -> restores base speed (0.5 forward, uFlowDir = +1) & base color (#0ea5e9)
+        telemetry = null;
+        await reopened.getDataService!().refreshDeviceRealtime("conn-uv-browser");
         await waitForCondition(
           () => readHex() === "0ea5e9" && presetMat.uniforms.uFlowDir!.value === 1,
-          `${framework} stopPreview restores base color and direction`
+          `${framework} missing realtime restores base color and direction`
         );
 
         // 5. Exit presentation -> clean restore

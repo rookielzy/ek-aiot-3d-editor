@@ -26,7 +26,7 @@ describe("React data source workspace", () => {
     expect(screen.getByRole("button", { name: "New connection" })).toBeTruthy();
     expect(screen.getByLabelText("Search connections")).toBeTruthy();
     expect(globalThis.fetch).not.toHaveBeenCalled();
-    expect(editor.getSnapshot().dataSources).toEqual({ connections: {}, queries: {}, bindings: {} });
+    expect(editor.getSnapshot().dataSources).toEqual({ connections: {}, bindings: {} });
   });
 
   it("creates, edits, duplicates, deletes, and undoes connections through core history", async () => {
@@ -64,7 +64,11 @@ describe("React data source workspace", () => {
     const copy = duplicated.find((connection) => connection.id !== connectionId);
     expect(copy?.name).toBe("Plant API v2 copy");
     expect(copy?.id).not.toBe(connectionId);
-    expect(editor.getSnapshot().dataSources.queries).toEqual({});
+    expect(editor.getSnapshot().dataSources.bindings).toEqual({});
+    expect(screen.getByRole("button", { name: "Configure device list for Plant API v2" })).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Configure device realtime data for Plant API v2" })).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "Test request for Plant API v2" })).toBeNull();
+    expect(screen.queryByRole("button", { name: /New query/i })).toBeNull();
     expect(editor.getHistoryState()).toEqual({ undoCount: 3, redoCount: 0 });
     expect(screen.getByText("Duplicated as Plant API v2 copy.")).toBeTruthy();
 

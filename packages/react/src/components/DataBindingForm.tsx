@@ -142,7 +142,7 @@ export function DataBindingForm({
     const result = context.dispatch(built.command);
     if (!result.ok) {
       setStatusMessage(null);
-      setErrorMessage(t("dataBinding.problem.commandFailed", { detail: result.error }));
+      setErrorMessage(t("dataBinding.problem.commandFailed", { detail: result.error ?? "" }));
       return;
     }
     setErrorMessage(null);
@@ -160,7 +160,7 @@ export function DataBindingForm({
     const result = context.dispatch(built.command);
     if (!result.ok) {
       setStatusMessage(null);
-      setErrorMessage(t("dataBinding.problem.commandFailed", { detail: result.error }));
+      setErrorMessage(t("dataBinding.problem.commandFailed", { detail: result.error ?? "" }));
       return;
     }
     setErrorMessage(null);

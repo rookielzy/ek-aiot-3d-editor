@@ -3,6 +3,7 @@ import { fireEvent, render, screen, waitFor, within } from "@testing-library/rea
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
   attachGlbImportManifestMetadata,
+  buildSaveNodeDeviceBindingCommand,
   createEditor,
   createGlbImportManifest,
   type DataDeviceEndpointRequest,
@@ -231,18 +232,19 @@ describe("React object device binding", () => {
     expect(requestedUrls).toEqual(["https://plant-a.example.test/devices"]);
 
     // Large list stays virtualized (< 100 DOM options for 500 devices).
-    fireEvent.click(deviceCombobox);
-    await waitFor(() => expect(screen.getAllByRole("option").length).toBeGreaterThan(0));
-    expect(screen.getAllByRole("option").length).toBeLessThan(100);
+    openDeviceCombobox(deviceCombobox);
+    const listbox = await screen.findByRole("listbox");
+    await waitFor(() => expect(within(listbox).getAllByRole("option").length).toBeGreaterThan(0));
+    expect(within(listbox).getAllByRole("option").length).toBeLessThan(100);
 
     // Search by device name
     fireEvent.change(deviceCombobox, { target: { value: "Water pump 12" } });
-    expect(await screen.findByRole("option", { name: /Water pump 12.*pump-12/ })).toBeTruthy();
+    expect(await within(listbox).findByRole("option", { name: /^Water pump 12\s*pump-12$/ })).toBeTruthy();
 
     // Search by device ID and pick immediately (no Save/Cancel button needed).
     const historyBeforeBind = editor.getHistoryState();
     fireEvent.change(deviceCombobox, { target: { value: "pump-499" } });
-    fireEvent.click(await screen.findByRole("option", { name: /Water pump 499.*pump-499/ }));
+    fireEvent.click(await within(listbox).findByRole("option", { name: /^Water pump 499\s*pump-499$/ }));
 
     expect(editor.getSnapshot().dataSources.bindings["object-a"]).toEqual({
       nodeId: "object-a",
@@ -277,8 +279,9 @@ describe("React object device binding", () => {
 
     // Picking a device from Plant B replaces the saved binding in one undoable step.
     const plantBCombobox = await inspector.findByRole("combobox", { name: "Search by device name or ID" });
-    fireEvent.click(plantBCombobox);
-    fireEvent.click(await screen.findByRole("option", { name: /Inlet valve.*valve-1/ }));
+    openDeviceCombobox(plantBCombobox);
+    const plantBListbox = await screen.findByRole("listbox");
+    fireEvent.click(await within(plantBListbox).findByRole("option", { name: /Inlet valve.*valve-1/ }));
     expect(editor.getSnapshot().dataSources.bindings["object-a"]).toEqual({
       nodeId: "object-a",
       connectionId: "conn-b",
@@ -301,19 +304,23 @@ describe("React object device binding", () => {
     });
 
     // Manual Refresh fetches newly added backend devices.
+    await inspector.findByRole("combobox", { name: "Search by device name or ID" });
+    const countBeforeRefresh = requestedUrls.length;
     plantBDevices = [
       { deviceId: "valve-1", deviceName: "Inlet valve" },
       { deviceId: "valve-2", deviceName: "Outlet valve" }
     ];
     fireEvent.click(inspector.getByRole("button", { name: "Refresh list" }));
-    await waitFor(() => expect(requestedUrls).toHaveLength(3));
+    await waitFor(() => expect(requestedUrls).toHaveLength(countBeforeRefresh + 1));
     const refreshedCombobox = await inspector.findByRole("combobox", { name: "Search by device name or ID" });
-    fireEvent.click(refreshedCombobox);
+    openDeviceCombobox(refreshedCombobox);
+    const refreshedListbox = await screen.findByRole("listbox");
     fireEvent.change(refreshedCombobox, { target: { value: "Outlet" } });
-    expect(await screen.findByRole("option", { name: /Outlet valve.*valve-2/ })).toBeTruthy();
+    expect(await within(refreshedListbox).findByRole("option", { name: /Outlet valve.*valve-2/ })).toBeTruthy();
+    fireEvent.keyDown(refreshedCombobox, { key: "Escape" });
 
     // Unbind is immediate and undoable/redoable.
-    fireEvent.click(inspector.getByRole("button", { name: "Unbind" }));
+    fireEvent.click(await inspector.findByRole("button", { name: "Unbind" }));
     expect(editor.getSnapshot().dataSources.bindings).toEqual({});
     expect(inspector.queryByRole("region", { name: "Current binding" })).toBeNull();
     act(() => { editor.undo(); });
@@ -354,8 +361,9 @@ describe("React object device binding", () => {
     fireEvent.click(screen.getByTitle("Pump object"));
     selectWorkbenchOption(inspector.getByRole("combobox", { name: "Data source" }), "Plant A");
     const ownerCombo = await inspector.findByRole("combobox", { name: "Search by device name or ID" });
-    fireEvent.click(ownerCombo);
-    fireEvent.click(await screen.findByRole("option", { name: /Main pump.*pump-1/ }));
+    openDeviceCombobox(ownerCombo);
+    const ownerListbox = await screen.findByRole("listbox");
+    fireEvent.click(await within(ownerListbox).findByRole("option", { name: /Main pump.*pump-1/ }));
     expect(editor.getSnapshot().dataSources.bindings["object-a"]).toEqual({
       nodeId: "object-a",
       connectionId: "conn-a",
@@ -367,8 +375,9 @@ describe("React object device binding", () => {
     fireEvent.click(screen.getByTitle("Impeller"));
     selectWorkbenchOption(inspector.getByRole("combobox", { name: "Data source" }), "Plant A");
     const childCombo = await inspector.findByRole("combobox", { name: "Search by device name or ID" });
-    fireEvent.click(childCombo);
-    fireEvent.click(await screen.findByRole("option", { name: /Main pump.*pump-1/ }));
+    openDeviceCombobox(childCombo);
+    const childListbox = await screen.findByRole("listbox");
+    fireEvent.click(await within(childListbox).findByRole("option", { name: /Main pump.*pump-1/ }));
 
     expect(editor.getSnapshot().dataSources.bindings[imported.id]).toEqual({
       nodeId: imported.id,
@@ -399,7 +408,95 @@ describe("React object device binding", () => {
     view.unmount();
     editor.dispose();
   });
+
+  it("tolerantly retains the saved binding with inline guidance and retry/refresh when deviceList fails or omits the saved device", async () => {
+    let phase: "fail" | "omitted" | "restored" = "fail";
+    let requestCount = 0;
+    const executor = vi.fn<DataRequestExecutor>(async () => {
+      requestCount += 1;
+      if (phase === "fail") {
+        return jsonResponse({ error: "offline" }, 503);
+      }
+      if (phase === "omitted") {
+        return jsonResponse([{ deviceId: "pump-2", deviceName: "Backup pump" }]);
+      }
+      return jsonResponse([
+        { deviceId: "pump-1", deviceName: "Primary pump" },
+        { deviceId: "pump-2", deviceName: "Backup pump" }
+      ]);
+    });
+
+    const editor = createEditor({ executor });
+    seedGlbWithImportedChild(editor, "object-a", "Pump object", "Impeller");
+    seedConnection(editor, {
+      id: "conn-a",
+      name: "Plant A",
+      baseUrl: "https://plant-a.example.test",
+      deviceList: { method: "GET", readOnly: true, path: "/devices", parameters: [] },
+      deviceRealtime: { method: "GET", readOnly: true, path: "/realtime", parameters: [] }
+    });
+    const builtBinding = buildSaveNodeDeviceBindingCommand(editor.getSnapshot(), {
+      nodeId: "object-a",
+      connectionId: "conn-a",
+      deviceId: "pump-1"
+    });
+    if (!builtBinding.ok) throw new Error(builtBinding.problems.map((problem) => problem.message).join("\n"));
+    expect(editor.dispatch(builtBinding.command).ok).toBe(true);
+
+    const view = render(<EditorWorkbench editor={editor} locale="en" rendererFactory={fakeRenderer} />);
+    const inspector = within(screen.getByLabelText("Scene inspector"));
+    fireEvent.click(screen.getByTitle("Pump object"));
+    fireEvent.click(inspector.getByRole("tab", { name: "Device data" }));
+
+    // 1. deviceList fails -> binding stays intact & visible with error alert + Retry button
+    const alert = await inspector.findByRole("alert");
+    expect(alert.textContent).toContain("Could not load device list");
+    expect(alert.textContent).toContain("HTTP 503");
+    const summaryOnFail = inspector.getByRole("region", { name: "Current binding" });
+    expect(summaryOnFail.textContent).toContain("Plant A");
+    expect(summaryOnFail.textContent).toContain("pump-1");
+    expect(editor.getSnapshot().dataSources.bindings["object-a"]).toEqual({
+      nodeId: "object-a",
+      connectionId: "conn-a",
+      deviceId: "pump-1"
+    });
+
+    // 2. Retry returns a device list that omits pump-1 -> keeps binding + shows missing-device notice
+    phase = "omitted";
+    fireEvent.click(within(alert).getByRole("button", { name: "Retry" }));
+    await waitFor(() => expect(requestCount).toBe(2));
+    expect(await inspector.findByText(/Saved device pump-1 was not found in the latest device list/i)).toBeTruthy();
+    expect(inspector.getByRole("region", { name: "Current binding" }).textContent).toContain("pump-1");
+    expect(editor.getSnapshot().dataSources.bindings["object-a"]).toEqual({
+      nodeId: "object-a",
+      connectionId: "conn-a",
+      deviceId: "pump-1"
+    });
+
+    // 3. Refresh list once backend restores pump-1 -> resolves display name & clears notice
+    phase = "restored";
+    fireEvent.click(inspector.getByRole("button", { name: "Refresh list" }));
+    await waitFor(() => expect(requestCount).toBe(3));
+    await waitFor(() => {
+      expect(inspector.getByRole("region", { name: "Current binding" }).textContent).toContain("Primary pump");
+    });
+    expect(inspector.queryByText(/Saved device pump-1 was not found/i)).toBeNull();
+
+    // 4. Localized zh-CN copy renders cleanly
+    view.rerender(<EditorWorkbench editor={editor} locale="zh-CN" rendererFactory={fakeRenderer} />);
+    expect(inspector.getByRole("region", { name: "当前设备绑定" }).textContent).toContain("Primary pump");
+    expect(inspector.getByRole("button", { name: "解除绑定" })).toBeTruthy();
+    expect(inspector.getByRole("button", { name: "刷新列表" })).toBeTruthy();
+
+    view.unmount();
+    editor.dispose();
+  });
 });
+
+function openDeviceCombobox(input: HTMLElement): void {
+  fireEvent.mouseDown(input);
+  fireEvent.click(input);
+}
 
 function seedGlbWithImportedChild(
   editor: ReturnType<typeof createEditor>,

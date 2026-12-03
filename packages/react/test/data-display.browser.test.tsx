@@ -148,7 +148,6 @@ it("picks a card in the viewport and drags its X translation handle", async () =
     source: { connectionId: "plant", deviceId: "pump", fieldKey: "temperature" }
   });
   editor.dispatch({ type: "select-node", nodeId: null });
-  await editor.getDataService()?.startPreview();
   editor.transformMode.set("rotate");
   const host = document.body.appendChild(document.createElement("div"));
   host.style.height = "700px";

@@ -117,15 +117,16 @@ describe("React data configuration dialogs", () => {
     expect(dialog.open).toBe(true);
   });
 
-  it("opens the request tester in a dialog, reports its own draft, and restores the row trigger", async () => {
+  it("opens the standard endpoint tester in a dialog, reports its own draft, and restores the row trigger", async () => {
     const editor = createEditor();
     render(<EditorWorkbench editor={editor} rendererFactory={fakeRenderer} rightPanel={() => null} />);
     openDataPanel();
     await createConnection("Plant API", "https://api.example.test/v1");
-    const testButton = screen.getByRole("button", { name: "Test request for Plant API" });
+    expect(screen.queryByRole("button", { name: "Test request for Plant API" })).toBeNull();
+    const listButton = screen.getByRole("button", { name: "Configure device list for Plant API" });
 
-    fireEvent.click(testButton);
-    const dialog = screen.getByRole("dialog", { name: "Request tester" });
+    fireEvent.click(listButton);
+    const dialog = screen.getByRole("dialog", { name: "Device list" });
     const pathInput = within(dialog).getByLabelText("Request path") as HTMLInputElement;
     await waitFor(() => expect(document.activeElement).toBe(pathInput));
     expect(within(dialog).getByRole("group", { name: "Connection" })).toBeTruthy();
@@ -139,11 +140,11 @@ describe("React data configuration dialogs", () => {
     expect(pathInput.value).toBe("/devices");
     fireEvent.click(within(dialog).getByRole("button", { name: "Close request" }));
     fireEvent.click(screen.getByRole("button", { name: "Discard changes" }));
-    await waitFor(() => expect(screen.queryByRole("dialog", { name: "Request tester" })).toBeNull());
-    expect(document.activeElement).toBe(testButton);
+    await waitFor(() => expect(screen.queryByRole("dialog", { name: "Device list" })).toBeNull());
+    expect(document.activeElement).toBe(listButton);
 
-    fireEvent.click(testButton);
-    const reopened = screen.getByRole("dialog", { name: "Request tester" });
+    fireEvent.click(listButton);
+    const reopened = screen.getByRole("dialog", { name: "Device list" });
     const reopenedPath = within(reopened).getByLabelText("Request path") as HTMLInputElement;
     expect(reopenedPath.value).toBe("");
     expect(screen.queryByRole("alertdialog")).toBeNull();
@@ -155,21 +156,21 @@ describe("React data configuration dialogs", () => {
     fireEvent.keyDown(screen.getByRole("alertdialog", { name: "Discard unsaved changes?" }), { key: "Escape" });
     expect(screen.queryByRole("alertdialog")).toBeNull();
     expect(reopenedPath.value).toBe("/units");
-    expect(screen.getByRole("dialog", { name: "Request tester" })).toBe(reopened);
+    expect(screen.getByRole("dialog", { name: "Device list" })).toBe(reopened);
   });
 
-  it("closes an untouched request tester without a discard prompt", async () => {
+  it("closes an untouched endpoint dialog without a discard prompt", async () => {
     const editor = createEditor();
     render(<EditorWorkbench editor={editor} rendererFactory={fakeRenderer} rightPanel={() => null} />);
     openDataPanel();
     await createConnection("Offline API", "https://offline.example.test");
 
-    fireEvent.click(screen.getByRole("button", { name: "Test request for Offline API" }));
+    fireEvent.click(screen.getByRole("button", { name: "Configure device list for Offline API" }));
     fireEvent.click(screen.getByRole("button", { name: "Close request" }));
 
     expect(screen.queryByRole("alertdialog")).toBeNull();
     await waitFor(() => expect(screen.queryByLabelText("Request path")).toBeNull());
-    expect(document.activeElement).toBe(screen.getByRole("button", { name: "Test request for Offline API" }));
+    expect(document.activeElement).toBe(screen.getByRole("button", { name: "Configure device list for Offline API" }));
   });
 
   it("offers standard endpoint configuration without creating a mapped query", async () => {

@@ -2,7 +2,7 @@ import { act, fireEvent, waitFor, within } from "@testing-library/react";
 import { AnimationClip, BoxGeometry, ClampToEdgeWrapping, Group, Material, Mesh, MeshBasicMaterial, MeshStandardMaterial, Points, QuaternionKeyframeTrack, RepeatWrapping, ShaderMaterial, Texture, Vector3, VectorKeyframeTrack } from "three";
 import { expect } from "vitest";
 import {
-  AssetResolverBridge, attachGlbImportManifestMetadata, buildDataConfigProblems, buildSaveDataConnectionCommand, buildSaveDataObjectBindingCommand, buildSaveDataQueryCommand, createDefaultDataQueryUpdatePolicy, createEditor, createGlbImportManifest, getNodeAvailableMaterialSlots, getNodeMotions, planGlbImportRemap,
+  AssetResolverBridge, attachGlbImportManifestMetadata, buildDataConfigProblems, buildDeleteNodeDeviceBindingCommand, buildSaveDataConnectionCommand, buildSaveNodeDeviceBindingCommand, createEditor, createGlbImportManifest, getNodeAvailableMaterialSlots, getNodeMotions, planGlbImportRemap,
   type DataRequestExecutor, type DataResponseDescriptor, type Editor, type GltfLoaderAdapter, type NodeMotion, type RendererLike, type SceneImportedGlbNode, type SupportedLocale
 } from "@ek-aiot/3d-editor-core";
 
@@ -1247,10 +1247,23 @@ export async function verifyWorkbenchDeviceDataMotion(
   selectOption: (trigger: HTMLElement, value: string) => void | Promise<void>
 ) {
   window.localStorage?.removeItem?.("ek-aiot.workbench.locale");
-  let payload = { items: [{ id: "valve-01", temp: 45, opening: 42 }] };
-  const executor: DataRequestExecutor = async (): Promise<DataResponseDescriptor> => ({
+  let reading = { temp: 45, opening: 42 };
+  const executor: DataRequestExecutor = async (request): Promise<DataResponseDescriptor> => ({
     status: 200,
-    body: JSON.stringify(payload)
+    contentType: "application/json",
+    body: JSON.stringify(
+      new URL(request.url).pathname === "/api/devices"
+        ? [{ deviceId: "valve-01", deviceName: "Main Valve" }]
+        : [{
+          deviceId: "valve-01",
+          runningStatus: 1,
+          runningStatusEnum: [{ value: 0, desc: "Stopped" }, { value: 1, desc: "Running" }],
+          data: [
+            { key: "temperature", desc: "Temperature", valueType: "number", value: reading.temp, unit: "°C" },
+            { key: "opening", desc: "Opening", valueType: "number", value: reading.opening, unit: "%" }
+          ]
+        }]
+    )
   });
 
   const editor = createEditor({ executor });
@@ -1269,60 +1282,19 @@ export async function verifyWorkbenchDeviceDataMotion(
     baseUrl: "https://plant.example.test",
     auth: { kind: "none" },
     headers: {},
-    timeoutMs: 5_000
+    timeoutMs: 5_000,
+    deviceEndpoints: {
+      deviceList: { method: "GET", readOnly: true, path: "/api/devices", parameters: [] },
+      deviceRealtime: { method: "GET", readOnly: true, path: "/api/realtime", parameters: [] }
+    }
   });
   expect(connCmd.ok).toBe(true);
   expect(editor.dispatch(connCmd.ok ? connCmd.command : { type: "select-node", nodeId: null }).ok).toBe(true);
 
-  const queryCmd = buildSaveDataQueryCommand(editor.getSnapshot(), {
-    id: "query-valve",
+  const bindingCmd = buildSaveNodeDeviceBindingCommand(editor.getSnapshot(), {
+    nodeId: "valve",
     connectionId: "conn-plant",
-    name: "Valve Telemetry",
-    path: "/api/valves",
-    parameters: [],
-    updatePolicy: createDefaultDataQueryUpdatePolicy(),
-    mapping: {
-      mode: "array",
-      root: [{ kind: "key", key: "items" }],
-      identity: { kind: "path", path: [{ kind: "key", key: "id" }], valueType: "string" },
-      displayName: null,
-      observedAt: null,
-      sourceQuality: null,
-      properties: [
-        {
-          key: "temperature",
-          label: "Temperature",
-          type: "number",
-          nullable: false,
-          unit: "°C",
-          source: [{ kind: "key", key: "temp" }],
-          transform: { kind: "raw" },
-          range: null,
-          allowed: null
-        },
-        {
-          key: "opening",
-          label: "Opening",
-          type: "number",
-          nullable: false,
-          unit: "%",
-          source: [{ kind: "key", key: "opening" }],
-          transform: { kind: "raw" },
-          range: null,
-          allowed: null
-        }
-      ]
-    }
-  });
-  expect(queryCmd.ok).toBe(true);
-  expect(editor.dispatch(queryCmd.ok ? queryCmd.command : { type: "select-node", nodeId: null }).ok).toBe(true);
-
-  const bindingCmd = buildSaveDataObjectBindingCommand(editor.getSnapshot(), {
-    objectNodeId: "valve",
-    queryId: "query-valve",
-    deviceId: "valve-01",
-    enabled: true,
-    details: [{ key: "temperature" }, { key: "opening" }]
+    deviceId: "valve-01"
   });
   expect(bindingCmd.ok).toBe(true);
   expect(editor.dispatch(bindingCmd.ok ? bindingCmd.command : { type: "select-node", nodeId: null }).ok).toBe(true);
@@ -1374,7 +1346,7 @@ export async function verifyWorkbenchDeviceDataMotion(
       duration: "Duration (s)",
       trigger: "Trigger",
       invalidDataRange: "Enter a finite input range where min and max differ.",
-      missingBinding: "The referenced device data binding is missing. Bind the object or choose another data source.",
+      missingBinding: "The referenced device binding is missing. Bind the model node or choose another data source.",
       enterPresentation: "Presentation mode",
       exitPresentation: "Exit presentation"
     }
@@ -1395,7 +1367,7 @@ export async function verifyWorkbenchDeviceDataMotion(
       duration: "时长 (秒)",
       trigger: "触发方式",
       invalidDataRange: "请输入有限的输入范围，且最小值与最大值不能相等。",
-      missingBinding: "引用的设备数据绑定缺失，请先为对象绑定数据或选择其他数据来源。",
+      missingBinding: "引用的设备绑定缺失，请先为模型节点绑定设备或选择其他数据来源。",
       enterPresentation: "展示模式",
       exitPresentation: "退出展示"
     };
@@ -1416,7 +1388,7 @@ export async function verifyWorkbenchDeviceDataMotion(
     await waitFor(() => expect(getNodeMotions(editor.getSnapshot().nodes[handleId])).toHaveLength(1));
     const cards = () => [...motionPanel.querySelectorAll<HTMLElement>("[data-motion-index]")];
     const mapCard = within(cards()[0]!);
-    await selectOption(mapCard.getByRole("combobox", { name: labels.dataProperty, exact: true }), "opening");
+    await selectOption(await mapCard.findByRole("combobox", { name: labels.dataProperty, exact: true }), "opening");
     await waitFor(() => expect(getNodeMotions(editor.getSnapshot().nodes[handleId])[0]).toMatchObject({
       kind: "data-mapping",
       propertyKey: "opening",
@@ -1444,7 +1416,7 @@ export async function verifyWorkbenchDeviceDataMotion(
     fireEvent.input(durationInput, { target: { value: "0.1" } });
     fireEvent.keyDown(durationInput, { key: "Enter" });
     await selectOption(alarmCard.getByRole("combobox", { name: labels.trigger, exact: true }), "data-condition");
-    await selectOption(alarmCard.getByRole("combobox", { name: labels.dataProperty, exact: true }), "temperature");
+    await selectOption(await alarmCard.findByRole("combobox", { name: labels.dataProperty, exact: true }), "temperature");
     await selectOption(alarmCard.getByRole("combobox", { name: labels.dataOperator, exact: true }), "gt");
     const threshold = alarmCard.getByRole<HTMLInputElement>("spinbutton", { name: labels.dataValue, exact: true });
     fireEvent.input(threshold, { target: { value: "80" } });
@@ -1461,7 +1433,8 @@ export async function verifyWorkbenchDeviceDataMotion(
 
     // 4. Deleting binding surfaces missing-binding inline warning; undo restores it cleanly
     act(() => {
-      editor.dispatch({ type: "delete-data-object-binding", objectNodeId: "valve" });
+      const delCmd = buildDeleteNodeDeviceBindingCommand(editor.getSnapshot(), "valve");
+      expect(delCmd.ok && editor.dispatch(delCmd.command).ok).toBe(true);
     });
     await waitFor(() => expect(motionPanel.textContent).toContain(labels.missingBinding));
     act(() => {
@@ -1487,9 +1460,9 @@ export async function verifyWorkbenchDeviceDataMotion(
     expect(angleDeg()).toBeCloseTo(37.8, 1);
 
     // New reading arrives: temp crosses > 80 and opening moves to 80% (72°)
-    payload = { items: [{ id: "valve-01", temp: 85, opening: 80 }] };
+    reading = { temp: 85, opening: 80 };
     await act(async () => {
-      await editor.getDataService!().refreshPreview();
+      await editor.getDataService!().refreshDeviceRealtime("conn-plant");
     });
     await waitFor(() => expect(angleDeg()).toBeCloseTo(72, 1), { timeout: 3000 });
     await waitFor(() => expect((handleObj.material as MeshStandardMaterial).emissive.getHex()).toBe(0xf59e0b), { timeout: 3000 });
@@ -1519,10 +1492,22 @@ export async function verifyWorkbenchPathMotion(
   selectOption: (trigger: HTMLElement, value: string) => void | Promise<void>
 ) {
   window.localStorage?.removeItem?.("ek-aiot.workbench.locale");
-  let payload: unknown = { items: [{ id: "agv-01", progress: 42 }] };
-  const executor: DataRequestExecutor = async (): Promise<DataResponseDescriptor> => ({
+  let progressValue = 42;
+  const executor: DataRequestExecutor = async (request): Promise<DataResponseDescriptor> => ({
     status: 200,
-    body: JSON.stringify(payload)
+    contentType: "application/json",
+    body: JSON.stringify(
+      new URL(request.url).pathname === "/api/devices"
+        ? [{ deviceId: "agv-01", deviceName: "AGV 01" }]
+        : [{
+          deviceId: "agv-01",
+          runningStatus: 1,
+          runningStatusEnum: [{ value: 1, desc: "Running" }],
+          data: [
+            { key: "progress", desc: "Progress", valueType: "number", value: progressValue, unit: "%" }
+          ]
+        }]
+    )
   });
 
   const editor = createEditor({ executor });
@@ -1544,45 +1529,17 @@ export async function verifyWorkbenchPathMotion(
     baseUrl: "https://fleet.example.test",
     auth: { kind: "none" },
     headers: {},
-    timeoutMs: 5_000
-  });
-  expect(connCmd.ok && editor.dispatch(connCmd.command).ok).toBe(true);
-  const queryCmd = buildSaveDataQueryCommand(editor.getSnapshot(), {
-    id: "query-agv",
-    connectionId: "conn-agv",
-    name: "AGV Telemetry",
-    path: "/api/agv",
-    parameters: [],
-    updatePolicy: createDefaultDataQueryUpdatePolicy(),
-    mapping: {
-      mode: "array",
-      root: [{ kind: "key", key: "items" }],
-      identity: { kind: "path", path: [{ kind: "key", key: "id" }], valueType: "string" },
-      displayName: null,
-      observedAt: null,
-      sourceQuality: null,
-      properties: [
-        {
-          key: "progress",
-          label: "Progress",
-          type: "number",
-          nullable: false,
-          unit: "%",
-          source: [{ kind: "key", key: "progress" }],
-          transform: { kind: "raw" },
-          range: null,
-          allowed: null
-        }
-      ]
+    timeoutMs: 5_000,
+    deviceEndpoints: {
+      deviceList: { method: "GET", readOnly: true, path: "/api/devices", parameters: [] },
+      deviceRealtime: { method: "GET", readOnly: true, path: "/api/agv", parameters: [] }
     }
   });
-  expect(queryCmd.ok && editor.dispatch(queryCmd.command).ok).toBe(true);
-  const bindingCmd = buildSaveDataObjectBindingCommand(editor.getSnapshot(), {
-    objectNodeId: "agv",
-    queryId: "query-agv",
-    deviceId: "agv-01",
-    enabled: true,
-    details: [{ key: "progress" }]
+  expect(connCmd.ok && editor.dispatch(connCmd.command).ok).toBe(true);
+  const bindingCmd = buildSaveNodeDeviceBindingCommand(editor.getSnapshot(), {
+    nodeId: "agv",
+    connectionId: "conn-agv",
+    deviceId: "agv-01"
   });
   expect(bindingCmd.ok && editor.dispatch(bindingCmd.command).ok).toBe(true);
 
@@ -1732,7 +1689,7 @@ export async function verifyWorkbenchPathMotion(
     await waitFor(() => expect(getNodeMotions(editor.getSnapshot().nodes.agv)).toHaveLength(2));
     const mapCard = within(cards()[1]!);
     await selectOption(mapCard.getByRole("combobox", { name: labels.dataMappingProperty, exact: true }), "path-progress");
-    await selectOption(mapCard.getByRole("combobox", { name: labels.dataProperty, exact: true }), "progress");
+    await selectOption(await mapCard.findByRole("combobox", { name: labels.dataProperty, exact: true }), "progress");
     await waitFor(() => expect(getNodeMotions(editor.getSnapshot().nodes.agv)[1]).toMatchObject({
       kind: "data-mapping",
       property: "path-progress",
@@ -1759,9 +1716,9 @@ export async function verifyWorkbenchPathMotion(
     expect(agvObj.position.z).toBeCloseTo(0, 2);
     expect(forwardDir().x).toBeCloseTo(1, 2);
 
-    payload = { items: [{ id: "agv-01", progress: 75 }] };
+    progressValue = 75;
     await act(async () => {
-      await editor.getDataService!().refreshPreview();
+      await editor.getDataService!().refreshDeviceRealtime("conn-agv");
     });
     await waitFor(() => expect(agvObj.position.z).toBeCloseTo(3, 2), { timeout: 3000 });
     expect(agvObj.position.x).toBeCloseTo(6, 2);
@@ -2543,12 +2500,23 @@ export async function verifyWorkbenchScanLightAndFlow(
 ) {
   window.localStorage?.removeItem?.("ek-aiot.workbench.locale");
   let telemetry = { flowRate: 25, temperature: 30 };
-  const executor: DataRequestExecutor = async () => ({
-    ok: true,
+  const executor: DataRequestExecutor = async (request) => ({
     status: 200,
     contentType: "application/json",
-    body: JSON.stringify({ deviceId: "pipe-01", flowRate: telemetry.flowRate, temperature: telemetry.temperature })
-  } as DataResponseDescriptor);
+    body: JSON.stringify(
+      new URL(request.url).pathname === "/devices"
+        ? [{ deviceId: "pipe-01", deviceName: "Main Pipe" }]
+        : [{
+          deviceId: "pipe-01",
+          runningStatus: 1,
+          runningStatusEnum: [{ value: 1, desc: "Running" }],
+          data: [
+            { key: "flowRate", desc: "Flow rate", valueType: "number", value: telemetry.flowRate, unit: "L/min" },
+            { key: "temperature", desc: "Temperature", valueType: "number", value: telemetry.temperature, unit: "°C" }
+          ]
+        }]
+    )
+  });
 
   const editor = createEditor({ executor });
   editor.dispatch({
@@ -2564,40 +2532,17 @@ export async function verifyWorkbenchScanLightAndFlow(
     baseUrl: "https://telemetry.example.com",
     auth: { kind: "none" },
     headers: {},
-    timeoutMs: 5000
+    timeoutMs: 5000,
+    deviceEndpoints: {
+      deviceList: { method: "GET", readOnly: true, path: "/devices", parameters: [] },
+      deviceRealtime: { method: "GET", readOnly: true, path: "/pipe", parameters: [] }
+    }
   });
   expect(connCmd.ok && editor.dispatch(connCmd.command).ok).toBe(true);
-  const queryCmd = buildSaveDataQueryCommand(editor.getSnapshot(), {
-    id: "query-pipe",
+  const bindCmd = buildSaveNodeDeviceBindingCommand(editor.getSnapshot(), {
+    nodeId: "pipe",
     connectionId: "conn-pipe",
-    name: "Pipe Data",
-    method: "GET",
-    readOnly: true,
-    path: "/pipe",
-    headers: {},
-    parameters: [],
-    successCondition: null,
-    mapping: {
-      mode: "single",
-      root: [],
-      identity: { kind: "path", path: [{ kind: "key", key: "deviceId" }], valueType: "string" },
-      displayName: null,
-      properties: [
-        { key: "flowRate", label: "Flow rate", type: "number", nullable: false, unit: "L/min", source: [{ kind: "key", key: "flowRate" }], transform: { kind: "number" }, range: null, allowed: null },
-        { key: "temperature", label: "Temperature", type: "number", nullable: false, unit: "°C", source: [{ kind: "key", key: "temperature" }], transform: { kind: "number" }, range: null, allowed: null }
-      ],
-      observedAt: null,
-      sourceQuality: null
-    },
-    updatePolicy: createDefaultDataQueryUpdatePolicy()
-  });
-  expect(queryCmd.ok && editor.dispatch(queryCmd.command).ok).toBe(true);
-  const bindCmd = buildSaveDataObjectBindingCommand(editor.getSnapshot(), {
-    objectNodeId: "pipe",
-    queryId: "query-pipe",
-    deviceId: "pipe-01",
-    enabled: true,
-    details: [{ key: "flowRate" }, { key: "temperature" }]
+    deviceId: "pipe-01"
   });
   expect(bindCmd.ok && editor.dispatch(bindCmd.command).ok).toBe(true);
 
@@ -2772,6 +2717,7 @@ export async function verifyWorkbenchScanLightAndFlow(
     await waitFor(() => expect(getNodeMotions(editor.getSnapshot().nodes.pipe)).toHaveLength(3));
     const speedMapCard = within(motionPanel.querySelector<HTMLElement>("[data-motion-index='2']")!);
     await selectOption(speedMapCard.getByRole("combobox", { name: labels.dataMappingProperty, exact: true }), "flow-speed");
+    await selectOption(await speedMapCard.findByRole("combobox", { name: labels.dataProperty, exact: true }), "flowRate");
     await waitFor(() => expect(getNodeMotions(editor.getSnapshot().nodes.pipe)[2]).toMatchObject({
       kind: "data-mapping",
       property: "flow-speed",
@@ -2783,7 +2729,7 @@ export async function verifyWorkbenchScanLightAndFlow(
     await waitFor(() => expect(getNodeMotions(editor.getSnapshot().nodes.pipe)).toHaveLength(4));
     const colorMapCard = within(motionPanel.querySelector<HTMLElement>("[data-motion-index='3']")!);
     await selectOption(colorMapCard.getByRole("combobox", { name: labels.dataMappingProperty, exact: true }), "flow-color");
-    await selectOption(colorMapCard.getByRole("combobox", { name: labels.dataProperty, exact: true }), "temperature");
+    await selectOption(await colorMapCard.findByRole("combobox", { name: labels.dataProperty, exact: true }), "temperature");
     // Seeded 1 rule (>= 50 -> #ef4444); update threshold to 80, add a second rule, then remove the second rule
     const rule1Val = colorMapCard.getByRole<HTMLInputElement>("spinbutton", { name: labels.rule1Value, exact: true });
     fireEvent.input(rule1Val, { target: { value: "80" } });
@@ -2812,7 +2758,7 @@ export async function verifyWorkbenchScanLightAndFlow(
 
     telemetry = { flowRate: 75, temperature: 85 };
     await act(async () => {
-      await editor.getDataService!().refreshPreview();
+      await editor.getDataService!().refreshDeviceRealtime("conn-pipe");
     });
     let flowOverlay: Mesh | null = null;
     runtime.scene.traverse((obj) => {
@@ -4333,12 +4279,23 @@ export async function verifyWorkbenchUvRealtimeDataMapping(
 ) {
   window.localStorage?.removeItem?.("ek-aiot.workbench.locale");
   let telemetry = { flowRate: 25, temperature: 30 };
-  const executor: DataRequestExecutor = async () => ({
-    ok: true,
+  const executor: DataRequestExecutor = async (request) => ({
     status: 200,
     contentType: "application/json",
-    body: JSON.stringify({ deviceId: "pipe-rt-01", ...telemetry })
-  } as DataResponseDescriptor);
+    body: JSON.stringify(
+      new URL(request.url).pathname === "/devices"
+        ? [{ deviceId: "pipe-rt-01", deviceName: "UV Pipe" }]
+        : [{
+          deviceId: "pipe-rt-01",
+          runningStatus: 1,
+          runningStatusEnum: [{ value: 1, desc: "Running" }],
+          data: [
+            { key: "flowRate", desc: "Flow rate", valueType: "number", value: telemetry.flowRate, unit: "m3/h" },
+            { key: "temperature", desc: "Temperature", valueType: "number", value: telemetry.temperature, unit: "C" }
+          ]
+        }]
+    )
+  });
 
   const editor = createEditor({ executor });
   editor.dispatch({
@@ -4354,40 +4311,17 @@ export async function verifyWorkbenchUvRealtimeDataMapping(
     baseUrl: "https://pipe-rt.example.com",
     auth: { kind: "none" },
     headers: {},
-    timeoutMs: 5000
+    timeoutMs: 5000,
+    deviceEndpoints: {
+      deviceList: { method: "GET", readOnly: true, path: "/devices", parameters: [] },
+      deviceRealtime: { method: "GET", readOnly: true, path: "/pipe-rt", parameters: [] }
+    }
   });
   expect(connCmd.ok && editor.dispatch(connCmd.command).ok).toBe(true);
-  const queryCmd = buildSaveDataQueryCommand(editor.getSnapshot(), {
-    id: "query-uv-rt",
+  const bindCmd = buildSaveNodeDeviceBindingCommand(editor.getSnapshot(), {
+    nodeId: "pipe",
     connectionId: "conn-uv-rt",
-    name: "Pipe RT Telemetry",
-    method: "GET",
-    readOnly: true,
-    path: "/pipe-rt",
-    headers: {},
-    parameters: [],
-    successCondition: null,
-    mapping: {
-      mode: "single",
-      root: [],
-      identity: { kind: "path", path: [{ kind: "key", key: "deviceId" }], valueType: "string" },
-      displayName: null,
-      properties: [
-        { key: "flowRate", label: "Flow rate", type: "number", nullable: false, unit: "m3/h", source: [{ kind: "key", key: "flowRate" }], transform: { kind: "raw" }, range: null, allowed: null },
-        { key: "temperature", label: "Temperature", type: "number", nullable: false, unit: "C", source: [{ kind: "key", key: "temperature" }], transform: { kind: "raw" }, range: null, allowed: null }
-      ],
-      observedAt: null,
-      sourceQuality: null
-    },
-    updatePolicy: createDefaultDataQueryUpdatePolicy()
-  });
-  expect(queryCmd.ok && editor.dispatch(queryCmd.command).ok).toBe(true);
-  const bindCmd = buildSaveDataObjectBindingCommand(editor.getSnapshot(), {
-    objectNodeId: "pipe",
-    queryId: "query-uv-rt",
-    deviceId: "pipe-rt-01",
-    enabled: true,
-    details: [{ key: "flowRate" }, { key: "temperature" }]
+    deviceId: "pipe-rt-01"
   });
   expect(bindCmd.ok && editor.dispatch(bindCmd.command).ok).toBe(true);
 
@@ -4518,6 +4452,7 @@ export async function verifyWorkbenchUvRealtimeDataMapping(
     await waitFor(() => expect(getCards()).toHaveLength(4));
     const speedCard = () => within(getCards()[3]!);
     await selectOption(speedCard().getByRole("combobox", { name: labels.dataMappingProperty, exact: true }), "flow-speed");
+    await selectOption(await speedCard().findByRole("combobox", { name: labels.dataProperty, exact: true }), "flowRate");
     await selectOption(speedCard().getByRole("combobox", { name: labels.flowMotion, exact: true }), "uv-1");
     expect(speedCard().getByRole("combobox", { name: labels.flowMotion, exact: true }).textContent).toContain(labels.uv1Option);
 
@@ -4542,7 +4477,7 @@ export async function verifyWorkbenchUvRealtimeDataMapping(
     await waitFor(() => expect(getCards()).toHaveLength(5));
     const colorCard = () => within(getCards()[4]!);
     await selectOption(colorCard().getByRole("combobox", { name: labels.dataMappingProperty, exact: true }), "flow-color");
-    await selectOption(colorCard().getByRole("combobox", { name: labels.dataProperty, exact: true }), "temperature");
+    await selectOption(await colorCard().findByRole("combobox", { name: labels.dataProperty, exact: true }), "temperature");
     await selectOption(colorCard().getByRole("combobox", { name: labels.flowMotion, exact: true }), "uv-1");
     setSpin(colorCard().getByRole<HTMLInputElement>("spinbutton", { name: labels.rule1Value, exact: true }), "80");
     await waitFor(() => expect(getNodeMotions(editor.getSnapshot().nodes.pipe)[4]).toMatchObject({
@@ -4592,7 +4527,7 @@ export async function verifyWorkbenchUvRealtimeDataMapping(
     // Zero speed (0) -> freezes phase in place while keeping overlay visible
     telemetry = { flowRate: 0, temperature: 30 };
     await act(async () => {
-      await editor.getDataService!().refreshPreview();
+      await editor.getDataService!().refreshDeviceRealtime("conn-uv-rt");
     });
     const phaseZero = readPhase();
     await new Promise((resolve) => setTimeout(resolve, 60));
@@ -4602,7 +4537,7 @@ export async function verifyWorkbenchUvRealtimeDataMapping(
     // Negative speed (-2.0) + alarm temperature (90 -> #ef4444) -> flips uFlowDir to -1 & updates color
     telemetry = { flowRate: -50, temperature: 90 };
     await act(async () => {
-      await editor.getDataService!().refreshPreview();
+      await editor.getDataService!().refreshDeviceRealtime("conn-uv-rt");
     });
     await waitFor(() => expect(uvMat.uniforms.uFlowDir!.value).toBe(-1));
     await waitFor(() => expect(readHex()).toBe("ef4444"));
@@ -4616,7 +4551,7 @@ export async function verifyWorkbenchUvRealtimeDataMapping(
     // Clear alarm -> restores base color (#38bdf8)
     telemetry = { flowRate: -50, temperature: 25 };
     await act(async () => {
-      await editor.getDataService!().refreshPreview();
+      await editor.getDataService!().refreshDeviceRealtime("conn-uv-rt");
     });
     await waitFor(() => expect(readHex()).toBe("38bdf8"));
 

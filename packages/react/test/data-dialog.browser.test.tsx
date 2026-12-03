@@ -93,15 +93,16 @@ it("keeps the connection dialog usable, focused, and draft-safe in the real work
   }
 }, 20_000);
 
-it("keeps the request tester modal, draft-safe, and returns focus to its row trigger", async () => {
+it("keeps the standard endpoint tester modal, draft-safe, and returns focus to its row trigger", async () => {
   await withWorkbench("en", async ({ editor, host }) => {
     await openDataPanel(host, EN);
     await createConnection(host, EN, "Plant API", "https://api.example.test/v1");
     const before = editor.getSnapshot();
-    const trigger = button(host, EN.testAria("Plant API"));
+    expect(findButton(host, "Test request for Plant API")).toBeFalsy();
+    const trigger = button(host, EN.listAria("Plant API"));
     await userEvent.click(trigger);
 
-    const dialog = await waitForDialog(host, EN.requestLabel);
+    const dialog = await waitForDialog(host, EN.listLabel);
     expect(dialog.open).toBe(true);
     expect(dialog.getAttribute("aria-modal")).toBe("true");
     expect(dialog.querySelector("h3")?.textContent).toContain("Plant API");
@@ -159,7 +160,7 @@ it("keeps the request tester modal, draft-safe, and returns focus to its row tri
     await userEvent.click(button(dialog, EN.closeRequest));
     const closePrompt = await waitForElement<HTMLElement>(dialog, '[role="alertdialog"]');
     await userEvent.click(button(closePrompt, EN.discardChanges));
-    await expect.poll(() => host.querySelector(`dialog[aria-label="${EN.requestLabel}"]`)).toBeNull();
+    await expect.poll(() => host.querySelector(`dialog[aria-label="${EN.listLabel}"]`)).toBeNull();
     await expect.poll(() => document.activeElement).toBe(trigger);
     expect(editor.getSnapshot().dataSources).toEqual(before.dataSources);
   });
@@ -191,11 +192,11 @@ it("keeps standard endpoint configuration inside the viewport without mapping fi
     await userEvent.click(button(dialog, EN.closeRequest));
     await expect.poll(() => host.querySelector(`dialog[aria-label="${EN.realtimeLabel}"]`)).toBeNull();
     await expect.poll(() => document.activeElement).toBe(button(host, EN.realtimeAria("Plant API")));
-    expect(editor.getSnapshot().dataSources.queries).toEqual(before.dataSources.queries);
+    expect(editor.getSnapshot().dataSources).toEqual(before.dataSources);
   });
 }, 30_000);
 
-it("keeps connection editing and the request tester usable with a long unbroken name", async () => {
+it("keeps connection editing and the standard endpoint tester usable with a long unbroken name", async () => {
   const longName = "PlantApi".repeat(15);
   expect(longName).toHaveLength(120);
 
@@ -224,9 +225,9 @@ it("keeps connection editing and the request tester usable with a long unbroken 
     await expect.poll(() => host.querySelector(`dialog[aria-label="${EN.editTitle}"]`)).toBeNull();
     await expect.poll(() => document.activeElement).toBe(button(host, `Edit ${longName}`));
 
-    const trigger = button(host, EN.testAria(longName));
+    const trigger = button(host, EN.listAria(longName));
     await userEvent.click(trigger);
-    const tester = await waitForDialog(host, EN.requestLabel);
+    const tester = await waitForDialog(host, EN.listLabel);
     const close = button(tester, EN.closeRequest);
     expect(close.getBoundingClientRect().right).toBeLessThanOrEqual(tester.getBoundingClientRect().right);
     await userEvent.click(close);
@@ -234,7 +235,7 @@ it("keeps connection editing and the request tester usable with a long unbroken 
   });
 }, 30_000);
 
-it("localizes the connection, request tester, and standard endpoint dialogs in zh-CN", async () => {
+it("localizes the connection and standard endpoint dialogs in zh-CN", async () => {
   const connectionName = "车间接口";
 
   await withWorkbench("zh-CN", async ({ host }) => {
@@ -250,19 +251,19 @@ it("localizes the connection, request tester, and standard endpoint dialogs in z
     });
     await userEvent.click(button(connectionDialog, ZH.save));
     await expect.poll(() => host.querySelector(`dialog[aria-label="${ZH.createTitle}"]`)).toBeNull();
-    await expect.poll(() => findButton(host, ZH.testAria(connectionName))).toBeTruthy();
+    await expect.poll(() => findButton(host, ZH.listAria(connectionName))).toBeTruthy();
 
-    await userEvent.click(button(host, ZH.testAria(connectionName)));
-    const testerDialog = await waitForDialog(host, ZH.requestLabel);
-    expectLocalized(testerDialog);
-    expect(testerDialog.querySelector("h3")?.textContent).toContain(connectionName);
-    const path = requireElement<HTMLInputElement>(testerDialog, `[aria-label="${ZH.requestPath}"]`);
+    await userEvent.click(button(host, ZH.listAria(connectionName)));
+    const listDialog = await waitForDialog(host, ZH.listLabel);
+    expectLocalized(listDialog);
+    expect(listDialog.querySelector("h3")?.textContent).toContain(connectionName);
+    const path = requireElement<HTMLInputElement>(listDialog, `[aria-label="${ZH.requestPath}"]`);
     await expect.poll(() => document.activeElement).toBe(path);
     await page.screenshot({
       path: `__screenshots__/data-dialog.browser.test.tsx/request-tester-zh-${window.innerWidth}x${window.innerHeight}.png`
     });
-    await userEvent.click(button(testerDialog, ZH.closeRequest));
-    await expect.poll(() => host.querySelector(`dialog[aria-label="${ZH.requestLabel}"]`)).toBeNull();
+    await userEvent.click(button(listDialog, ZH.closeRequest));
+    await expect.poll(() => host.querySelector(`dialog[aria-label="${ZH.listLabel}"]`)).toBeNull();
 
     await userEvent.click(button(host, ZH.realtimeAria(connectionName)));
     const endpointDialog = await waitForDialog(host, ZH.realtimeLabel);
@@ -306,8 +307,8 @@ type Copy = {
   connectionName: string;
   baseUrl: string;
   save: string;
-  testAria: (name: string) => string;
-  requestLabel: string;
+  listAria: (name: string) => string;
+  listLabel: string;
   requestConnection: string;
   requestSection: string;
   requestResult: string;
@@ -329,8 +330,8 @@ const EN: Copy = {
   connectionName: "Connection name",
   baseUrl: "Service URL",
   save: "Save connection",
-  testAria: (name) => `Test request for ${name}`,
-  requestLabel: "Request tester",
+  listAria: (name) => `Configure device list for ${name}`,
+  listLabel: "Device list",
   requestConnection: "Connection",
   requestSection: "Request",
   requestResult: "Test result",
@@ -352,8 +353,8 @@ const ZH: Copy = {
   connectionName: "连接名称",
   baseUrl: "服务地址",
   save: "保存连接",
-  testAria: (name) => `测试 ${name} 的请求`,
-  requestLabel: "请求测试",
+  listAria: (name) => `配置 ${name} 的设备列表接口`,
+  listLabel: "设备列表",
   requestConnection: "连接",
   requestSection: "请求",
   requestResult: "测试结果",
@@ -391,7 +392,7 @@ async function createConnection(host: HTMLElement, copy: Copy, name: string, bas
   await userEvent.fill(requireElement<HTMLInputElement>(dialog, `[aria-label="${copy.baseUrl}"]`), baseUrl);
   await userEvent.click(button(dialog, copy.save));
   await expect.poll(() => host.querySelector(`dialog[aria-label="${copy.createTitle}"]`)).toBeNull();
-  await expect.poll(() => findButton(host, copy.testAria(name))).toBeTruthy();
+  await expect.poll(() => findButton(host, copy.listAria(name))).toBeTruthy();
 }
 
 async function waitForDialog(host: HTMLElement, label: string): Promise<HTMLDialogElement> {

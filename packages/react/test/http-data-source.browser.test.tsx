@@ -3,8 +3,7 @@ import { createRoot, type Root } from "react-dom/client";
 import { afterEach, describe, expect, it } from "vitest";
 import { userEvent } from "vitest/browser";
 import {
-  buildSaveDataObjectBindingCommand,
-  buildSaveDataQueryCommand,
+  buildSaveNodeDeviceBindingCommand,
   createEditor,
   type DataRequestDescriptor,
   type DataRequestExecutor,
@@ -94,7 +93,7 @@ describe("same-origin HTTP data source smoke", () => {
     expect(JSON.stringify(editor.serialize())).not.toContain("runningStatusEnum");
   });
 
-  it("sends a real encoded GET to the local fixture from the Workbench request form", async () => {
+  it("sends a real encoded GET to the local fixture from the standard endpoint dialog", async () => {
     const executor: DataRequestExecutor = async (request) => {
       const response = await fetch(request.url, {
         method: request.method,
@@ -122,10 +121,10 @@ describe("same-origin HTTP data source smoke", () => {
     await userEvent.fill(field(host, "Header name 1"), "X-Fixture-Probe");
     await userEvent.fill(field(host, "Header value 1"), "browser-smoke");
     await userEvent.click(button(host, "Save connection")!);
-    await waitForButton(host, "Test request for Fixture API");
+    await waitForButton(host, "Configure device list for Fixture API");
 
-    await userEvent.click(button(host, "Test request for Fixture API")!);
-    await userEvent.fill(field(host, "Request path"), "/pumps/{areaId}");
+    await userEvent.click(button(host, "Configure device list for Fixture API")!);
+    await userEvent.fill(field(host, "Request path"), "/standard-device-list");
     await userEvent.click(button(host, "Add parameter")!);
     await userEvent.fill(field(host, "Parameter 1 name"), "areaId");
     await userEvent.fill(field(host, "Parameter 1 default"), "A");
@@ -135,7 +134,7 @@ describe("same-origin HTTP data source smoke", () => {
     await userEvent.fill(field(host, "Parameter 2 name"), "tag");
     await userEvent.fill(field(host, "Parameter 2 default"), "a b");
 
-    const expectedUrl = `${window.location.origin}/__fixtures__/http-data-source/pumps/B?tag=a+b`;
+    const expectedUrl = `${window.location.origin}/__fixtures__/http-data-source/standard-device-list?areaId=B&tag=a+b`;
     await waitFor(() => expect(host!.textContent).toContain(expectedUrl));
     await userEvent.click(button(host, "Run request")!);
 
@@ -143,13 +142,10 @@ describe("same-origin HTTP data source smoke", () => {
     await waitFor(() => expect(result.getAttribute("data-status")).toBe("success"));
     expect(new URL(expectedUrl).origin).toBe(window.location.origin);
     expect(result.textContent).toContain(expectedUrl);
-    expect(result.textContent).toContain("same-origin-fixture");
-    expect(result.textContent).toContain("\"path\": \"/__fixtures__/http-data-source/pumps/B\"");
-    expect(result.textContent).toContain("\"tag\": \"a b\"");
-    expect(result.textContent).toContain("\"header\": \"browser-smoke\"");
     expect(result.textContent).toContain("200");
     expect(result.textContent).toContain("Config revision");
-    expect(editor.getSnapshot().dataSources.queries).toEqual({});
+    expect(result.textContent).toContain("2 records");
+    expect(editor.getSnapshot().dataSources.bindings).toEqual({});
     expect(JSON.stringify(editor.serialize())).not.toContain("same-origin-fixture");
   });
 
@@ -191,7 +187,7 @@ describe("same-origin HTTP data source smoke", () => {
     });
     expect(connection.ok).toBe(true);
 
-    const result = await editor.getDataService().executeQueryDraft({
+    const result = await editor.getDataService!().executeQueryDraft({
       connectionId: "connection-post",
       method: "POST",
       readOnly: true,
@@ -202,8 +198,7 @@ describe("same-origin HTTP data source smoke", () => {
         { name: "offset", type: "number", defaultValue: 0, location: "body" },
         { name: "include", type: "boolean", defaultValue: false, location: "body" },
         { name: "label", type: "string", defaultValue: "", location: "body" }
-      ],
-      successCondition: { path: [{ kind: "key", key: "code" }], equals: 0 }
+      ]
     }).result;
 
     expect(result.status).toBe("success");
@@ -226,7 +221,7 @@ describe("same-origin HTTP data source smoke", () => {
     expect(JSON.stringify(editor.serialize())).not.toContain("fixture-secret");
   });
 
-  it("reports a business failure for a real POST response exactly once", async () => {
+  it("reports a device contract failure when testing a non-standard endpoint payload", async () => {
     const requests: DataRequestDescriptor[] = [];
     const executor: DataRequestExecutor = async (request) => {
       requests.push(request);
@@ -246,8 +241,8 @@ describe("same-origin HTTP data source smoke", () => {
     const connection = editor.dispatch({
       type: "create-data-connection",
       connection: {
-        id: "connection-business",
-        name: "Business fixture",
+        id: "connection-contract",
+        name: "Contract fixture",
         baseUrl: `${window.location.origin}/__fixtures__/http-data-source`,
         auth: { kind: "none" },
         headers: {},
@@ -256,23 +251,22 @@ describe("same-origin HTTP data source smoke", () => {
     });
     expect(connection.ok).toBe(true);
 
-    const result = await editor.getDataService().executeQueryDraft({
-      connectionId: "connection-business",
+    const result = await editor.getDataService!().executeQueryDraft({
+      connectionId: "connection-contract",
       method: "POST",
       readOnly: true,
       path: "/business-failure",
-      parameters: [{ name: "area", type: "string", defaultValue: "A", location: "body" }],
-      successCondition: { path: [{ kind: "key", key: "code" }], equals: 0 }
-    }).result;
+      parameters: [{ name: "area", type: "string", defaultValue: "A", location: "body" }]
+    }, { deviceEndpoint: "deviceList" }).result;
 
     expect(result.status).toBe("error");
-    expect(result.problems.map((problem) => problem.code)).toEqual(["response-business"]);
+    expect(result.problems.map((problem) => problem.code)).toEqual(["response-device-contract"]);
     expect(result.response?.status).toBe(200);
     expect(requests).toHaveLength(1);
     expect(JSON.stringify(editor.serialize())).not.toContain("same-origin-fixture");
   });
 
-  it("serves two objects from one same-origin preview request", async () => {
+  it("serves two bound objects from one same-origin standard deviceRealtime request", async () => {
     const urls: string[] = [];
     const executor: DataRequestExecutor = async (request) => {
       urls.push(request.url);
@@ -296,39 +290,18 @@ describe("same-origin HTTP data source smoke", () => {
         baseUrl: `${window.location.origin}/__fixtures__/http-data-source`,
         auth: { kind: "none" },
         headers: {},
-        timeoutMs: 10_000
+        timeoutMs: 10_000,
+        deviceEndpoints: {
+          deviceList: { method: "GET", readOnly: true, path: "/standard-device-list", parameters: [] },
+          deviceRealtime: { method: "GET", readOnly: true, path: "/standard-device-realtime", parameters: [] }
+        }
       }
     });
     expect(connection.ok).toBe(true);
-    const query = buildSaveDataQueryCommand(editor.getSnapshot(), {
-      connectionId: "connection-browser",
-      name: "Fixture devices",
-      path: "/devices",
-      parameters: [],
-      mapping: {
-        mode: "array",
-        root: [{ kind: "key", key: "items" }],
-        identity: { kind: "path", path: [{ kind: "key", key: "deviceCode" }], valueType: "string" },
-        displayName: [{ kind: "key", key: "name" }],
-        properties: [{
-          key: "reading",
-          label: "Reading",
-          type: "number",
-          nullable: false,
-          unit: null,
-          source: [{ kind: "key", key: "reading" }],
-          transform: { kind: "number" },
-          range: null,
-          allowed: null
-        }]
-      },
-      updatePolicy: { refreshIntervalMs: 60_000, maxAgeMs: 120_000 }
-    });
-    if (!query.ok) throw new Error(query.problems.map((problem) => problem.message).join("\n"));
-    const saved = editor.dispatch(query.command);
-    expect(saved.ok).toBe(true);
-    const queryId = Object.keys(editor.getSnapshot().dataSources.queries)[0];
-    for (const [objectId, name] of [["object-a", "Pump object"], ["object-b", "Pump object 2"]] as const) {
+    for (const [objectId, name, deviceId] of [
+      ["object-a", "Pump object", "pump-1"],
+      ["object-b", "Pump object 2", "pump-2"]
+    ] as const) {
       const imported = editor.dispatch({
         type: "import-glb",
         objectId,
@@ -336,34 +309,31 @@ describe("same-origin HTTP data source smoke", () => {
         asset: { id: `asset-${objectId}` }
       });
       expect(imported.ok).toBe(true);
-      const binding = buildSaveDataObjectBindingCommand(editor.getSnapshot(), {
-        objectNodeId: objectId,
-        queryId,
-        parameterOverrides: {},
-        deviceId: objectId === "object-a" ? "pump-1" : "pump-2",
-        enabled: true,
-        details: [{ key: "reading" }]
+      const binding = buildSaveNodeDeviceBindingCommand(editor.getSnapshot(), {
+        nodeId: objectId,
+        connectionId: "connection-browser",
+        deviceId
       });
       if (!binding.ok) throw new Error(binding.problems.map((problem) => problem.message).join("\n"));
       expect(editor.dispatch(binding.command).ok).toBe(true);
     }
 
-    await editor.getDataService().startPreview();
-
-    expect(urls).toEqual([`${window.location.origin}/__fixtures__/http-data-source/devices`]);
-    const state = editor.getDataService().getObjectDataState();
-    expect(state.preview.contextCount).toBe(1);
-    expect(state.objects["object-a"]?.status).toBe("ready");
-    expect(state.objects["object-b"]?.status).toBe("ready");
-    const firstReading = state.objects["object-a"]?.fields.find((field) => field.key === "reading");
-    const secondReading = state.objects["object-b"]?.fields.find((field) => field.key === "reading");
-    expect(firstReading?.status).toBe("ok");
-    expect(firstReading?.value).toBe(secondReading?.value);
-    expect(typeof firstReading?.value).toBe("number");
-    expect(JSON.stringify(editor.serialize())).not.toContain("same-origin-fixture");
-
-    editor.getDataService().stopPreview();
-    expect(editor.getDataService().getObjectDataState().objects).toEqual({});
+    const dataService = editor.getDataService!();
+    const unsubA = dataService.subscribeNodeDeviceRealtime("object-a", () => {});
+    const unsubB = dataService.subscribeNodeDeviceRealtime("object-b", () => {});
+    try {
+      await waitFor(() => {
+        expect(dataService.getNodeDeviceRealtime("object-a").status).toBe("ready");
+        expect(dataService.getNodeDeviceRealtime("object-b").status).toBe("ready");
+      });
+      expect(urls).toEqual([`${window.location.origin}/__fixtures__/http-data-source/standard-device-realtime`]);
+      expect(dataService.getNodeDeviceRealtime("object-a").device?.deviceId).toBe("pump-1");
+      expect(dataService.getNodeDeviceRealtime("object-b").device?.deviceId).toBe("pump-2");
+      expect(JSON.stringify(editor.serialize())).not.toContain("runningStatusEnum");
+    } finally {
+      unsubA();
+      unsubB();
+    }
     expect(urls).toHaveLength(1);
   });
 });
