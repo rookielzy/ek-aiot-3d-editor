@@ -13,7 +13,6 @@ import {
   buildSaveDataDeviceEndpointCommand,
   collectQueryOverrides,
   createQueryParameterForm,
-  formatDataPath,
   queryParameterFormsFromDrafts,
   toQueryParameterDrafts,
   type DataParameterLocationInput,
@@ -42,7 +41,7 @@ import { WorkbenchSelect } from "./ui/WorkbenchSelect";
 export interface DataQueryTesterProps {
   context: ResolvedWorkbenchContext;
   connectionId: string;
-  endpointKind?: DataDeviceEndpointKind;
+  endpointKind: DataDeviceEndpointKind;
   /** Asked to close: the panel decides whether an unsaved draft needs a prompt. */
   onRequestClose(): void;
   /** Close for real and drop the draft. */
@@ -84,7 +83,7 @@ export function DataQueryTester({
   const dataState = useSyncExternalStore(subscribe, getState, getState);
   const connection = context.snapshot.dataSources.connections[connectionId];
   const [draft, setDraft] = useState<TesterDraft>(() => {
-    const endpoint = endpointKind ? connection?.deviceEndpoints?.[endpointKind] : undefined;
+    const endpoint = connection?.deviceEndpoints?.[endpointKind];
     return {
       method: endpoint?.method ?? "GET",
       readOnly: endpoint?.readOnly ?? true,
@@ -181,7 +180,6 @@ export function DataQueryTester({
   }
 
   function saveEndpoint(): void {
-    if (!endpointKind) return;
     const built = buildSaveDataDeviceEndpointCommand(context.snapshot, connectionId, endpointKind, request);
     if (!built.ok) {
       setSaveResult({ ok: false, message: t("dataSources.problem.endpointInvalid", { detail: built.problems[0]?.message ?? "" }) });
@@ -206,8 +204,8 @@ export function DataQueryTester({
   return (
     <Dialog
       onDismiss={onRequestClose}
-      label={endpointKind ? t(`dataSources.endpoints.${endpointKind}`) : t("dataSources.request.label")}
-      title={t(endpointKind ? `dataSources.endpoints.${endpointKind}Aria` : "dataSources.request.title", { name: connection.name })}
+      label={t(`dataSources.endpoints.${endpointKind}`)}
+      title={t(`dataSources.endpoints.${endpointKind}Aria`, { name: connection.name })}
       className="ek-workbench__request-dialog"
       headerActions={<Button data-dialog-dismiss onClick={onRequestClose}>{t("dataSources.request.close")}</Button>}
       initialFocus={pathRef}
@@ -222,7 +220,6 @@ export function DataQueryTester({
     >
       <div className="ek-workbench__dialog-content">
         <TesterSection label={t("dataSources.request.connectionSection")}>
-          {!endpointKind ? <p className="ek-workbench__request-hint">{t("dataSources.request.draftHint")}</p> : null}
           <p className="ek-workbench__request-connection">{connection.baseUrl}</p>
         </TesterSection>
 
@@ -408,7 +405,7 @@ export function DataQueryTester({
             </fieldset>
 
             <div className="ek-workbench__request-actions">
-              {endpointKind ? <Button onClick={saveEndpoint}>{t("dataSources.endpoints.save")}</Button> : null}
+              <Button onClick={saveEndpoint}>{t("dataSources.endpoints.save")}</Button>
               <Button type="submit" disabled={!service || running}>{t("dataSources.request.run")}</Button>
               {running ? (
                 <Button onClick={cancelRequest}>{t("dataSources.request.cancel")}</Button>
@@ -524,18 +521,6 @@ function RequestSummary({ run, i18n }: { run: DataQueryRunState; i18n: Workbench
               <pre aria-label={t("dataSources.request.summary.body")}>
                 {JSON.stringify(request.body, null, 2)}
               </pre>
-            </dd>
-          </div>
-        ) : null}
-        {request.successCondition ? (
-          <div>
-            <dt>{t("dataSources.request.summary.successCondition")}</dt>
-            <dd>
-              <code>
-                {formatDataPath(request.successCondition.path)}
-                {" = "}
-                {JSON.stringify(request.successCondition.equals)}
-              </code>
             </dd>
           </div>
         ) : null}

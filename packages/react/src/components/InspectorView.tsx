@@ -30,10 +30,11 @@ export interface InspectorViewProps {
   visible?: boolean;
   i18n?: InspectorI18n;
   onReplaceAsset?(assetId: string, file: File): void | Promise<void>;
+  onOpenDataSources?(): void;
   className?: string;
 }
 
-export function InspectorView({ editor, snapshot, inspector, setActiveLightId, setActiveCameraViewId, camera, dataContext, dataDisplays, runtime = null, visible = true, i18n = DEFAULT_INSPECTOR_I18N, onReplaceAsset, className }: InspectorViewProps) {
+export function InspectorView({ editor, snapshot, inspector, setActiveLightId, setActiveCameraViewId, camera, dataContext, dataDisplays, runtime = null, visible = true, i18n = DEFAULT_INSPECTOR_I18N, onReplaceAsset, onOpenDataSources, className }: InspectorViewProps) {
   const [activeGroup, setActiveGroup] = useState("object");
   const [objectTab, setObjectTab] = useState("transform");
   const selection = inspector.selection;
@@ -76,19 +77,26 @@ export function InspectorView({ editor, snapshot, inspector, setActiveLightId, s
       {
         id: "transform",
         label: renderSectionTitle(i18n, inspector.transform),
-        content: <TransformInspector key={selection.nodeId} editor={editor} snapshot={snapshot} section={inspector.transform} locked={dataContext?.dataState.preview.enabled || motionState === "playing" || timelinePreviewActive} i18n={i18n} />
+        content: <TransformInspector key={selection.nodeId} editor={editor} snapshot={snapshot} section={inspector.transform} locked={motionState === "playing" || timelinePreviewActive} i18n={i18n} />
       },
       {
         id: "material",
         label: renderSectionTitle(i18n, inspector.material),
-        content: <MaterialInspector key={selection.nodeId} editor={editor} snapshot={snapshot} section={inspector.material} locked={dataContext?.dataState.preview.enabled || motionState === "playing" || timelinePreviewActive} i18n={i18n} />
+        content: <MaterialInspector key={selection.nodeId} editor={editor} snapshot={snapshot} section={inspector.material} locked={motionState === "playing" || timelinePreviewActive} i18n={i18n} />
       }
     ];
-  if (motionNode && (motionList.length > 0 || motionState !== "target-not-transformable" || supportsNodeUvMotion(motionNode))) {
+  const hasMotionTab = Boolean(motionNode && (motionList.length > 0 || motionState !== "target-not-transformable" || supportsNodeUvMotion(motionNode)));
+  const objectTabIds = [
+    ...objectTabs.map((tab) => tab.id),
+    ...(hasMotionTab ? ["motion"] : []),
+    ...(dataContext ? ["data"] : [])
+  ];
+  const activeObjectTab = objectTabIds.includes(objectTab) ? objectTab : objectTabIds[0];
+  if (hasMotionTab && motionNode) {
     objectTabs.push({
       id: "motion",
       label: i18n.t("inspector.motion.tab"),
-      content: visible && activeGroup === "object" && objectTab === "motion" &&
+      content: visible && activeGroup === "object" && activeObjectTab === "motion" &&
         <NodeMotionInspector key={motionNode.id} editor={editor} snapshot={snapshot} runtime={runtime} nodeId={motionNode.id}
           motions={motionList} state={motionState} i18n={i18n} />
     });
@@ -97,7 +105,13 @@ export function InspectorView({ editor, snapshot, inspector, setActiveLightId, s
     objectTabs.push({
       id: "data",
       label: i18n.t("dataBinding.section.label"),
-      content: <DataBindingInspector context={dataContext} />
+      content: (
+        <DataBindingInspector
+          context={dataContext}
+          active={visible && activeGroup === "object" && activeObjectTab === "data"}
+          onOpenDataSources={onOpenDataSources}
+        />
+      )
     });
   }
   const selectedLabel = selection.cameraView?.name ?? selection.light?.name ?? selection.node?.name ?? selection.object?.name ?? selection.nodeId;

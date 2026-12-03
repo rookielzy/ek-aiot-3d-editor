@@ -1,7 +1,7 @@
-import { useCallback, useId, useLayoutEffect, useRef, useState, useSyncExternalStore } from "react";
+import { useCallback, useEffect, useId, useLayoutEffect, useRef, useState, useSyncExternalStore } from "react";
 import {
-  addExplodeMotionPart, addFlowColorMappingRule, addPathMotionWaypoint, buildExplodePartOptions, buildNodeMotionFields, createNodeMotionForNode, getAvailableGlbAnimationClips, getAvailableNodeMotionKindActions, getExplodePartCandidates, getExplodePartStatusForInspector, getFlowColorRuleOperators, getFlowColorRuleValueKind, getNodeMotionDataProblemKey, getNodeMotionFieldProblemKey, getNodeMotionPreviewStatusKey, getNodeMotions, getNodeMotionTitleKey, isExplodePartStatusBroken, isNodeMotionCameraViewMissing, isNodeMotionClipMissing, isNodeMotionExplodePartsMissing, isNodeMotionFlowColorTargetTextureOnly, isNodeMotionFlowMissing, isNodeMotionPathMissing, isNodeMotionTargetMissing, isNodeMotionTriggerTargetMissing, isNodeMotionUvMaterialSlotMissing, removeExplodeMotionPart, removeFlowColorMappingRule, removePathMotionWaypoint, resolveNodeMotionPreviewStates, updateExplodeMotionPartDirection, updateExplodeMotionPartDistance, updateExplodeMotionPartNode, updateFlowColorMappingRuleField, updateNodeMotionField, updatePathMotionWaypoint,
-  type Editor, type EditorRuntime, type FlowColorDataMappingMotion, type NodeMotion, type NodeMotionFieldId, type NodeMotionKind, type NodeMotionPreviewState, type SceneSnapshot
+  addExplodeMotionPart, addFlowColorMappingRule, addPathMotionWaypoint, buildExplodePartOptions, buildNodeMotionFields, collectNodeMotionDataConnectionIds, createNodeMotionForNode, getAvailableGlbAnimationClips, getAvailableNodeMotionKindActions, getExplodePartCandidates, getExplodePartStatusForInspector, getFlowColorRuleOperators, getFlowColorRuleValueKind, getFlowColorRuleValueOptions, getNodeMotionDataProblemKey, getNodeMotionFieldProblemKey, getNodeMotionPreviewStatusKey, getNodeMotions, getNodeMotionTitleKey, isExplodePartStatusBroken, isNodeMotionCameraViewMissing, isNodeMotionClipMissing, isNodeMotionExplodePartsMissing, isNodeMotionFlowColorTargetTextureOnly, isNodeMotionFlowMissing, isNodeMotionPathMissing, isNodeMotionTargetMissing, isNodeMotionTriggerTargetMissing, isNodeMotionUvMaterialSlotMissing, removeExplodeMotionPart, removeFlowColorMappingRule, removePathMotionWaypoint, resolveNodeMotionDataInspectorState, resolveNodeMotionPreviewStates, updateExplodeMotionPartDirection, updateExplodeMotionPartDistance, updateExplodeMotionPartNode, updateFlowColorMappingRuleField, updateNodeMotionField, updatePathMotionWaypoint,
+  type DataDeviceRealtimeState, type Editor, type EditorDataService, type EditorRuntime, type FlowColorDataMappingMotion, type NodeMotion, type NodeMotionBoundPropertyEnumEntry, type NodeMotionFieldId, type NodeMotionKind, type NodeMotionPreviewState, type SceneSnapshot
 } from "@ek-aiot/3d-editor-core";
 import { InspectorColorInput } from "./InspectorColorInput";
 import { InspectorFieldControl } from "./InspectorFieldControl";
@@ -38,6 +38,60 @@ export function NodeMotionInspector({ editor, snapshot, runtime, nodeId, motions
     field: "value" | "max" | "color";
   } | null>(null);
   const [editFailed, setEditFailed] = useState(false);
+  const dataService = editor.getDataService?.() ?? null;
+  const dataConnectionIdsKey = collectNodeMotionDataConnectionIds(snapshot, nodeId).join("\0");
+  const [, setRealtimeStates] = useState<ReadonlyMap<string, DataDeviceRealtimeState>>(() => new Map());
+  const realtimeSubscriptionsRef = useRef(new Map<string, () => void>());
+  const realtimeServiceRef = useRef<EditorDataService | null>(null);
+  useEffect(() => {
+    const subscriptions = realtimeSubscriptionsRef.current;
+    if (realtimeServiceRef.current !== dataService) {
+      for (const unsubscribe of subscriptions.values()) {
+        unsubscribe();
+      }
+      subscriptions.clear();
+      realtimeServiceRef.current = dataService;
+      setRealtimeStates(new Map());
+    }
+    if (!dataService) {
+      return;
+    }
+    const activeIds = dataConnectionIdsKey ? dataConnectionIdsKey.split("\0") : [];
+    const nextIds = new Set(activeIds);
+    for (const [connectionId, unsubscribe] of [...subscriptions.entries()]) {
+      if (!nextIds.has(connectionId)) {
+        unsubscribe();
+        subscriptions.delete(connectionId);
+        setRealtimeStates((previous) => {
+          if (!previous.has(connectionId)) return previous;
+          const next = new Map(previous);
+          next.delete(connectionId);
+          return next;
+        });
+      }
+    }
+    for (const connectionId of activeIds) {
+      if (subscriptions.has(connectionId)) {
+        continue;
+      }
+      const unsubscribe = dataService.subscribeDeviceRealtime(connectionId, (nextState) => {
+        setRealtimeStates((previous) => {
+          if (previous.get(connectionId) === nextState) return previous;
+          const next = new Map(previous);
+          next.set(connectionId, nextState);
+          return next;
+        });
+      });
+      subscriptions.set(connectionId, unsubscribe);
+    }
+  }, [dataService, dataConnectionIdsKey]);
+  useEffect(() => () => {
+    for (const unsubscribe of realtimeSubscriptionsRef.current.values()) {
+      unsubscribe();
+    }
+    realtimeSubscriptionsRef.current.clear();
+    realtimeServiceRef.current = null;
+  }, []);
   const projectionVersionRef = useRef(0);
   const subscribeProjection = useCallback(
     (notify: () => void) => runtime?.subscribeProjection?.(() => {
@@ -67,7 +121,7 @@ export function NodeMotionInspector({ editor, snapshot, runtime, nodeId, motions
   function add(kind: NodeMotionKind) {
     const latest = editor.getSnapshot();
     const current = getNodeMotions(latest.nodes[nodeId]);
-    return save([...current, createNodeMotionForNode(kind, latest, nodeId, { runtime })]);
+    return save([...current, createNodeMotionForNode(kind, latest, nodeId, { runtime, dataService })]);
   }
 
   function remove(index: number) {
@@ -80,7 +134,7 @@ export function NodeMotionInspector({ editor, snapshot, runtime, nodeId, motions
     const currentList = getNodeMotions(latest.nodes[nodeId]);
     const current = currentList[index];
     if (!current) return false;
-    const next = updateNodeMotionField(current, field, input, { nodeId, snapshot: latest, runtime });
+    const next = updateNodeMotionField(current, field, input, { nodeId, snapshot: latest, runtime, dataService });
     setInvalidTarget(next ? null : { index, field });
     if (next === null) return false;
     return save(currentList.map((entry, entryIndex) => entryIndex === index ? next : entry));
@@ -164,7 +218,7 @@ export function NodeMotionInspector({ editor, snapshot, runtime, nodeId, motions
   }
 
   function addFlowColorRule(index: number) {
-    return updateFlowColorMotion(index, (current, latest) => addFlowColorMappingRule(current, latest, nodeId));
+    return updateFlowColorMotion(index, (current, latest) => addFlowColorMappingRule(current, latest, nodeId, { dataService }));
   }
 
   function commitFlowColorRule(
@@ -174,7 +228,7 @@ export function NodeMotionInspector({ editor, snapshot, runtime, nodeId, motions
     input: string
   ) {
     return updateFlowColorMotion(index, (current, latest) => {
-      const next = updateFlowColorMappingRuleField(current, ruleIndex, field, input, { snapshot: latest, nodeId });
+      const next = updateFlowColorMappingRuleField(current, ruleIndex, field, input, { snapshot: latest, nodeId, dataService });
       if (field !== "operator") {
         setInvalidFlowColorRule(next ? null : { index, ruleIndex, field });
       }
@@ -192,12 +246,20 @@ export function NodeMotionInspector({ editor, snapshot, runtime, nodeId, motions
         <div className="ek-motion-list">
           {motions.map((motion, index) => {
             const { itemState, itemPlaying } = previewItems[index]!;
-            const fields = buildNodeMotionFields(motion, playing ? "playing" : itemState, { snapshot, nodeId, runtime, glbClips });
+            const fields = buildNodeMotionFields(motion, playing ? "playing" : itemState, { snapshot, nodeId, runtime, glbClips, dataService });
             const fieldError = invalidTarget?.index === index ? invalidTarget.field : null;
             const waypointError = invalidWaypoint?.index === index ? invalidWaypoint : null;
             const explodePartError = invalidExplodePart?.index === index ? invalidExplodePart : null;
             const flowColorRuleError = invalidFlowColorRule?.index === index ? invalidFlowColorRule : null;
             const dataProblemKey = getNodeMotionDataProblemKey(snapshot, nodeId, motion);
+            const dataInspectorState = resolveNodeMotionDataInspectorState(snapshot, nodeId, motion, { dataService });
+            const showDataRefresh = Boolean(
+              dataInspectorState &&
+              dataInspectorState.configStatus === "ok" &&
+              dataInspectorState.canRefresh &&
+              dataInspectorState.connectionId &&
+              dataService
+            );
             const pathMissing = isNodeMotionPathMissing(snapshot, nodeId, motion);
             const flowMissing = isNodeMotionFlowMissing(snapshot, nodeId, motion);
             const flowColorTextureOnly = isNodeMotionFlowColorTargetTextureOnly(snapshot, nodeId, motion);
@@ -377,7 +439,7 @@ export function NodeMotionInspector({ editor, snapshot, runtime, nodeId, motions
                       <small className="ek-motion-hint">{i18n.t("inspector.motion.flowColorDirectHint")}</small>
                     ) : null}
                     {(motion.colorRules ?? []).map((rule, ruleIndex) => {
-                      const allowedOperators = getFlowColorRuleOperators(snapshot, nodeId, motion);
+                      const allowedOperators = getFlowColorRuleOperators(snapshot, nodeId, motion, { dataService });
                       const operators = allowedOperators.includes(rule.operator)
                         ? allowedOperators
                         : [...allowedOperators, rule.operator];
@@ -385,7 +447,8 @@ export function NodeMotionInspector({ editor, snapshot, runtime, nodeId, motions
                         value: op,
                         label: i18n.t(`inspector.option.motion.dataOperator.${op}.label`)
                       }));
-                      const valueKind = getFlowColorRuleValueKind(rule, snapshot, nodeId, motion);
+                      const valueOptions = getFlowColorRuleValueOptions(rule, snapshot, nodeId, motion, { dataService });
+                      const valueKind = getFlowColorRuleValueKind(rule, snapshot, nodeId, motion, { dataService });
                       const isValueInvalid = flowColorRuleError?.ruleIndex === ruleIndex && flowColorRuleError.field === "value";
                       const isMaxInvalid = flowColorRuleError?.ruleIndex === ruleIndex && flowColorRuleError.field === "max";
                       const isColorInvalid = flowColorRuleError?.ruleIndex === ruleIndex && flowColorRuleError.field === "color";
@@ -411,7 +474,16 @@ export function NodeMotionInspector({ editor, snapshot, runtime, nodeId, motions
                             </button>
                           </div>
                           <div className="ek-motion-color-rule__params">
-                            {valueKind === "boolean" ? (
+                            {valueOptions ? (
+                              <InspectorSelect
+                                aria-label={i18n.t("inspector.motion.flowColorRuleValue", { index: ruleIndex + 1 })}
+                                disabled={playing}
+                                value={String(rule.value)}
+                                i18n={i18n}
+                                options={valueOptions}
+                                onCommit={(value) => commitFlowColorRule(index, ruleIndex, "value", value)}
+                              />
+                            ) : valueKind === "boolean" ? (
                               <InspectorSelect
                                 aria-label={i18n.t("inspector.motion.flowColorRuleValue", { index: ruleIndex + 1 })}
                                 disabled={playing}
@@ -523,6 +595,27 @@ export function NodeMotionInspector({ editor, snapshot, runtime, nodeId, motions
                 {uvMaterialSlotMissing ? (
                   <p className="ek-inspector-warning" role="status">{i18n.t("inspector.motion.material-slot-unresolved")}</p>
                 ) : null}
+                {dataInspectorState && (dataInspectorState.enumHints.length > 0 || dataInspectorState.hintKey || showDataRefresh) ? (
+                  <div className="ek-motion-data-status">
+                    {dataInspectorState.enumHints.length > 0 ? (
+                      <small className="ek-motion-hint">{formatEnumHints(dataInspectorState.enumHints)}</small>
+                    ) : null}
+                    {dataInspectorState.hintKey ? (
+                      <small className="ek-motion-hint" role="status">{i18n.t(dataInspectorState.hintKey)}</small>
+                    ) : null}
+                    {showDataRefresh && dataInspectorState.connectionId && dataService ? (
+                      <div className="ek-inspector-button-row">
+                        <button
+                          type="button"
+                          disabled={playing || dataInspectorState.refreshing}
+                          onClick={() => void dataService.refreshDeviceRealtime(dataInspectorState.connectionId!)}
+                        >
+                          {i18n.t("inspector.motion.data-fields-refresh")}
+                        </button>
+                      </div>
+                    ) : null}
+                  </div>
+                ) : null}
                 {dataProblemKey ? (
                   <p className="ek-inspector-warning" role="status">{i18n.t(dataProblemKey)}</p>
                 ) : null}
@@ -548,4 +641,8 @@ export function NodeMotionInspector({ editor, snapshot, runtime, nodeId, motions
       {editFailed ? <p className="ek-inspector-field-problem" role="alert">{i18n.t("inspector.motion.editFailed")}</p> : null}
     </section>
   );
+}
+
+function formatEnumHints(entries: readonly NodeMotionBoundPropertyEnumEntry[]): string {
+  return entries.map((entry) => `${String(entry.value)}: ${entry.desc}`).join(" · ");
 }

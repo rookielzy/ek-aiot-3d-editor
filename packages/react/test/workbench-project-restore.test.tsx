@@ -1,9 +1,8 @@
 import React from "react";
-import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
-  buildSaveDataObjectBindingCommand,
-  buildSaveDataQueryCommand,
+  buildSaveNodeDeviceBindingCommand,
   createEditor,
   type DataRequestExecutor,
   type RendererLike
@@ -45,9 +44,11 @@ describe("React project restore feedback", () => {
     expect(status.getAttribute("data-tone")).toBe("warning");
     expect(await screen.findByText(/reconnection required/i)).toBeTruthy();
     expect(status.textContent).not.toContain("damaged");
-    // The configuration stays editable and the preview stays off.
-    expect(editor.getSnapshot().dataSources.bindings["object-a"]).toMatchObject({ deviceId: "pump-01" });
-    expect(editor.getDataService().getObjectDataState().preview.enabled).toBe(false);
+    expect(editor.getSnapshot().dataSources.bindings["object-a"]).toEqual({
+      nodeId: "object-a",
+      connectionId: "connection-a",
+      deviceId: "pump-01"
+    });
   });
 
   it("keeps the data panel reachable so a reconnect restore can be repaired", async () => {
@@ -64,11 +65,16 @@ describe("React project restore feedback", () => {
     expect(editor.getSnapshot().dataSources.connections["connection-a"]).toMatchObject({ name: "Plant API" });
   });
 
-  it("keeps a restored project editable when the host later provides a credential and executor", async () => {
+  it("keeps a restored project healthy and readable when the host provides credentials and an executor", async () => {
     const executor = vi.fn<DataRequestExecutor>(async () => ({
       status: 200,
       contentType: "application/json",
-      body: JSON.stringify({ items: [{ deviceCode: "pump-01", name: "Pump 1", tempRaw: 426 }] })
+      body: JSON.stringify([{
+        deviceId: "pump-01",
+        runningStatus: 1,
+        runningStatusEnum: [{ value: 1, desc: "Running" }],
+        data: [{ key: "temperature", desc: "Temperature", valueType: "number", value: 42.6, unit: "°C" }]
+      }])
     }));
     const source = createEditor();
     seedRestorableConfiguration(source);
@@ -82,12 +88,14 @@ describe("React project restore feedback", () => {
     const status = projectStatus();
     expect(status.getAttribute("data-tone")).toBe("success");
     expect(executor).not.toHaveBeenCalled();
-    expect(editor.getDataService().getObjectDataState().preview.enabled).toBe(false);
+    expect(screen.queryByRole("button", { name: "Start data preview" })).toBeNull();
 
-    const start = await screen.findByRole("button", { name: "Start data preview" });
-    fireEvent.click(start);
-    await waitFor(() => expect(executor).toHaveBeenCalledTimes(1));
-    expect(editor.getDataService().getObjectDataState().objects["object-a"]).toMatchObject({ status: "ready" });
+    await editor.getDataService!().refreshDeviceRealtime("connection-a");
+    expect(executor).toHaveBeenCalledTimes(1);
+    const live = editor.getDataService!().getNodeDeviceRealtime("object-a");
+    expect(live.status).toBe("ready");
+    expect(live.device?.deviceId).toBe("pump-01");
+    expect(live.data.find((field) => field.key === "temperature")?.value).toBe(42.6);
   });
 });
 
@@ -95,7 +103,7 @@ async function openPackage(bytes: Uint8Array, fileName: string): Promise<void> {
   // The file input sits beside the project menu, so a package can be handed to the workbench
   // without routing through the menu first.
   const fileInput = document.querySelector(".ek-workbench__file-input") as HTMLInputElement;
-  const file = new File([bytes], fileName, { type: "application/octet-stream" });
+  const file = new File([new Uint8Array(bytes)], fileName, { type: "application/octet-stream" });
   fireEvent.change(fileInput, { target: { files: [file] } });
   await waitFor(() => expect(projectStatus().textContent).not.toMatch(/Opening/));
 }
@@ -113,10 +121,10 @@ function restorablePackage(): Uint8Array {
 }
 
 function configDamagedPackage(): Uint8Array {
-  // Reuse a valid scene, then point the binding at a query that does not exist.
+  // Reuse a valid scene, then point the binding at a data source that does not exist.
   const source = createEditor();
   seedRestorableConfiguration(source);
-  const scene = source.serialize();
+  const scene = source.getSnapshot();
   source.dispose();
   return defaultArchiveAdapter.write([
     {
@@ -135,7 +143,10 @@ function configDamagedPackage(): Uint8Array {
         dataSources: {
           ...scene.dataSources,
           bindings: {
-            "object-a": { ...scene.dataSources.bindings["object-a"]!, queryId: "query-missing" }
+            "object-a": {
+              ...scene.dataSources.bindings["object-a"]!,
+              connectionId: "connection-missing"
+            }
           }
         }
       })
@@ -153,40 +164,14 @@ function seedRestorableConfiguration(editor: ReturnType<typeof createEditor>): v
       baseUrl: "https://api.example.test/v1",
       auth: { kind: "bearer", credentialRef: "plant-token" },
       headers: {},
-      timeoutMs: 10_000
+      timeoutMs: 10_000,
+      deviceEndpoints: {
+        deviceList: { method: "GET", readOnly: true, path: "/devices", parameters: [] },
+        deviceRealtime: { method: "GET", readOnly: true, path: "/realtime", parameters: [] }
+      }
     }
   });
   if (!connection.ok) throw new Error(connection.error);
-  const query = buildSaveDataQueryCommand(editor.getSnapshot(), {
-    id: "query-a",
-    connectionId: "connection-a",
-    name: "Pump status",
-    path: "/pumps",
-    parameters: [],
-    mapping: {
-      mode: "array",
-      root: [{ kind: "key", key: "items" }],
-      identity: { kind: "path", path: [{ kind: "key", key: "deviceCode" }], valueType: "string" },
-      displayName: null,
-      properties: [{
-        key: "temperature",
-        label: "Temperature",
-        type: "number",
-        nullable: false,
-        unit: "°C",
-        source: [{ kind: "key", key: "tempRaw" }],
-        transform: { kind: "scale", factor: 0.1, offset: 0 },
-        range: null,
-        allowed: null
-      }],
-      observedAt: null,
-      sourceQuality: null
-    },
-    updatePolicy: { refreshIntervalMs: 60_000, maxAgeMs: 120_000 }
-  });
-  if (!query.ok) throw new Error(query.problems.map((problem) => problem.message).join("\n"));
-  const savedQuery = editor.dispatch(query.command);
-  if (!savedQuery.ok) throw new Error(savedQuery.error);
   const imported = editor.dispatch({
     type: "import-glb",
     objectId: "object-a",
@@ -194,13 +179,10 @@ function seedRestorableConfiguration(editor: ReturnType<typeof createEditor>): v
     asset: { id: "asset-a", source: new Uint8Array([1, 2, 3]) }
   });
   if (!imported.ok) throw new Error(imported.error);
-  const binding = buildSaveDataObjectBindingCommand(editor.getSnapshot(), {
-    objectNodeId: "object-a",
-    queryId: "query-a",
-    parameterOverrides: {},
-    deviceId: "pump-01",
-    enabled: true,
-    details: [{ key: "temperature", precision: 1 }]
+  const binding = buildSaveNodeDeviceBindingCommand(editor.getSnapshot(), {
+    nodeId: "object-a",
+    connectionId: "connection-a",
+    deviceId: "pump-01"
   });
   if (!binding.ok) throw new Error(binding.problems.map((problem) => problem.message).join("\n"));
   const savedBinding = editor.dispatch(binding.command);

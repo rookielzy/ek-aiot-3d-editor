@@ -5,6 +5,7 @@ import { useRef, useState, type CSSProperties, type RefObject } from "react";
 import type { DataDeviceListItem } from "@ek-aiot/3d-editor-core";
 import { getPortalTheme } from "./Popover";
 import { Input } from "./Input";
+import "./device-select.css";
 
 type DeviceVirtualizer = Virtualizer<HTMLDivElement, Element>;
 

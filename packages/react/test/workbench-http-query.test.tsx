@@ -28,7 +28,7 @@ describe("React manual HTTP request tester", () => {
       return {
         status: 200,
         contentType: "application/json",
-        body: "{\"devices\":[{\"id\":\"pump-1\"}]}"
+        body: JSON.stringify([{ deviceId: "pump-1", deviceName: "Pump 1" }])
       };
     };
     const editor = createEditor({ executor });
@@ -37,7 +37,7 @@ describe("React manual HTTP request tester", () => {
     await createConnection("Plant API", "https://api.example.test/v1");
     const history = editor.getHistoryState();
 
-    fireEvent.click(screen.getByRole("button", { name: "Test request for Plant API" }));
+    fireEvent.click(screen.getByRole("button", { name: "Configure device list for Plant API" }));
     fireEvent.change(screen.getByLabelText("Request path"), { target: { value: "/pumps/{areaId}" } });
     fireEvent.click(screen.getByRole("button", { name: "Add parameter" }));
     fireEvent.change(screen.getByLabelText("Parameter 1 name"), { target: { value: "areaId" } });
@@ -69,7 +69,6 @@ describe("React manual HTTP request tester", () => {
     ]));
     expect(screen.getAllByText("https://api.example.test/v1/pumps/A").length).toBeGreaterThan(0);
     expect((screen.getByLabelText("Parameter 1 default") as HTMLInputElement).value).toBe("A");
-    expect(editor.getSnapshot().dataSources.queries).toEqual({});
     expect(editor.getHistoryState()).toEqual(history);
     expect(JSON.stringify(editor.serialize())).not.toContain("pump-1");
   });
@@ -80,7 +79,7 @@ describe("React manual HTTP request tester", () => {
     openDataPanel();
     await createConnection("Offline API", "https://offline.example.test");
 
-    fireEvent.click(screen.getByRole("button", { name: "Test request for Offline API" }));
+    fireEvent.click(screen.getByRole("button", { name: "Configure device list for Offline API" }));
     fireEvent.change(screen.getByLabelText("Request path"), { target: { value: "/devices" } });
     fireEvent.click(screen.getByRole("button", { name: "Run request" }));
 
@@ -95,14 +94,14 @@ describe("React manual HTTP request tester", () => {
   it("blocks missing and mistyped parameter values before calling the executor", async () => {
     const executor = vi.fn<DataRequestExecutor>(async () => ({
       status: 200,
-      body: "{}"
+      body: "[]"
     }));
     const editor = createEditor({ executor });
     render(<EditorWorkbench editor={editor} rendererFactory={fakeRenderer} rightPanel={() => null} />);
     openDataPanel();
     await createConnection("Plant API", "https://api.example.test/v1");
 
-    fireEvent.click(screen.getByRole("button", { name: "Test request for Plant API" }));
+    fireEvent.click(screen.getByRole("button", { name: "Configure device list for Plant API" }));
     fireEvent.change(screen.getByLabelText("Request path"), { target: { value: "/devices" } });
     fireEvent.click(screen.getByRole("button", { name: "Add parameter" }));
     fireEvent.change(screen.getByLabelText("Parameter 1 name"), { target: { value: "areaId" } });
@@ -132,7 +131,7 @@ describe("React manual HTTP request tester", () => {
     render(<EditorWorkbench editor={editor} rendererFactory={fakeRenderer} rightPanel={() => null} />);
     openDataPanel();
     await createConnection("Plant API", "https://api.example.test/v1");
-    fireEvent.click(screen.getByRole("button", { name: "Test request for Plant API" }));
+    fireEvent.click(screen.getByRole("button", { name: "Configure device list for Plant API" }));
     fireEvent.change(screen.getByLabelText("Request path"), { target: { value: "/devices" } });
     fireEvent.click(screen.getByRole("button", { name: "Run request" }));
     fireEvent.click(await screen.findByRole("button", { name: "Cancel request" }));
@@ -143,7 +142,7 @@ describe("React manual HTTP request tester", () => {
     expect(signal?.aborted).toBe(true);
 
     await act(async () => {
-      deliver({ status: 200, contentType: "application/json", body: "{\"late\":true}" });
+      deliver({ status: 200, contentType: "application/json", body: JSON.stringify([{ deviceId: "late", deviceName: "Late" }]) });
       await Promise.resolve();
     });
     expect(screen.getByLabelText("Request result").getAttribute("data-status")).toBe("cancelled");
@@ -154,13 +153,13 @@ describe("React manual HTTP request tester", () => {
     const executor = vi.fn<DataRequestExecutor>(async () => ({
       status: 200,
       contentType: "application/json",
-      body: "{\"value\":\"first\"}"
+      body: JSON.stringify([{ deviceId: "first", deviceName: "First pump" }])
     }));
     const editor = createEditor({ executor });
     render(<EditorWorkbench editor={editor} rendererFactory={fakeRenderer} rightPanel={() => null} />);
     openDataPanel();
     await createConnection("Plant API", "https://api.example.test/v1");
-    fireEvent.click(screen.getByRole("button", { name: "Test request for Plant API" }));
+    fireEvent.click(screen.getByRole("button", { name: "Configure device list for Plant API" }));
     fireEvent.change(screen.getByLabelText("Request path"), { target: { value: "/devices" } });
     fireEvent.click(screen.getByRole("button", { name: "Run request" }));
 
@@ -178,14 +177,14 @@ describe("React manual HTTP request tester", () => {
     render(<EditorWorkbench editor={editor} rendererFactory={fakeRenderer} rightPanel={() => null} />);
     openDataPanel();
     await createConnection("Focus API", "https://focus.example.test");
-    const testButton = screen.getByRole("button", { name: "Test request for Focus API" });
+    const listButton = screen.getByRole("button", { name: "Configure device list for Focus API" });
 
-    fireEvent.click(testButton);
+    fireEvent.click(listButton);
     expect(document.activeElement).toBe(screen.getByLabelText("Request path"));
     fireEvent.click(screen.getByRole("button", { name: "Close request" }));
 
     await waitFor(() => expect(screen.queryByLabelText("Request path")).toBeNull());
-    expect(document.activeElement).toBe(testButton);
+    expect(document.activeElement).toBe(listButton);
   });
 
   it("renders the request form in Chinese without losing connection context", () => {
@@ -203,7 +202,6 @@ describe("React manual HTTP request tester", () => {
               timeoutMs: 10_000
             }
           },
-          queries: {},
           bindings: {}
         }
       }
@@ -211,12 +209,13 @@ describe("React manual HTTP request tester", () => {
     render(<EditorWorkbench editor={editor} rendererFactory={fakeRenderer} rightPanel={() => null} locale="zh-CN" />);
     const navigation = within(screen.getByLabelText("工作区视图"));
     fireEvent.click(navigation.getByRole("button", { name: /^数据 \d/ }));
-    fireEvent.click(screen.getByRole("button", { name: "测试 Plant API 的请求" }));
+    fireEvent.click(screen.getByRole("button", { name: "配置 Plant API 的设备列表接口" }));
 
     expect(screen.getByLabelText("请求路径")).toBeTruthy();
     expect(screen.getByRole("button", { name: "添加参数" })).toBeTruthy();
     expect(screen.getByRole("button", { name: "运行请求" })).toBeTruthy();
-    expect(screen.getByText("测试请求 · Plant API")).toBeTruthy();
+    expect(screen.getByRole("button", { name: "保存接口" })).toBeTruthy();
+    expect(screen.getByText("配置 Plant API 的设备列表接口")).toBeTruthy();
   });
 });
 
