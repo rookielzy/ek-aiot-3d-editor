@@ -86,6 +86,13 @@ export function applyCreateImportedGlbTargets(
     throw new Error(`Owner object ${command.ownerObjectId} does not have an object node.`);
   }
 
+  const bindings = removedNodeIds.size > 0
+    ? Object.fromEntries(
+        Object.entries(workingSnapshot.dataSources.bindings)
+          .filter(([nodeId]) => !removedNodeIds.has(nodeId))
+      )
+    : workingSnapshot.dataSources.bindings;
+
   return syncPayloadsFromNodes({
     ...workingSnapshot,
     nodes: {
@@ -96,6 +103,10 @@ export function applyCreateImportedGlbTargets(
       },
       ...importedNodes
     },
-    rootNodeIds: removed.rootNodeIds
+    rootNodeIds: removed.rootNodeIds,
+    dataSources: {
+      ...workingSnapshot.dataSources,
+      bindings
+    }
   });
 }

@@ -4,7 +4,7 @@ import { collectNodeSubtreeIds, collectObjectSubtreeIds, getTopLevelNodeIds } fr
 import { findObjectNodeId } from "../snapshot/nodes";
 import { cloneNodeMotionFields } from "../snapshot/node-motion";
 import { cloneTransform } from "../snapshot/transforms";
-import { collectClipboardDataSources } from "../data-sources/clipboard";
+import { collectClipboardDataSources, collectClipboardDataSourcesForNodes } from "../data-sources/clipboard";
 import type { LightDefinition } from "../lights/types";
 import type { SceneNode, SceneSnapshot } from "../snapshot/types";
 import { isJsonCompatible } from "../snapshot/validation";
@@ -122,7 +122,7 @@ export function createNodeClipboardPayload(snapshot: SceneSnapshot, nodeIds = ge
     lights,
     materials: collectMaterialClipboardState(snapshot, copiedObjectIds, { includeImportedSlots: true }),
     assetIds: [...assetIds],
-    dataSources: collectClipboardDataSources(snapshot, [...copiedObjectIds])
+    dataSources: collectClipboardDataSourcesForNodes(snapshot, [...copiedNodeIds])
   };
 
   return assertClipboardPayload(payload);

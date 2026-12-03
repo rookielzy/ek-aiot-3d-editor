@@ -1,5 +1,12 @@
 import { inspectNodeMotionDataConfig } from "../data-sources/config-problems";
-import type { DataParameterValue, DataPropertyMapping } from "../data-sources/types";
+import type { DataParameterType, DataParameterValue } from "../data-sources/types";
+
+interface NodeMotionBoundProperty {
+  key: string;
+  label: string;
+  type: DataParameterType;
+  unit: string | null;
+}
 import { createDisplayMessageDescriptor } from "../i18n/display-messages";
 import type { EditorRuntime, NodeMotionExplodePartStatus, NodeMotionPreviewState } from "../runtime/editor-runtime";
 import { collectNodeSubtreeIds } from "../snapshot/hierarchy";
@@ -2139,9 +2146,7 @@ export function getNodeMotionDataProblemKey(
   const inspection = inspectNodeMotionDataConfig(snapshot, nodeId, motion);
   if (!inspection || inspection.status === "ok") return null;
   if (inspection.status === "binding-missing") return "inspector.motion.data-binding-missing" as const;
-  if (inspection.status === "query-missing") return "inspector.motion.data-query-missing" as const;
-  if (inspection.status === "field-missing") return "inspector.motion.data-field-missing" as const;
-  return "inspector.motion.data-field-type-mismatch" as const;
+  return "inspector.motion.data-query-missing" as const;
 }
 
 export function getNodeMotionPreviewStatusKey(
@@ -2470,7 +2475,7 @@ function buildDataSourceNodeOptions(
   return options;
 }
 
-function buildDataPropertyOptions(properties: readonly DataPropertyMapping[], currentKey: string) {
+function buildDataPropertyOptions(properties: readonly NodeMotionBoundProperty[], currentKey: string) {
   const options = properties.map((property) => ({
     value: property.key,
     label: property.unit ? `${property.label} (${property.unit})` : property.label
@@ -2482,16 +2487,11 @@ function buildDataPropertyOptions(properties: readonly DataPropertyMapping[], cu
 }
 
 function resolveBoundQueryProperties(
-  snapshot: SceneSnapshot | undefined,
-  nodeId: string | undefined,
-  sourceNodeId?: string
-): readonly DataPropertyMapping[] {
-  if (!snapshot || !nodeId) return [];
-  const resolvedSourceId = resolveNodeMotionDataSourceNodeId(snapshot, nodeId, sourceNodeId);
-  if (!resolvedSourceId) return [];
-  const binding = snapshot.dataSources.bindings[resolvedSourceId];
-  if (!binding) return [];
-  return snapshot.dataSources.queries[binding.queryId]?.mapping.properties ?? [];
+  _snapshot: SceneSnapshot | undefined,
+  _nodeId: string | undefined,
+  _sourceNodeId?: string
+): readonly NodeMotionBoundProperty[] {
+  return [];
 }
 
 function resolveBoundProperty(
@@ -2499,40 +2499,16 @@ function resolveBoundProperty(
   nodeId: string | undefined,
   sourceNodeId: string | undefined,
   propertyKey: string
-): DataPropertyMapping | null {
+): NodeMotionBoundProperty | null {
   if (!propertyKey) return null;
   return resolveBoundQueryProperties(snapshot, nodeId, sourceNodeId).find((candidate) => candidate.key === propertyKey) ?? null;
 }
 
 function pickDefaultDataSourceAndProperty(
-  snapshot: SceneSnapshot | undefined,
-  nodeId: string | undefined,
-  numericOnly: boolean
-): { sourceNodeId?: string; property: DataPropertyMapping | null } {
-  if (!snapshot || !nodeId) return { property: null };
-  const defaultSourceId = resolveNodeMotionDataSourceNodeId(snapshot, nodeId);
-  const pickFrom = (objectNodeId: string) => {
-    const binding = snapshot.dataSources.bindings[objectNodeId];
-    if (!binding) return null;
-    const properties = snapshot.dataSources.queries[binding.queryId]?.mapping.properties ?? [];
-    if (numericOnly) {
-      return properties.find((property) => property.type === "number") ?? null;
-    }
-    return properties.find((property) => property.type === "number") ?? properties[0] ?? null;
-  };
-  if (defaultSourceId) {
-    const property = pickFrom(defaultSourceId);
-    if (property) return { property };
-  }
-  for (const objectNodeId of Object.keys(snapshot.dataSources.bindings)) {
-    const property = pickFrom(objectNodeId);
-    if (property) {
-      return {
-        ...(objectNodeId !== defaultSourceId ? { sourceNodeId: objectNodeId } : {}),
-        property
-      };
-    }
-  }
+  _snapshot: SceneSnapshot | undefined,
+  _nodeId: string | undefined,
+  _numericOnly: boolean
+): { sourceNodeId?: string; property: NodeMotionBoundProperty | null } {
   return { property: null };
 }
 
@@ -2570,7 +2546,7 @@ function resolveUpdatedDataSourceNodeId(
 
 function normalizeFlowColorRulesForProperty(
   rules: readonly NodeMotionColorRule[] | undefined,
-  property: DataPropertyMapping | null
+  property: NodeMotionBoundProperty | null
 ): NodeMotionColorRule[] | undefined {
   if (!property || !rules || rules.length === 0) return rules ? cloneFlowColorRules(rules) : undefined;
   return rules.map((rule) => {
@@ -2805,7 +2781,7 @@ function updateDataConditionTriggerField(
 
 function resolveDataConditionValueKind(
   trigger: NodeMotionDataConditionTrigger,
-  property: DataPropertyMapping | null
+  property: NodeMotionBoundProperty | null
 ): "boolean" | "number" | "string" {
   if (property?.type === "boolean" || (property === null && typeof trigger.value === "boolean")) {
     return "boolean";
@@ -2818,7 +2794,7 @@ function resolveDataConditionValueKind(
 
 function normalizeTriggerForProperty(
   trigger: NodeMotionDataConditionTrigger,
-  property: DataPropertyMapping | null
+  property: NodeMotionBoundProperty | null
 ): NodeMotionDataConditionTrigger {
   if (!property) return trigger;
   if (property.type === "number") {
@@ -2842,7 +2818,7 @@ function normalizeTriggerForProperty(
 function parseDataConditionValueInput(
   input: string,
   trigger: NodeMotionDataConditionTrigger,
-  property: DataPropertyMapping | null
+  property: NodeMotionBoundProperty | null
 ): DataParameterValue | null {
   const kind = resolveDataConditionValueKind(trigger, property);
   if (kind === "boolean") {

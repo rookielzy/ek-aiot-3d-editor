@@ -130,11 +130,6 @@ import type { Unsubscribe } from "../editor/subscription";
 import { normalizeMarqueeSelectionRect, type EditorMarqueeSelectionState, type MarqueeSelectionPoint, type MarqueeSelectionRect } from "../editor/marquee-selection-state";
 import type { EditorSnapState } from "../editor/snap-state";
 import { IDLE_VIEWPORT_SNAP_FEEDBACK, type EditorViewportHelperState, type ViewportHelperStateSnapshot } from "../editor/viewport-helper-state";
-import {
-  DataColorProjector,
-  type DataColorAssignment,
-  type DataColorObjectCapability
-} from "./data-color-projector";
 import { RuntimeSelectionVisuals } from "./selection-visuals";
 import { RuntimeMarqueeSelection } from "./marquee-selection";
 import type { RuntimeNodeTarget } from "./three-object-map";
@@ -217,7 +212,6 @@ export interface EditorRuntime {
   frameAll(options?: RuntimeCameraFrameOptions): boolean;
   captureCameraView(input?: Pick<AuthoredCameraViewInput, "id" | "name" | "metadata">): RuntimeCameraViewCaptureResult;
   applyCameraView(view: AuthoredCameraView): void;
-  setDataColors?(assignments: readonly DataColorAssignment[]): readonly DataColorObjectCapability[];
   setDataMotionMappings?(assignments: readonly NodeMotionDataMappingAssignment[]): void;
   setDataDisplayValues?(values: ReadonlyMap<string, string>, problems?: readonly Problem[]): void;
   startDataDisplayAnchorPick?(onComplete: (nodeId: string | null) => void): (() => void) | null;
@@ -359,8 +353,6 @@ export class ThreeEditorRuntime implements EditorRuntime {
   readonly camera = new PerspectiveCamera(50, 1, 0.1, 1000);
   readonly projector: SceneProjector;
   readonly picker: ObjectPicker;
-  #dataColors: DataColorProjector;
-  #activeDataColorObjectIds = new Set<string>();
   #projectionSubscribers = new Set<RuntimeProjectionSubscriber>();
   #container: HTMLElement;
   #store: EditorStore;
@@ -595,7 +587,6 @@ export class ThreeEditorRuntime implements EditorRuntime {
       pmrem: options.pmremFactory?.(this.#renderer) ?? createPmremAdapter(this.#renderer)
     });
     this.picker = new ObjectPicker(this.camera, this.projector.objects, options.dispatcher);
-    this.#dataColors = new DataColorProjector({ objects: this.projector.objects });
     this.#previewMaterials = new NodeMotionMaterialController(this.projector.objects);
     this.#timelinePreviewMaterials = new NodeMotionMaterialController(this.projector.objects);
     this.#timelinePreviewUvMotions = new NodeMotionUvController(this.scene, this.projector.objects, this.#timelinePreviewMaterials);
@@ -635,15 +626,11 @@ export class ThreeEditorRuntime implements EditorRuntime {
     this.#restoreEditDataMappings();
     this.#cancelMarquee();
     this.#pointerStart = null;
-    // Authored materials must be clean before the material projector reads them;
-    // current status colors are re-applied once the new projection settles.
-    this.#dataColors.restoreAll();
     this.projector.setRendererShadowMapAvailable(Boolean(this.#renderer.shadowMap));
     await this.projector.project(snapshot);
     if (this.#disposed || generation !== this.#projectGeneration) {
       return;
     }
-    this.#dataColors.reapply();
     this.#syncRendererShadowMap();
     this.#clearStaleViewportHelperTargets();
     this.#syncSelectionVisuals();
@@ -667,32 +654,6 @@ export class ThreeEditorRuntime implements EditorRuntime {
     this.#notifyMotionPreview();
     this.#notifyTimelinePreview();
     this.#notifyProjection();
-  }
-
-  setDataColors(assignments: readonly DataColorAssignment[]): readonly DataColorObjectCapability[] {
-    this.#assertActive();
-    const unchangedCapabilities = this.#dataColors.getUnchangedCapabilities(assignments);
-    if (unchangedCapabilities) {
-      return unchangedCapabilities;
-    }
-    // Restore transient motion materials before DataColorProjector inspects or
-    // replaces authored materials, then re-attach non-conflicting motion tracks.
-    this.#previewUvMotions.suspendTextureTracks();
-    this.#timelinePreviewUvMotions.suspendTextureTracks();
-    this.#presentationUvMotions.suspendTextureTracks();
-    this.#previewMaterials.restoreAll();
-    this.#timelinePreviewMaterials.restoreAll();
-    this.#presentationMaterials.restoreAll();
-    this.#activeDataColorObjectIds = new Set(
-      assignments.filter((assignment) => assignment.color !== null).map((assignment) => assignment.objectNodeId)
-    );
-    const capabilities = this.#dataColors.set(assignments);
-    this.#resyncMotionMaterialTracks();
-    this.#previewUvMotions.rebindTextureTracks(this.#projectedSnapshot);
-    this.#timelinePreviewUvMotions.rebindTextureTracks(this.#projectedSnapshot);
-    this.#presentationUvMotions.rebindTextureTracks(this.#projectedSnapshot);
-    this.invalidateRender();
-    return capabilities;
   }
 
   setDataMotionMappings(assignments: readonly NodeMotionDataMappingAssignment[]): void {
@@ -1225,71 +1186,6 @@ export class ThreeEditorRuntime implements EditorRuntime {
       }
     }
     return updated;
-  }
-
-  #hasActiveDataColor(nodeId: string): boolean {
-    if (this.#activeDataColorObjectIds.size === 0) return false;
-    if (this.#activeDataColorObjectIds.has(nodeId)) return true;
-    const node = this.#projectedSnapshot?.nodes[nodeId] ?? this.#store.getSnapshot().nodes[nodeId];
-    if (node?.kind !== "imported") return false;
-    for (const activeObjectNodeId of this.#activeDataColorObjectIds) {
-      const activeNode = this.#projectedSnapshot?.nodes[activeObjectNodeId] ?? this.#store.getSnapshot().nodes[activeObjectNodeId];
-      if (activeNode?.kind === "object" && activeNode.objectId === node.ownerObjectId) {
-        return true;
-      }
-    }
-    return false;
-  }
-
-  #resyncMotionMaterialTracks(): void {
-    const syncTrackList = (tracks: RuntimeMotionTrack[], materials: NodeMotionMaterialController, dropBlocked: boolean) => {
-      for (const track of tracks) {
-        if (track.motion.kind !== "material-transition") continue;
-        if (track.motion.property === "color" && this.#hasActiveDataColor(track.nodeId)) {
-          track.materialTrack = null;
-          if (dropBlocked) track.active = false;
-          continue;
-        }
-        const rebuilt = materials.beginTrack(track.nodeId, track.base.object, track.motion);
-        track.materialTrack = rebuilt;
-        if (rebuilt && !track.active) {
-          const playback = resolveNodeMotionPlayback(track.motion);
-          const resetToBase = playback.mode === "once" && playback.endBehavior === "reset";
-          materials.applyTrack(rebuilt, resetToBase ? 0 : 1, { resetToBase, useBaseAsStart: true });
-        }
-      }
-    };
-    if (this.#motionPreview) {
-      syncTrackList(this.#motionPreview.tracks, this.#previewMaterials, false);
-    }
-    if (this.#presentationTracks.size > 0) {
-      for (const [key, track] of [...this.#presentationTracks]) {
-        if (track.motion.kind === "material-transition" && track.motion.property === "color" && this.#hasActiveDataColor(track.nodeId)) {
-          this.#presentationTracks.delete(key);
-        }
-      }
-      syncTrackList([...this.#presentationTracks.values()], this.#presentationMaterials, true);
-    }
-    if (this.#timelinePreview) {
-      applyTimelineSnapshotAtTime(
-        this.#timelinePreview.timeline,
-        this.#timelinePreview.timeSeconds,
-        this.#timelinePreviewApplyOptions(this.#timelinePreview)
-      );
-    }
-    if (this.#presentationTimelines.size > 0) {
-      for (const session of this.#presentationTimelines.values()) {
-        applyTimelineSnapshotAtTime(
-          session.timeline,
-          session.timeSeconds,
-          {
-            ...this.#presentationTimelineApplyOptions(session),
-            continuousTimeSeconds: session.timeSeconds + session.postEndElapsedSeconds,
-            isPlaybackStep: true
-          }
-        );
-      }
-    }
   }
 
   subscribeProjection(subscriber: RuntimeProjectionSubscriber): Unsubscribe {
@@ -2000,9 +1896,7 @@ export class ThreeEditorRuntime implements EditorRuntime {
   }
 
   #isTimelineChannelBlocked(nodeId: string, channel: NodeMotionPropertyChannel): boolean {
-    if (this.#hasDataMappingForChannel(nodeId, channel)) return true;
-    if (channel === "material.color" && this.#hasActiveDataColor(nodeId)) return true;
-    return false;
+    return this.#hasDataMappingForChannel(nodeId, channel);
   }
 
   #isTimelineGlbBindingBlocked(
@@ -2362,13 +2256,9 @@ export class ThreeEditorRuntime implements EditorRuntime {
     const rotationYielded = motion.kind === "path" && motion.orientToPath && this.#hasDataMappingForChannel(nodeId, "rotation");
     const channels = resolveTrackChannels(motion, node, rotationYielded);
 
-    // Per ADR 0002, real-time data mapping and data color hold control of their channels.
+    // Per ADR 0002, real-time data mapping holds control of its channels.
     if (channels.some((channel) => this.#hasDataMappingForChannel(nodeId, channel))) {
       this.#yieldOrEvictPresentationTracks(nodeId, channels);
-      return false;
-    }
-    if (motion.kind === "material-transition" && motion.property === "color" && this.#hasActiveDataColor(nodeId)) {
-      this.#presentationTracks.delete(trackKey);
       return false;
     }
 
@@ -3498,7 +3388,6 @@ export class ThreeEditorRuntime implements EditorRuntime {
     this.#unmountInteractions();
     this.#unsubscribe?.();
     this.#unsubscribe = null;
-    this.#dataColors.dispose();
     this.#projectionSubscribers.clear();
     this.projector.dispose();
     this.#renderer.dispose();

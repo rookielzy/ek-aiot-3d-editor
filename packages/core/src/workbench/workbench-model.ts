@@ -5,9 +5,7 @@ import {
   type AssetWorkspacePayloadSummary
 } from "../assets/workspace";
 import { buildDataSourcesWorkspaceModel, type DataSourcesWorkspaceModel } from "../data-sources/workspace";
-import { buildDataRuntimeProblems } from "../data-sources/runtime-problems";
 import { buildDataConfigProblems } from "../data-sources/config-problems";
-import type { DataObjectDataState } from "../data-sources/object-data";
 import type { DataCredentialDescriptor } from "../data-sources/types";
 import { buildInspectorModel } from "../inspector/selection";
 import type { InspectorModel, InspectorProblemItem } from "../inspector/types";
@@ -36,7 +34,6 @@ export interface BuildWorkbenchModelOptions {
   assetPayloads?: readonly AssetWorkspacePayloadSummary[];
   assetWorkspace?: AssetWorkspaceModel;
   dataCredentials?: readonly DataCredentialDescriptor[];
-  dataState?: DataObjectDataState;
   dirty?: boolean;
 }
 
@@ -235,13 +232,9 @@ export function buildWorkbenchModel(snapshot: SceneSnapshot, options: BuildWorkb
   const transformMode = options.transformMode ?? "translate";
   const runtimeReady = options.runtimeReady ?? false;
   const projectProblems = options.projectProblems ?? [];
-  const dataConfigProblems = buildDataConfigProblems(snapshot).filter(
+  const dataProblems = buildDataConfigProblems(snapshot).filter(
     (problem) => !(runtimeReady && problem.code === "config-motion-clip-missing")
   );
-  const dataProblems = [
-    ...dataConfigProblems,
-    ...(options.dataState ? buildDataRuntimeProblems(options.dataState) : [])
-  ];
   const problems = buildWorkbenchProblems(inspector, dataProblems, projectProblems);
   const selection = buildWorkbenchSelection(snapshot, inspector);
   const hierarchy = buildWorkbenchHierarchy(snapshot, inspector, problems.items);
@@ -888,17 +881,17 @@ function problemMatchesNode(
     return problem.objectId === node.objectId ||
       (problem.target.kind === "object" && problem.target.objectId === node.objectId) ||
       (problem.target.kind === "data-object" && problem.target.nodeId === node.id) ||
-      (problem.target.kind === "data-field" && problem.target.nodeId === node.id) ||
       (object ? problemMatchesAsset(object.asset.id, problem) : false);
   }
   if (node.kind === "light") {
     return problem.target.kind === "light" && problem.target.lightId === node.lightId;
   }
   if (node.kind === "imported") {
-    return problem.target.kind === "imported-target"
-      ? problem.target.nodeId === node.id || problem.target.importKey === node.importKey
-      : problem.target.kind === "imported-material-slot" &&
-        (problem.target.nodeId === node.id || problem.target.importKey === node.importKey);
+    return (problem.target.kind === "data-object" && problem.target.nodeId === node.id) ||
+      (problem.target.kind === "imported-target"
+        ? problem.target.nodeId === node.id || problem.target.importKey === node.importKey
+        : problem.target.kind === "imported-material-slot" &&
+          (problem.target.nodeId === node.id || problem.target.importKey === node.importKey));
   }
   return false;
 }

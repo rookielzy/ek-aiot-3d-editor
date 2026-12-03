@@ -8,95 +8,72 @@ import { buildDataConfigProblems, classifyDataConfigProblems } from "./config-pr
 import { buildWorkbenchModel } from "../workbench/workbench-model";
 
 describe("data config problems", () => {
-  it("reports a binding to an unknown query as a config error", () => {
+  it("reports a binding to a missing connection as a config error", () => {
     const snapshot = withBindings(withObject(createEmptySnapshot("scene-a")), {
-      "object-a": binding("object-a", "query-missing")
+      "object-a": binding("object-a", "connection-missing")
     });
 
     const problems = buildDataConfigProblems(snapshot);
 
     expect(problems).toMatchObject([{
       severity: "error",
-      code: "config-query-missing",
+      code: "config-connection-missing",
       source: "data",
-      target: { kind: "data-object", nodeId: "object-a", queryId: "query-missing" },
-      metadata: expect.objectContaining({ dataKind: "config", status: "config-query-missing" })
+      target: { kind: "data-object", nodeId: "object-a", connectionId: "connection-missing" },
+      metadata: expect.objectContaining({ dataKind: "config", status: "config-connection-missing" })
     }]);
     expect(problems[0]!.display?.titleDescriptor?.key).toBe("problem.dataConfigProblem.title.title");
-    expect(problems[0]!.display?.detailDescriptor?.key).toBe("problem.dataConfigProblem.configQueryMissing.detail");
+    expect(problems[0]!.display?.detailDescriptor?.key).toBe("problem.dataConfigProblem.configConnectionMissing.detail");
   });
 
-  it("reports a binding whose target node is not an object as a config error", () => {
+  it("reports a binding whose connection is missing standard device endpoints as a non-fatal warning", () => {
+    const snapshot = withBindings(
+      withConnections(withObject(createEmptySnapshot("scene-a")), {
+        "connection-a": {
+          ...connection(),
+          deviceEndpoints: {
+            deviceList: connection().deviceEndpoints!.deviceList
+          }
+        }
+      }),
+      { "object-a": binding("object-a", "connection-a") }
+    );
+
+    expect(buildDataConfigProblems(snapshot)).toMatchObject([{
+      severity: "warning",
+      code: "config-connection-endpoints-incomplete",
+      source: "data",
+      target: { kind: "data-object", nodeId: "object-a", connectionId: "connection-a" }
+    }]);
+  });
+
+  it("reports a binding whose target node is not a model node as a config error", () => {
     const editor = createEditor();
     editor.dispatch({ type: "create-group", nodeId: "group-a" });
     const snapshot = withBindings(editor.getSnapshot(), {
-      "group-a": binding("group-a", "query-missing")
+      "group-a": binding("group-a", "connection-missing")
     });
 
     expect(buildDataConfigProblems(snapshot).map((problem) => problem.code)).toEqual([
-      "config-query-missing",
-      "config-target-not-object"
+      "config-connection-missing",
+      "config-target-not-model"
     ]);
     editor.dispose();
   });
 
-  it("reports a query that points at a missing connection as a config error", () => {
-    const snapshot = withQueries(createEmptySnapshot("scene-a"), {
-      "query-a": query({ connectionId: "connection-missing" })
-    });
-
-    expect(buildDataConfigProblems(snapshot)).toMatchObject([{
-      code: "config-connection-missing",
-      target: { kind: "data-query", connectionId: "connection-missing", queryId: "query-a" }
-    }]);
-  });
-
-  it("accepts a stored configuration without config problems", () => {
+  it("accepts a stored v11 configuration without config problems", () => {
     const snapshot = withBindings(
-      withQueries(withConnections(withObject(createEmptySnapshot("scene-a")), { "connection-a": connection() }), {
-        "query-a": query()
-      }),
-      { "object-a": binding("object-a", "query-a") }
+      withConnections(withObject(createEmptySnapshot("scene-a")), { "connection-a": connection() }),
+      { "object-a": binding("object-a", "connection-a") }
     );
 
     expect(buildDataConfigProblems(snapshot)).toEqual([]);
   });
 
-  it("reports missing bindings, missing fields, and incompatible field types for data-linked node motions", () => {
+  it("reports missing bindings for data-linked node motions without false-positive offline field errors", () => {
     const base = withBindings(
-      withQueries(withConnections(withObject(createEmptySnapshot("scene-a")), { "connection-a": connection() }), {
-        "query-a": {
-          ...query(),
-          mapping: {
-            ...query().mapping,
-            properties: [
-              {
-                key: "temperature",
-                label: "Temperature",
-                type: "number",
-                nullable: false,
-                unit: "°C",
-                source: [{ kind: "key", key: "temp" }],
-                transform: { kind: "raw" },
-                range: null,
-                allowed: null
-              },
-              {
-                key: "statusText",
-                label: "Status",
-                type: "string",
-                nullable: false,
-                unit: null,
-                source: [{ kind: "key", key: "status" }],
-                transform: { kind: "raw" },
-                range: null,
-                allowed: null
-              }
-            ]
-          }
-        }
-      }),
-      { "object-a": binding("object-a", "query-a") }
+      withConnections(withObject(createEmptySnapshot("scene-a")), { "connection-a": connection() }),
+      { "object-a": binding("object-a", "connection-a") }
     );
 
     const withValidMotion: SceneSnapshot = {
@@ -135,7 +112,7 @@ describe("data config problems", () => {
       missingCredentialCount: 1
     });
 
-    const withMissingField: SceneSnapshot = {
+    const withOfflineField: SceneSnapshot = {
       ...base,
       nodes: {
         ...base.nodes,
@@ -151,95 +128,26 @@ describe("data config problems", () => {
               inputMax: 100,
               outputMin: 0,
               outputMax: 90
-            },
-            {
-              kind: "data-mapping",
-              propertyKey: "statusText",
-              property: "position",
-              axis: "x",
-              inputMin: 0,
-              inputMax: 10,
-              outputMin: 0,
-              outputMax: 2
             }
           ]
         }
       }
     };
-    const fieldProblems = buildDataConfigProblems(withMissingField);
-    expect(fieldProblems.map((problem) => problem.code)).toEqual([
-      "config-motion-field-missing",
-      "config-motion-field-type-mismatch"
-    ]);
-    expect(fieldProblems[0]).toMatchObject({
-      code: "config-motion-field-missing",
-      target: { kind: "data-field", nodeId: "object-a", queryId: "query-a", propertyKey: "valveOpening" }
-    });
-    const workbenchModel = buildWorkbenchModel(withMissingField);
-    expect(workbenchModel.hierarchy.rows.find((row) => row.id === "object-a")?.problemCount).toBe(2);
+    expect(buildDataConfigProblems(withOfflineField)).toEqual([]);
 
-    const withoutBinding = withBindings(withMissingField, {});
+    const withoutBinding = withBindings(withValidMotion, {});
     expect(buildDataConfigProblems(withoutBinding).map((problem) => problem.code)).toEqual([
       "config-motion-binding-missing",
       "config-motion-binding-missing"
     ]);
-
-    // Cross-object missing field targets the motion owner object instead of pairing a foreign queryId
-    const crossObject: SceneSnapshot = {
-      ...base,
-      nodes: {
-        ...base.nodes,
-        "object-b": {
-          id: "object-b",
-          kind: "object",
-          name: "Beacon",
-          objectId: "object-b",
-          parentId: null,
-          children: [],
-          transform: { position: [0, 0, 0], rotation: [0, 0, 0], scale: [1, 1, 1] },
-          motion: {
-            kind: "material-transition",
-            property: "highlight",
-            color: "#ef4444",
-            emissiveIntensity: 1,
-            durationSeconds: 0.5,
-            easing: "ease-in-out",
-            trigger: { kind: "data-condition", sourceNodeId: "object-a", propertyKey: "missingField", operator: "gt", value: 80 }
-          }
-        }
-      },
-      rootNodeIds: ["object-a", "object-b"]
-    };
-    expect(buildDataConfigProblems(crossObject)).toMatchObject([{
-      code: "config-motion-field-missing",
-      target: { kind: "object", objectId: "object-b" }
-    }]);
+    const workbenchModel = buildWorkbenchModel(withoutBinding);
+    expect(workbenchModel.hierarchy.rows.find((row) => row.id === "object-a")?.problemCount).toBe(2);
   });
 
   it("reports config-motion-path-missing when a path-progress data mapping has no resolvable path motion", () => {
     const base = withBindings(
-      withQueries(withConnections(withObject(createEmptySnapshot("scene-a")), { "connection-a": connection() }), {
-        "query-a": {
-          ...query(),
-          mapping: {
-            ...query().mapping,
-            properties: [
-              {
-                key: "progress",
-                label: "Progress",
-                type: "number",
-                nullable: false,
-                unit: "%",
-                source: [{ kind: "key", key: "progress" }],
-                transform: { kind: "raw" },
-                range: null,
-                allowed: null
-              }
-            ]
-          }
-        }
-      }),
-      { "object-a": binding("object-a", "query-a") }
+      withConnections(withObject(createEmptySnapshot("scene-a")), { "connection-a": connection() }),
+      { "object-a": binding("object-a", "connection-a") }
     );
 
     const missingPath: SceneSnapshot = {
@@ -599,22 +507,11 @@ describe("data config problems", () => {
     expect(buildDataConfigProblems(restored)).toEqual([]);
   });
 
-  it("reports config-motion-flow-missing and field type mismatches for flow-speed and flow-color mappings", () => {
-    const base = withBindings(withQueries(withConnections(withObject(createEmptySnapshot("scene-a")), {
+  it("reports config-motion-flow-missing for flow-speed and flow-color mappings", () => {
+    const base = withBindings(withConnections(withObject(createEmptySnapshot("scene-a")), {
       "connection-a": connection()
     }), {
-      "query-a": {
-        ...query("query-a", "connection-a"),
-        mapping: {
-          ...query("query-a", "connection-a").mapping,
-          properties: [
-            { key: "flowRate", label: "Flow rate", type: "number", nullable: false, unit: "L/min", source: [{ kind: "key", key: "flowRate" }], transform: { kind: "number" }, range: null, allowed: null },
-            { key: "status", label: "Status", type: "string", nullable: false, unit: null, source: [{ kind: "key", key: "status" }], transform: { kind: "raw" }, range: null, allowed: null }
-          ]
-        }
-      }
-    }), {
-      "object-a": binding("object-a", "query-a")
+      "object-a": binding("object-a", "connection-a")
     });
 
     const missingFlow: SceneSnapshot = {
@@ -657,57 +554,6 @@ describe("data config problems", () => {
         target: { kind: "object", objectId: "object-a" },
         metadata: { nodeId: "object-a", flowMotionId: "flow-1", motionIndex: 1 }
       }
-    ]);
-
-    // Type mismatch: flow-speed on string field, flow-color numeric rule on string field, flow-color direct (no rules) on number field
-    const mismatched: SceneSnapshot = {
-      ...base,
-      nodes: {
-        ...base.nodes,
-        "object-a": {
-          ...base.nodes["object-a"] as Extract<SceneSnapshot["nodes"][string], { kind: "object" }>,
-          motions: [
-            {
-              id: "flow-1",
-              kind: "flow-indicator",
-              shape: "linear-cylinder",
-              axis: "x",
-              direction: "forward",
-              color: "#22c55e",
-              speed: 1
-            },
-            {
-              kind: "data-mapping",
-              propertyKey: "status",
-              property: "flow-speed",
-              flowMotionId: "flow-1",
-              inputMin: 0,
-              inputMax: 100,
-              outputMin: 0,
-              outputMax: 4
-            },
-            {
-              kind: "data-mapping",
-              propertyKey: "status",
-              property: "flow-color",
-              flowMotionId: "flow-1",
-              colorRules: [{ operator: "gte", value: 80, color: "#ef4444" }]
-            },
-            {
-              kind: "data-mapping",
-              propertyKey: "flowRate",
-              property: "flow-color",
-              flowMotionId: "flow-1"
-            }
-          ]
-        }
-      }
-    };
-
-    expect(buildDataConfigProblems(mismatched).map((p) => p.code)).toEqual([
-      "config-motion-field-type-mismatch",
-      "config-motion-field-type-mismatch",
-      "config-motion-field-type-mismatch"
     ]);
 
     // Valid flow indicator + speed mapping + rule-based color mapping + direct string color mapping produces zero problems
@@ -934,12 +780,12 @@ describe("data restore outcome classification", () => {
     const snapshot = withBindings(withConnections(withObject(createEmptySnapshot("scene-a")), {
       "connection-a": connection()
     }), {
-      "object-a": binding("object-a", "query-missing")
+      "object-a": binding("object-a", "connection-missing")
     });
 
     expect(classifyDataConfigProblems(snapshot, [credential(true)])).toEqual({
       kind: "config-error",
-      configProblems: [expect.objectContaining({ code: "config-query-missing" })],
+      configProblems: [expect.objectContaining({ code: "config-connection-missing" })],
       missingCredentialCount: 0
     });
   });
@@ -980,10 +826,8 @@ describe("data restore outcome classification", () => {
 
 function restorableSnapshot(): SceneSnapshot {
   return withBindings(
-    withQueries(withConnections(withObject(createEmptySnapshot("scene-a")), { "connection-a": connection() }), {
-      "query-a": query()
-    }),
-    { "object-a": binding("object-a", "query-a") }
+    withConnections(withObject(createEmptySnapshot("scene-a")), { "connection-a": connection() }),
+    { "object-a": binding("object-a", "connection-a") }
   );
 }
 
@@ -1012,7 +856,11 @@ function connection(): SceneSnapshot["dataSources"]["connections"][string] {
     baseUrl: "https://api.example.test/v1",
     auth: { kind: "bearer", credentialRef: "plant-token" },
     headers: {},
-    timeoutMs: 10_000
+    timeoutMs: 10_000,
+    deviceEndpoints: {
+      deviceList: { method: "GET", readOnly: true, path: "/devices", parameters: [] },
+      deviceRealtime: { method: "GET", readOnly: true, path: "/devices/realtime", parameters: [] }
+    }
   };
 }
 
@@ -1020,39 +868,11 @@ function credential(available: boolean): DataCredentialDescriptor {
   return { ref: "plant-token", label: "Plant token", available };
 }
 
-function query(options: { connectionId?: string } = {}): SceneSnapshot["dataSources"]["queries"][string] {
+function binding(nodeId: string, connectionId: string): SceneSnapshot["dataSources"]["bindings"][string] {
   return {
-    id: "query-a",
-    connectionId: options.connectionId ?? "connection-a",
-    name: "Pump status",
-    method: "GET",
-    readOnly: true,
-    path: "/pumps",
-    headers: {},
-    parameters: [],
-    successCondition: null,
-    mapping: {
-      mode: "array",
-      root: [],
-      identity: { kind: "path", path: [{ kind: "key", key: "deviceCode" }], valueType: "string" },
-      displayName: null,
-      properties: [],
-      observedAt: null,
-      sourceQuality: null
-    },
-    updatePolicy: { refreshIntervalMs: 5_000, maxAgeMs: 15_000 }
-  };
-}
-
-function binding(objectNodeId: string, queryId: string): SceneSnapshot["dataSources"]["bindings"][string] {
-  return {
-    objectNodeId,
-    queryId,
-    parameterOverrides: {},
-    deviceId: "pump-01",
-    enabled: true,
-    details: [],
-    color: null
+    nodeId,
+    connectionId,
+    deviceId: "pump-01"
   };
 }
 
@@ -1061,13 +881,6 @@ function withBindings(
   bindings: SceneSnapshot["dataSources"]["bindings"]
 ): SceneSnapshot {
   return { ...snapshot, dataSources: { ...snapshot.dataSources, bindings } };
-}
-
-function withQueries(
-  snapshot: SceneSnapshot,
-  queries: SceneSnapshot["dataSources"]["queries"]
-): SceneSnapshot {
-  return { ...snapshot, dataSources: { ...snapshot.dataSources, queries } };
 }
 
 function withConnections(

@@ -47,7 +47,6 @@ describe("Editor data service", () => {
               timeoutMs: 12_000
             }
           },
-          queries: {},
           bindings: {}
         }
       }
@@ -107,7 +106,7 @@ describe("Editor data service", () => {
     });
     expect(editor.serialize()).toEqual(before);
     expect(editor.getHistoryState()).toEqual(history);
-    expect(editor.getSnapshot().dataSources.queries).toEqual({});
+    expect(editor.getSnapshot().dataSources.bindings).toEqual({});
     expect(globalThis.fetch).not.toHaveBeenCalled();
 
     unsubscribe();
@@ -337,7 +336,7 @@ describe("Editor data service", () => {
     editor.dispose();
   });
 
-  it("invalidates a pending draft when a query changes on the same connection", async () => {
+  it("invalidates a pending draft when a standard device endpoint changes on the same connection", async () => {
     let deliver!: (response: DataResponseDescriptor) => void;
     const context = createDataEditor({
       executor: () => new Promise<DataResponseDescriptor>((resolve) => {
@@ -345,34 +344,20 @@ describe("Editor data service", () => {
       })
     });
     const handle = context.service.executeQueryDraft(context.draft);
+    const current = context.editor.getSnapshot().dataSources.connections["connection-a"]!;
 
     expect(context.editor.dispatch({
-      type: "create-data-query",
-      query: {
-        connectionId: "connection-a",
-        name: "Saved query",
-        path: "/saved",
-        parameters: [],
-        mapping: {
-          mode: "single",
-          root: [],
-          identity: { kind: "literal", value: "device-1" },
-          displayName: null,
-          properties: [{
-            key: "value",
-            label: "Value",
-            type: "number",
-            nullable: false,
-            unit: null,
-            source: [{ kind: "key", key: "value" }],
-            transform: { kind: "number" },
-            range: null,
-            allowed: null
-          }],
-          observedAt: null,
-          sourceQuality: null
-        },
-        updatePolicy: { refreshIntervalMs: 5_000, maxAgeMs: 15_000 }
+      type: "update-data-connection",
+      connectionId: "connection-a",
+      connection: {
+        name: current.name,
+        baseUrl: current.baseUrl,
+        auth: current.auth,
+        headers: current.headers,
+        timeoutMs: current.timeoutMs,
+        deviceEndpoints: {
+          deviceList: { method: "GET", readOnly: true, path: "/devices", parameters: [] }
+        }
       }
     }).ok).toBe(true);
 
@@ -550,8 +535,7 @@ describe("Editor data service", () => {
         { name: "tag", type: "string", defaultValue: "a b", location: "query" },
         { name: "limit", type: "number", defaultValue: 0, location: "body" },
         { name: "include", type: "boolean", defaultValue: false, location: "body" }
-      ],
-      successCondition: { path: [{ kind: "key", key: "code" }], equals: 0 }
+      ]
     }).result;
 
     expect(result.status).toBe("success");
@@ -580,27 +564,7 @@ describe("Editor data service", () => {
     editor.dispose();
   });
 
-  it("distinguishes business failure, response limits, and missing api key credentials", async () => {
-    const business = createDataEditor({
-      executor: async () => ({
-        status: 200,
-        contentType: "application/json",
-        body: "{\"code\":\"0\"}"
-      })
-    });
-    const businessResult = await business.service.executeQueryDraft({
-      connectionId: "connection-a",
-      method: "POST",
-      readOnly: true,
-      path: "/search",
-      parameters: [],
-      successCondition: { path: [{ kind: "key", key: "code" }], equals: 0 }
-    }).result;
-    expect(businessResult.status).toBe("error");
-    expect(businessResult.problems.map((problem) => problem.code)).toEqual(["response-business"]);
-    expect(businessResult.response?.json).toEqual({ code: "0" });
-    business.editor.dispose();
-
+  it("distinguishes response size limits and missing api key credentials", async () => {
     const large = createDataEditor({
       executor: async () => ({
         status: 200,
@@ -682,42 +646,6 @@ describe("Editor data service", () => {
     editor.dispose();
   });
 
-  it("compares business success values strictly by JSON scalar type and path", async () => {
-    let body = "{\"code\":false}";
-    const { editor, service, draft } = createDataEditor({
-      executor: async () => ({
-        status: 200,
-        contentType: "application/json",
-        body
-      })
-    });
-    const condition = (equals: string | number | boolean | null) => ({
-      path: [{ kind: "key" as const, key: "code" }],
-      equals
-    });
-    const run = () => service.executeQueryDraft({
-      ...draft,
-      successCondition: condition(0)
-    }).result;
-
-    expect((await run()).problems.map((problem) => problem.code)).toEqual(["response-business"]);
-    body = "{\"code\":null}";
-    const nullRun = await service.executeQueryDraft({
-      ...draft,
-      successCondition: condition("")
-    }).result;
-    expect(nullRun.problems.map((problem) => problem.code)).toEqual(["response-business"]);
-    body = "{\"other\":0}";
-    const missingRun = await service.executeQueryDraft({
-      ...draft,
-      successCondition: condition(0)
-    }).result;
-    expect(missingRun.problems.map((problem) => problem.code)).toEqual(["response-business"]);
-    body = "{\"code\":0}";
-    expect((await run()).status).toBe("success");
-    editor.dispose();
-  });
-
   it("rejects malformed host responses and executor failures as diagnostics", async () => {
     const malformed = createDataEditor({
       executor: async () => ({ status: Number.NaN, body: "{}" })
@@ -779,7 +707,6 @@ function createDataEditor(options: {
             timeoutMs: options.timeoutMs ?? 10_000
           }
         },
-        queries: {},
         bindings: {}
       }
     }

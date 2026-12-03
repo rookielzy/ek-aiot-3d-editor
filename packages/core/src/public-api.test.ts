@@ -40,23 +40,21 @@ import {
   sortAssetWorkspaceItems,
   buildSetTransformCommand,
   buildDataConfigProblems,
-  buildMappingFromForm,
-  buildQueryDefinitionFromForm,
+  buildDeleteNodeDeviceBindingCommand,
+  buildSaveNodeDeviceBindingCommand,
   collectQueryOverrides,
-  createQueryFormState,
   createQueryHeaderForm,
   createQueryParameterForm,
-  createQueryPropertyForm,
-  DATA_MAPPING_PROBLEM_MESSAGE_KEYS,
-  DATA_QUERY_DEFINITION_PROBLEM_MESSAGE_KEYS,
   DATA_QUERY_PROBLEM_MESSAGE_KEYS,
   DATA_QUERY_RUN_STATUS_MESSAGE_KEYS,
   PARAMETER_TYPE_MESSAGE_KEYS,
   dataQueryProblemMessageValues,
-  queryDraftSignature,
-  queryFormFromQuery,
-  serializeQueryForm,
+  findBoundNodeIdsByDevice,
+  getNodeDeviceBinding,
+  isBindableDeviceNode,
+  listNodeDeviceBindings,
   toQueryParameterDrafts,
+  validateNodeDeviceBindingInput,
   classifyDataConfigProblems,
   DATA_CONFIG_PROBLEM_CODES,
   isDataConfigProblemCode,
@@ -158,7 +156,12 @@ import {
   type DataDeviceRealtimeDeviceState,
   type DataDeviceRealtimeState,
   type DataDisplayReference,
+  type DataNodeDeviceRealtimeState,
   hasStandardDeviceEndpoints,
+  type DeleteNodeDeviceBindingCommand,
+  type NodeDeviceBinding,
+  type SetNodeDeviceBindingCommand,
+  type V10SceneSnapshot,
   type DataRestoreOutcome,
   type ProjectRestoreOutcome,
   type DataQueryDraft,
@@ -346,6 +349,21 @@ describe("core public API", () => {
     expect(publicApi).not.toHaveProperty("ProjectAssetStore");
     expect(publicApi).not.toHaveProperty("defaultArchiveAdapter");
     expect(publicApi).not.toHaveProperty("exportProjectPackage");
+    // Retired legacy query/mapping/click-detail/status-color/preview exports stay removed in v11.
+    expect(publicApi).not.toHaveProperty("buildSaveDataQueryCommand");
+    expect(publicApi).not.toHaveProperty("buildDeleteDataQueryCommand");
+    expect(publicApi).not.toHaveProperty("buildSaveDataObjectBindingCommand");
+    expect(publicApi).not.toHaveProperty("buildDeleteDataObjectBindingCommand");
+    expect(publicApi).not.toHaveProperty("buildDataQueryList");
+    expect(publicApi).not.toHaveProperty("buildDataQueryReferenceModel");
+    expect(publicApi).not.toHaveProperty("buildDataObjectDetailModel");
+    expect(publicApi).not.toHaveProperty("evaluateDataQueryMapping");
+    expect(publicApi).not.toHaveProperty("evaluateDataColorRules");
+    expect(publicApi).not.toHaveProperty("DataColorProjector");
+    expect(publicApi).not.toHaveProperty("createQueryFormState");
+    expect(publicApi).not.toHaveProperty("buildMappingFromForm");
+    expect(publicApi).not.toHaveProperty("DATA_MAPPING_PROBLEM_MESSAGE_KEYS");
+    expect(publicApi).not.toHaveProperty("DATA_QUERY_DEFINITION_PROBLEM_MESSAGE_KEYS");
   });
 
   it("exports framework-neutral i18n descriptor contracts from the package root", async () => {
@@ -700,28 +718,11 @@ describe("core public API", () => {
       queryDraft.path,
       dataConnection.id
     );
-    const queryForm = createQueryFormState();
-    const queryFormWithParameter = {
-      ...queryForm,
-      name: "Device detail",
-      path: "/devices/{deviceId}",
-      parameters: [createQueryParameterForm()],
-      properties: [createQueryPropertyForm()]
-    };
+    const queryFormParameters = [createQueryParameterForm()];
     const queryFormHeaders = [createQueryHeaderForm("X-Zone", "north")];
-    const queryFormOverrides = collectQueryOverrides(queryFormWithParameter.parameters);
-    const queryFormParameterDrafts = toQueryParameterDrafts(queryFormWithParameter.parameters);
-    const queryFormMapping = buildMappingFromForm({
-      ...queryFormWithParameter,
-      rootPath: "items",
-      identityPath: "id",
-      properties: []
-    });
-    const queryFormSignature = queryDraftSignature(queryFormWithParameter, queryFormOverrides);
-    const queryFormSerialized = serializeQueryForm(queryFormWithParameter);
-    const queryDefinitionProblemKeys = Object.values(DATA_QUERY_DEFINITION_PROBLEM_MESSAGE_KEYS);
+    const queryFormOverrides = collectQueryOverrides(queryFormParameters);
+    const queryFormParameterDrafts = toQueryParameterDrafts(queryFormParameters);
     const queryProblemKeys = [
-      ...Object.values(DATA_MAPPING_PROBLEM_MESSAGE_KEYS),
       ...Object.values(DATA_QUERY_PROBLEM_MESSAGE_KEYS),
       ...Object.values(DATA_QUERY_RUN_STATUS_MESSAGE_KEYS),
       ...Object.values(PARAMETER_TYPE_MESSAGE_KEYS)
@@ -732,50 +733,56 @@ describe("core public API", () => {
       connectionId: dataConnection.id,
       message: "Request timed out."
     });
-    const roundTrippedForm = queryFormFromQuery({
-      id: "query-a",
+    const nodeBinding: NodeDeviceBinding = {
+      nodeId: "object-a",
       connectionId: dataConnection.id,
-      name: "Device detail",
-      method: "GET",
-      readOnly: true,
-      path: "/devices/{deviceId}",
-      headers: { "X-Zone": "north" },
-      parameters: [],
-      successCondition: null,
-      updatePolicy: { refreshIntervalMs: 5_000, maxAgeMs: 15_000 },
-      mapping: {
-        mode: "array",
-        root: [],
-        identity: { kind: "parameter", parameterName: "deviceId" },
-        displayName: null,
-        properties: [],
-        observedAt: null,
-        sourceQuality: null
-      }
-    });
-    const builtDefinition = queryFormMapping.mapping
-      ? buildQueryDefinitionFromForm(
-          { ...queryFormWithParameter, headers: queryFormHeaders },
-          dataConnection.id,
-          queryFormMapping.mapping
-        )
-      : null;
+      deviceId: "pump-01"
+    };
+    const setBindingCommand: SetNodeDeviceBindingCommand = {
+      type: "set-node-device-binding",
+      binding: nodeBinding
+    };
+    const deleteBindingCommand: DeleteNodeDeviceBindingCommand = {
+      type: "delete-node-device-binding",
+      nodeId: "object-a"
+    };
+    const bindingValidation = validateNodeDeviceBindingInput(dataSnapshot, nodeBinding);
+    const saveBindingBuild = buildSaveNodeDeviceBindingCommand(dataSnapshot, nodeBinding);
+    const deleteBindingBuild = buildDeleteNodeDeviceBindingCommand(dataSnapshot, "object-a");
     const requestExecutor: DataRequestExecutor = async (request: DataRequestDescriptor): Promise<DataResponseDescriptor> => ({
       status: 200,
       body: JSON.stringify({ url: request.url })
     });
     const { dataSources: _dataSources, ...emptyWithoutDataSources } = createEmptySnapshot("scene-v8");
     const v8Snapshot: V8SceneSnapshot = { ...emptyWithoutDataSources, version: 8 };
+    const v10Snapshot: V10SceneSnapshot = {
+      ...createEmptySnapshot("scene-v10"),
+      version: 10,
+      dataSources: { connections: {}, queries: {}, bindings: {} }
+    };
     const editorWithImport: EditorWithGlbImport = createEditor();
     const baseEditor: Editor = editorWithImport;
     const editorDataService: EditorDataService | undefined = editorWithImport.getDataService?.();
     const realtimeState: DataDeviceRealtimeState | undefined = editorDataService?.getDeviceRealtimeState(dataConnection.id);
     const realtimeDeviceState: DataDeviceRealtimeDeviceState | undefined = editorDataService?.getDeviceRealtime(dataConnection.id, "pump-01");
+    const realtimeNodeState: DataNodeDeviceRealtimeState | undefined = editorDataService?.getNodeDeviceRealtime("object-a");
     const displayRefs: readonly DataDisplayReference[] = [];
     expect(hasStandardDeviceEndpoints(dataConnection)).toBe(false);
     expect(realtimeState?.status).toBe("idle");
     expect(realtimeDeviceState?.status).toBe("idle");
+    expect(realtimeNodeState?.status).toBe("unbound");
     expect(displayRefs).toEqual([]);
+    expect(isBindableDeviceNode(objectNode)).toBe(true);
+    expect(isBindableDeviceNode(importedNode)).toBe(true);
+    expect(getNodeDeviceBinding(dataSnapshot, "object-a")).toBeNull();
+    expect(listNodeDeviceBindings(dataSnapshot)).toEqual([]);
+    expect(findBoundNodeIdsByDevice(dataSnapshot, dataConnection.id, "pump-01")).toEqual([]);
+    expect(setBindingCommand.type).toBe("set-node-device-binding");
+    expect(deleteBindingCommand.type).toBe("delete-node-device-binding");
+    expect(bindingValidation.ok).toBe(false);
+    expect(saveBindingBuild.ok).toBe(false);
+    expect(deleteBindingBuild.ok).toBe(false);
+    expect(v10Snapshot.version).toBe(10);
     const editorWithExecutor = createEditor({ executor: requestExecutor });
     const editorWithExecutorDataService: EditorDataService | undefined = editorWithExecutor.getDataService?.();
     const readonlyMarqueeSelection: ReadonlyEditorMarqueeSelectionState | undefined = baseEditor.marqueeSelection;
@@ -969,7 +976,7 @@ describe("core public API", () => {
     expect(new EditorViewportHelperState({ grid: true }).get().visibility.grid).toBe(true);
     expect(workspaceImportOptions.rasterKind).toBe("texture");
     expect(workspaceImportResult.status).toBe("succeeded");
-    expect(dataSources).toEqual({ connections: {}, queries: {}, bindings: {} });
+    expect(dataSources).toEqual({ connections: {}, bindings: {} });
     expect(dataConnectionDraft.name).toBe("Plant API");
     expect(dataWorkspace.connections[0]?.credentialAvailable).toBeNull();
     expect(filteredConnections).toHaveLength(1);
@@ -984,23 +991,12 @@ describe("core public API", () => {
     expect(requestBuild.ok).toBe(true);
     expect(requestBuild.ok && requestBuild.summary.url).toBe("https://api.example.test/v1/devices/pump-1");
     expect(parameterLocations).toMatchObject({ ok: true, locations: { deviceId: "path" } });
-    expect(queryForm.name).toBe("");
-    expect(queryFormWithParameter.parameters).toHaveLength(1);
+    expect(queryFormHeaders[0]).toMatchObject({ name: "X-Zone", value: "north" });
     expect(queryFormParameterDrafts).toEqual([{ name: "", type: "string", location: "auto", defaultValue: "" }]);
     expect(queryFormOverrides).toEqual({});
-    expect(queryFormMapping.mapping).toMatchObject({ mode: "array", root: [{ kind: "key", key: "items" }] });
-    expect(queryFormMapping.problems).toEqual([]);
-    expect(queryFormSignature).toContain("Device detail");
-    expect(queryFormSerialized).toContain("\"path\":\"/devices/{deviceId}\"");
-    expect(queryDefinitionProblemKeys).toContain("dataSources.queryProblem.nameRequired");
-    expect(queryProblemKeys).toContain("dataSources.mappingProblem.propertyMissing");
     expect(queryProblemKeys).toContain("dataSources.request.status.running");
     expect(queryProblemKeys).toContain("dataSources.request.type.boolean");
     expect(queryProblemValues).toEqual({ parameterName: "", status: "", credentialRef: "", detail: "Request timed out." });
-    expect(roundTrippedForm.name).toBe("Device detail");
-    expect(roundTrippedForm.headers[0]).toMatchObject({ name: "X-Zone", value: "north" });
-    expect(builtDefinition?.headers).toEqual({ "X-Zone": "north" });
-    expect(builtDefinition?.connectionId).toBe("connection-a");
     expect(editorDataService?.getState()).toMatchObject({ executorAvailable: false, configRevision: 0, run: null });
     expect(editorWithExecutorDataService?.getState()).toMatchObject({ executorAvailable: true, configRevision: 0, run: null });
     expect(typeof baseEditor.getDataService).toBe("function");
@@ -1044,10 +1040,12 @@ describe("core public API", () => {
 
     expect(problems).toEqual([]);
     expect(outcome).toMatchObject({ kind: "none", missingCredentialCount: 0 });
-    expect(DATA_CONFIG_PROBLEM_CODES).toContain("config-query-missing");
-    expect(DATA_CONFIG_PROBLEM_CODES).toContain("config-motion-field-missing");
-    expect(isDataConfigProblemCode("config-query-missing")).toBe(true);
-    expect(isDataConfigProblemCode("config-motion-field-missing")).toBe(true);
+    expect(DATA_CONFIG_PROBLEM_CODES).toContain("config-connection-missing");
+    expect(DATA_CONFIG_PROBLEM_CODES).toContain("config-connection-endpoints-incomplete");
+    expect(DATA_CONFIG_PROBLEM_CODES).toContain("config-binding-target-unresolved");
+    expect(DATA_CONFIG_PROBLEM_CODES).toContain("config-motion-binding-missing");
+    expect(isDataConfigProblemCode("config-connection-missing")).toBe(true);
+    expect(isDataConfigProblemCode("config-motion-binding-missing")).toBe(true);
     expect(isDataConfigProblemCode("query-missing")).toBe(false);
     expect(restoreOutcome.kind).toBe("none");
 

@@ -87,16 +87,13 @@ export function applyDeleteDataConnection(snapshot: SceneSnapshot, command: Dele
   }
 
   const counts = countDataConnectionReferences(snapshot.dataSources, command.connectionId, snapshot.nodes);
-  if (counts.queryCount > 0 || counts.bindingCount > 0 || counts.dataDisplayCount > 0) {
+  if (counts.bindingCount > 0 || counts.dataDisplayCount > 0) {
     const parts: string[] = [];
-    if (counts.queryCount > 0) {
-      parts.push(`${counts.queryCount} queries`);
+    if (counts.bindingCount > 0) {
+      parts.push(counts.bindingCount === 1 ? "1 device binding" : `${counts.bindingCount} device bindings`);
     }
     if (counts.dataDisplayCount > 0) {
       parts.push(counts.dataDisplayCount === 1 ? "1 data display card" : `${counts.dataDisplayCount} data display cards`);
-    }
-    if (parts.length === 0) {
-      parts.push(`${counts.bindingCount} bindings`);
     }
     throw new Error(`connection-in-use: Connection ${command.connectionId} is in use by ${parts.join(" and ")}.`);
   }

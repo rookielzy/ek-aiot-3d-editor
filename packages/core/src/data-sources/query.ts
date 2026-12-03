@@ -2,18 +2,15 @@ import type { JsonValue } from "../snapshot/json";
 import { isPlainRecord } from "../snapshot/json";
 import type { SceneSnapshot } from "../snapshot/types";
 import { findDataHeaderName, mergeDataHeaders, reservedDataHeaderNames, validateDataHeaders } from "./headers";
-import { isValidDataPath } from "./path";
 import type {
   DataConnection,
   DataConnectionId,
   DataParameterLocation,
   DataParameterType,
   DataParameterValue,
-  DataPathPrimitive,
   DataQueryMethod,
   DataQueryParameterDraft,
-  DataQueryParameterOverrides,
-  DataSuccessCondition
+  DataQueryParameterOverrides
 } from "./types";
 
 export type {
@@ -30,7 +27,6 @@ export interface DataQueryDraft {
   path: string;
   headers?: Readonly<Record<string, string>>;
   parameters: readonly DataQueryParameterDraft[];
-  successCondition?: DataSuccessCondition | null;
 }
 
 export interface BuildDataQueryRequestOptions {
@@ -53,7 +49,6 @@ export interface DataRequestSummary {
   credentialRef: string | null;
   timeoutMs: number;
   parameters: Readonly<Record<string, DataParameterValue>>;
-  successCondition: DataSuccessCondition | null;
 }
 
 export type DataQueryProblemField =
@@ -88,15 +83,13 @@ export type DataQueryProblemCode =
   | "request-failed"
   | "request-timeout"
   | "response-auth"
-  | "response-business"
   | "response-device-contract"
   | "response-http"
   | "response-invalid"
   | "response-json-invalid"
   | "response-not-json"
   | "response-too-large"
-  | "service-disposed"
-  | "success-condition-invalid";
+  | "service-disposed";
 
 export interface DataQueryProblem {
   code: DataQueryProblemCode;
@@ -112,12 +105,6 @@ export interface DataQueryProblem {
 export type BuildDataQueryRequestResult =
   | { ok: true; summary: DataRequestSummary }
   | { ok: false; problems: DataQueryProblem[] };
-
-/** @deprecated Use BuildDataQueryRequestOptions. */
-export type BuildDataGetRequestOptions = BuildDataQueryRequestOptions;
-
-/** @deprecated Use BuildDataQueryRequestResult. */
-export type BuildDataGetRequestResult = BuildDataQueryRequestResult;
 
 export interface ResolveDataQueryParametersResult {
   ok: boolean;
@@ -157,7 +144,7 @@ export function buildDataQueryRequest(
         code: "method-invalid",
         field: "request",
         connectionId: connection.id,
-        message: "A data query method must be GET or POST."
+        message: "A data request method must be GET or POST."
       }]
     };
   }
@@ -168,7 +155,7 @@ export function buildDataQueryRequest(
         code: "post-read-only-required",
         field: "request",
         connectionId: connection.id,
-        message: "A POST query must be explicitly confirmed as read-only before execution."
+        message: "A POST request must be explicitly confirmed as read-only before execution."
       }]
     };
   }
@@ -184,12 +171,6 @@ export function buildDataQueryRequest(
     return { ok: false, problems: locationResolution.problems };
   }
   const locations = locationResolution.locations;
-  const requestProblems: DataQueryProblem[] = [];
-
-  const successCondition = validateDataSuccessCondition(draft.successCondition, connection.id);
-  if (successCondition.problem) {
-    requestProblems.push(successCondition.problem);
-  }
 
   const body = buildRequestBody(method, draft.parameters, locations, resolution.values);
   const headers = buildRequestHeaders(
@@ -199,10 +180,7 @@ export function buildDataQueryRequest(
     body !== null
   );
   if (headers.problems.length > 0 || headers.headers === null) {
-    return { ok: false, problems: [...requestProblems, ...headers.problems] };
-  }
-  if (requestProblems.length > 0) {
-    return { ok: false, problems: requestProblems };
+    return { ok: false, problems: headers.problems };
   }
 
   const built = buildRequestUrl(connection, path, resolution.values, locations);
@@ -221,19 +199,9 @@ export function buildDataQueryRequest(
       auth: requestAuth(connection),
       credentialRef: connectionCredentialRef(connection),
       timeoutMs: connection.timeoutMs,
-      parameters: Object.freeze({ ...resolution.values }),
-      successCondition: successCondition.condition
+      parameters: Object.freeze({ ...resolution.values })
     })
   };
-}
-
-/** @deprecated Use buildDataQueryRequest. */
-export function buildDataGetRequest(
-  snapshot: Pick<SceneSnapshot, "dataSources">,
-  draft: DataQueryDraft,
-  options: BuildDataGetRequestOptions = {}
-): BuildDataGetRequestResult {
-  return buildDataQueryRequest(snapshot, draft, options);
 }
 
 export function resolveDataQueryParameters(
@@ -294,7 +262,7 @@ export function validateDataQueryParameterDefinitions(
       code: "parameter-definition-invalid",
       field: "parameters",
       connectionId,
-      message: "Query parameters must be an array."
+      message: "Request parameters must be an array."
     }];
   }
 
@@ -400,7 +368,7 @@ export function resolveDataParameterLocations(
         field: "parameters",
         connectionId,
         parameterName: name,
-        message: `Parameter ${name} uses the body, but only POST queries send a JSON body.`
+        message: `Parameter ${name} uses the body, but only POST requests send a JSON body.`
       });
       continue;
     }
@@ -490,42 +458,6 @@ function buildRequestHeaders(
     headers["Content-Type"] = "application/json";
   }
   return { headers, problems: [] };
-}
-
-export function validateDataSuccessCondition(
-  value: unknown,
-  connectionId: string
-): { condition: DataSuccessCondition | null; problem: DataQueryProblem | null } {
-  if (value === undefined || value === null) {
-    return { condition: null, problem: null };
-  }
-  if (
-    !isPlainRecord(value) ||
-    Object.keys(value).some((key) => key !== "path" && key !== "equals") ||
-    !isValidDataPath(value.path) ||
-    !isJsonScalar(value.equals)
-  ) {
-    return {
-      condition: null,
-      problem: {
-        code: "success-condition-invalid",
-        field: "request",
-        connectionId,
-        message: "A business success condition requires a non-empty field path and a JSON scalar value."
-      }
-    };
-  }
-  return {
-    condition: { path: value.path, equals: value.equals },
-    problem: null
-  };
-}
-
-function isJsonScalar(value: unknown): value is DataPathPrimitive {
-  return value === null ||
-    typeof value === "string" ||
-    typeof value === "boolean" ||
-    (typeof value === "number" && Number.isFinite(value));
 }
 
 function requestAuth(connection: DataConnection): DataRequestAuth {

@@ -1,117 +1,71 @@
-import type { SceneDataDisplayNode, SceneSnapshot } from "../snapshot/types";
-import type { DataObjectBinding, DataQueryId } from "./types";
+import type { NodeId, SceneDataDisplayNode, SceneSnapshot } from "../snapshot/types";
+import type { DataConnectionId, NodeDeviceBinding } from "./types";
 
 export interface DataBindingReference {
-  objectNodeId: string;
-  objectName: string;
-  queryId: DataQueryId;
+  nodeId: NodeId;
+  nodeName: string;
+  nodeKind: "object" | "imported" | "unknown";
+  ownerObjectId?: string;
+  connectionId: DataConnectionId;
   deviceId: string;
 }
 
-export interface DataQueryPropertyUsageEntry {
-  objectNodeId: string;
-  objectName: string;
-  usage: "detail" | "color";
-}
-
-export interface DataQueryPropertyUsage {
-  propertyKey: string;
-  objects: readonly DataQueryPropertyUsageEntry[];
-}
-
-export interface DataQueryParameterUsageEntry {
-  objectNodeId: string;
-  objectName: string;
-}
-
-export interface DataQueryParameterUsage {
-  parameterName: string;
-  objects: readonly DataQueryParameterUsageEntry[];
-}
-
-export interface DataQueryReferenceModel {
-  bindings: readonly DataBindingReference[];
-  properties: readonly DataQueryPropertyUsage[];
-  parameters: readonly DataQueryParameterUsage[];
-}
-
-export interface DataConnectionQueryReference {
-  id: DataQueryId;
-  name: string;
-}
-
 export interface DataDisplayReference {
-  nodeId: string;
+  nodeId: NodeId;
   name: string;
   deviceId: string;
   fieldKey: string | null;
 }
 
 export interface DataConnectionReferenceModel {
-  connectionId: string;
-  queries: readonly DataConnectionQueryReference[];
+  connectionId: DataConnectionId;
   bindings: readonly DataBindingReference[];
   dataDisplays: readonly DataDisplayReference[];
 }
 
+type BindingSnapshot = Pick<SceneSnapshot, "dataSources">;
 type ReferenceSnapshot = Pick<SceneSnapshot, "dataSources" | "nodes">;
 
-/**
- * Reverse references for one saved query: which objects bind it, which mapped
- * properties they read (as detail fields or status color), and which parameter
- * overrides they pin.
- */
-export function buildDataQueryReferenceModel(
-  snapshot: ReferenceSnapshot,
-  queryId: DataQueryId
-): DataQueryReferenceModel {
-  const bindings: DataBindingReference[] = [];
-  const propertyUsage = new Map<string, DataQueryPropertyUsageEntry[]>();
-  const parameterUsage = new Map<string, DataQueryParameterUsageEntry[]>();
-
-  for (const binding of Object.values(snapshot.dataSources.bindings)) {
-    if (binding.queryId !== queryId) {
-      continue;
-    }
-    bindings.push(toBindingReference(snapshot, binding));
-    const object = { objectNodeId: binding.objectNodeId, objectName: objectName(snapshot, binding.objectNodeId) };
-    for (const detail of binding.details) {
-      pushPropertyUsage(propertyUsage, detail.key, { ...object, usage: "detail" });
-    }
-    if (binding.color) {
-      pushPropertyUsage(propertyUsage, binding.color.propertyKey, { ...object, usage: "color" });
-    }
-    for (const parameterName of Object.keys(binding.parameterOverrides).sort()) {
-      const objects = parameterUsage.get(parameterName) ?? [];
-      if (!objects.some((entry) => entry.objectNodeId === object.objectNodeId)) {
-        objects.push(object);
-      }
-      parameterUsage.set(parameterName, objects);
-    }
-  }
-
-  return {
-    bindings,
-    properties: [...propertyUsage.entries()]
-      .map(([propertyKey, objects]) => ({ propertyKey, objects })),
-    parameters: [...parameterUsage.entries()]
-      .map(([parameterName, objects]) => ({ parameterName, objects }))
-  };
+/** Look up the durable device binding for one model node, if any. */
+export function getNodeDeviceBinding(
+  snapshot: BindingSnapshot,
+  nodeId: NodeId
+): NodeDeviceBinding | null {
+  return snapshot.dataSources.bindings[nodeId] ?? null;
 }
 
-/** Reverse references for one connection: its queries, bindings, and data display cards. */
+/** List every durable node device binding in deterministic node-ID order. */
+export function listNodeDeviceBindings(
+  snapshot: BindingSnapshot
+): NodeDeviceBinding[] {
+  return Object.values(snapshot.dataSources.bindings)
+    .sort((left, right) => left.nodeId.localeCompare(right.nodeId));
+}
+
+/** Reverse-lookup all model node IDs currently bound to one data source device. */
+export function findBoundNodeIdsByDevice(
+  snapshot: BindingSnapshot,
+  connectionId: DataConnectionId,
+  deviceId: string
+): NodeId[] {
+  return Object.values(snapshot.dataSources.bindings)
+    .filter((binding) => binding.connectionId === connectionId && binding.deviceId === deviceId)
+    .map((binding) => binding.nodeId)
+    .sort((left, right) => left.localeCompare(right));
+}
+
+/** Reverse references for one connection: its bound model nodes and data display cards. */
 export function buildDataConnectionReferenceModel(
   snapshot: ReferenceSnapshot,
-  connectionId: string
+  connectionId: DataConnectionId
 ): DataConnectionReferenceModel {
-  const queries = Object.values(snapshot.dataSources.queries)
-    .filter((query) => query.connectionId === connectionId);
-  const queryIds = new Set(queries.map((query) => query.id));
   const bindings = Object.values(snapshot.dataSources.bindings)
-    .filter((binding) => queryIds.has(binding.queryId))
+    .filter((binding) => binding.connectionId === connectionId)
+    .sort((left, right) => left.nodeId.localeCompare(right.nodeId))
     .map((binding) => toBindingReference(snapshot, binding));
   const dataDisplays = Object.values(snapshot.nodes)
     .filter((node): node is SceneDataDisplayNode => node.kind === "data-display" && node.source.connectionId === connectionId)
+    .sort((left, right) => left.id.localeCompare(right.id))
     .map((node): DataDisplayReference => ({
       nodeId: node.id,
       name: node.name,
@@ -121,37 +75,37 @@ export function buildDataConnectionReferenceModel(
 
   return {
     connectionId,
-    queries: queries.map((query) => ({ id: query.id, name: query.name })),
     bindings,
     dataDisplays
   };
 }
 
-function pushPropertyUsage(
-  usage: Map<string, DataQueryPropertyUsageEntry[]>,
-  propertyKey: string,
-  entry: DataQueryPropertyUsageEntry
-): void {
-  const entries = usage.get(propertyKey) ?? [];
-  const duplicate = entries.some((existing) =>
-    existing.objectNodeId === entry.objectNodeId && existing.usage === entry.usage
-  );
-  if (!duplicate) {
-    entries.push(entry);
+function toBindingReference(snapshot: ReferenceSnapshot, binding: NodeDeviceBinding): DataBindingReference {
+  const node = snapshot.nodes[binding.nodeId];
+  if (node?.kind === "object") {
+    return {
+      nodeId: binding.nodeId,
+      nodeName: node.name,
+      nodeKind: "object",
+      connectionId: binding.connectionId,
+      deviceId: binding.deviceId
+    };
   }
-  usage.set(propertyKey, entries);
-}
-
-function toBindingReference(snapshot: ReferenceSnapshot, binding: DataObjectBinding): DataBindingReference {
+  if (node?.kind === "imported") {
+    return {
+      nodeId: binding.nodeId,
+      nodeName: node.name,
+      nodeKind: "imported",
+      ownerObjectId: node.ownerObjectId,
+      connectionId: binding.connectionId,
+      deviceId: binding.deviceId
+    };
+  }
   return {
-    objectNodeId: binding.objectNodeId,
-    objectName: objectName(snapshot, binding.objectNodeId),
-    queryId: binding.queryId,
+    nodeId: binding.nodeId,
+    nodeName: binding.nodeId,
+    nodeKind: "unknown",
+    connectionId: binding.connectionId,
     deviceId: binding.deviceId
   };
-}
-
-function objectName(snapshot: ReferenceSnapshot, objectNodeId: string): string {
-  const node = snapshot.nodes[objectNodeId];
-  return node && node.kind === "object" ? node.name : objectNodeId;
 }

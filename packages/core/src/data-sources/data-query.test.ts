@@ -50,8 +50,7 @@ describe("GET request drafting", () => {
         include: false,
         offset: 0,
         q: ""
-      },
-      successCondition: null
+      }
     });
     const missing = buildDataQueryRequest(editor.getSnapshot(), draft);
     expect(!missing.ok && missing.problems.map((problem) => [problem.code, problem.parameterName])).toEqual([
@@ -61,7 +60,7 @@ describe("GET request drafting", () => {
     expect(encodedSlash.ok && encodedSlash.summary.url).toBe(
       "https://api.example.test/v1/devices/pump%2F1/events?include=false&offset=0&q="
     );
-    expect(Object.keys(editor.getSnapshot().dataSources.queries)).toEqual([]);
+    expect(editor.getSnapshot().dataSources.bindings).toEqual({});
     editor.dispose();
   });
 

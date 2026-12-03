@@ -141,7 +141,7 @@ function applyPasteNodeClipboard(snapshot: SceneSnapshot, command: PasteObjectsC
     lights,
     materials,
     dataSources: payload.dataSources
-      ? applyClipboardDataSources(snapshot, payload.dataSources, bindingObjectNodeIdMap(payload, nodeIdMap))
+      ? applyClipboardDataSources(snapshot, payload.dataSources, nodeIdMap)
       : snapshot.dataSources
   });
 
@@ -215,23 +215,6 @@ function buildNodeIdMap(
     idMap[sourceNodeId] = nodeId;
   }
   return idMap;
-}
-
-function bindingObjectNodeIdMap(
-  payload: { nodes: Record<string, SceneNode> },
-  nodeIdMap: Record<string, string>
-): Record<string, string> {
-  const map: Record<string, string> = {};
-  for (const [sourceNodeId, sourceNode] of Object.entries(payload.nodes)) {
-    if (sourceNode.kind !== "object") {
-      continue;
-    }
-    const targetNodeId = nodeIdMap[sourceNodeId];
-    if (targetNodeId) {
-      map[sourceNode.objectId] = targetNodeId;
-    }
-  }
-  return map;
 }
 
 function createUniqueId(

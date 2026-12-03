@@ -3,15 +3,14 @@ import type { EditorStore } from "../editor/store";
 import type { CommandHistory } from "../history/history";
 import { immutableClone } from "../snapshot/immutability";
 import type { SceneSnapshot } from "../snapshot/types";
-import { assertValidSceneSnapshot } from "../snapshot/validation";
+import { validateSceneSnapshot } from "../snapshot/validation";
 import { applyAddLight } from "./add-light";
 import { applyCreateCameraView, applyDeleteCameraView, applySetDefaultCameraView, applyUpdateCameraView } from "./camera-commands";
 import { applyCreateGroup } from "./create-group";
 import { applyCreateImportedGlbTargets } from "./create-imported-glb-targets";
 import { applyCreateDataConnection, applyDeleteDataConnection, applyDuplicateDataConnection, applyUpdateDataConnection } from "./data-connection-commands";
 import { applyCreateDataDisplay, applySetDataDisplayAnchor, applyUpdateDataDisplayStyle } from "./data-display";
-import { applyDeleteDataObjectBinding, applySetDataObjectBinding } from "./data-object-binding-commands";
-import { applyCreateDataQuery, applyDeleteDataQuery, applyDuplicateDataQuery, applyUpdateDataQuery } from "./data-query-commands";
+import { applyDeleteNodeDeviceBinding, applySetNodeDeviceBinding } from "./node-device-binding-commands";
 import { applyDeleteNodes } from "./delete-nodes";
 import { applyDeleteObjects } from "./delete-objects";
 import { applyDuplicateObjects } from "./duplicate-objects";
@@ -68,9 +67,27 @@ export class CommandDispatcher {
       }
 
       const after = immutableClone(applied);
-      assertValidSceneSnapshot(after);
+      const validation = validateSceneSnapshot(after);
+      let allowPreExistingDangling = false;
+      if (!validation.ok) {
+        const beforeValidation = validateSceneSnapshot(before);
+        const preExistingDanglingNodes = new Set(
+          beforeValidation.danglingDataReferences
+            .map((issue) => issue.nodeId)
+            .filter((nodeId): nodeId is string => typeof nodeId === "string" && nodeId.length > 0)
+        );
+        const fatalErrors = validation.errors.filter((error) =>
+          !validation.danglingDataReferences.some(
+            (issue) => issue.message === error && Boolean(issue.nodeId && preExistingDanglingNodes.has(issue.nodeId))
+          )
+        );
+        if (fatalErrors.length > 0) {
+          throw new Error(fatalErrors.join("\n"));
+        }
+        allowPreExistingDangling = validation.danglingDataReferences.length > 0;
+      }
 
-      this.store.replaceSnapshot(after);
+      this.store.replaceSnapshot(after, { allowDanglingDataReferences: allowPreExistingDangling });
       this.history.record({ command, before, after: this.store.getSnapshot() });
 
       return { ok: true, snapshot: this.store.getSnapshot() };
@@ -92,7 +109,7 @@ export class CommandDispatcher {
       return { ok: false, snapshot: before, error: "Nothing to undo." };
     }
 
-    this.store.replaceSnapshot(previous);
+    this.store.replaceSnapshot(previous, { allowDanglingDataReferences: true });
     return { ok: true, snapshot: this.store.getSnapshot() };
   }
 
@@ -104,7 +121,7 @@ export class CommandDispatcher {
       return { ok: false, snapshot: before, error: "Nothing to redo." };
     }
 
-    this.store.replaceSnapshot(next);
+    this.store.replaceSnapshot(next, { allowDanglingDataReferences: true });
     return { ok: true, snapshot: this.store.getSnapshot() };
   }
 
@@ -209,18 +226,10 @@ export class CommandDispatcher {
         return applyDuplicateDataConnection(snapshot, command);
       case "delete-data-connection":
         return applyDeleteDataConnection(snapshot, command);
-      case "create-data-query":
-        return applyCreateDataQuery(snapshot, command);
-      case "update-data-query":
-        return applyUpdateDataQuery(snapshot, command);
-      case "duplicate-data-query":
-        return applyDuplicateDataQuery(snapshot, command);
-      case "delete-data-query":
-        return applyDeleteDataQuery(snapshot, command);
-      case "set-data-object-binding":
-        return applySetDataObjectBinding(snapshot, command);
-      case "delete-data-object-binding":
-        return applyDeleteDataObjectBinding(snapshot, command);
+      case "set-node-device-binding":
+        return applySetNodeDeviceBinding(snapshot, command);
+      case "delete-node-device-binding":
+        return applyDeleteNodeDeviceBinding(snapshot, command);
       default:
         return assertNever(command);
     }

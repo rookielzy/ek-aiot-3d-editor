@@ -1,18 +1,19 @@
 import { describe, expect, it } from "vitest";
 import {
+  attachGlbImportManifestMetadata,
   buildDataSourcesWorkspaceModel,
-  buildSaveDataObjectBindingCommand,
-  buildSaveDataQueryCommand,
+  buildSaveNodeDeviceBindingCommand,
   createClipboardPayload,
-  createDefaultDataQueryUpdatePolicy,
   createEditor,
+  createGlbImportManifest,
   createNodeClipboardPayload,
-  type DataQueryDefinition,
-  type EditorClipboardPayload
+  type DataConnection,
+  type EditorClipboardPayload,
+  type SceneImportedGlbNode
 } from "../index";
 
-describe("data source clipboard", () => {
-  it("duplicates an object binding while keeping the original query and device", () => {
+describe("data source clipboard (v11)", () => {
+  it("duplicates a top-level object binding while keeping the original connection and device", () => {
     const editor = createSourceEditor();
 
     const result = editor.dispatch({
@@ -23,29 +24,86 @@ describe("data source clipboard", () => {
 
     expect(result.ok).toBe(true);
     expect(result.snapshot.dataSources.bindings["object-copy-a"]).toEqual({
-      objectNodeId: "object-copy-a",
-      queryId: "query-a",
-      parameterOverrides: { areaId: "B" },
-      deviceId: "pump-01",
-      enabled: true,
-      details: [{ key: "temperature", label: "Temperature", precision: 1 }],
-      color: { propertyKey: "temperature", rules: [{ operator: "gte", value: 40, max: null, color: "#ef4444" }] }
+      nodeId: "object-copy-a",
+      connectionId: "connection-a",
+      deviceId: "pump-01"
     });
-    expect(result.snapshot.dataSources.bindings["object-a"]).toBeTruthy();
-    expect(Object.keys(result.snapshot.dataSources.queries)).toEqual(["query-a"]);
+    expect(result.snapshot.dataSources.bindings["object-a"]).toEqual({
+      nodeId: "object-a",
+      connectionId: "connection-a",
+      deviceId: "pump-01"
+    });
     expect(Object.keys(result.snapshot.dataSources.connections)).toEqual(["connection-a"]);
 
     editor.undo();
     expect(editor.getSnapshot().dataSources.bindings["object-copy-a"]).toBeUndefined();
     editor.redo();
-    expect(editor.getSnapshot().dataSources.bindings["object-copy-a"]).toBeTruthy();
+    expect(editor.getSnapshot().dataSources.bindings["object-copy-a"]).toEqual({
+      nodeId: "object-copy-a",
+      connectionId: "connection-a",
+      deviceId: "pump-01"
+    });
+    editor.dispose();
+  });
+
+  it("duplicates a GLB object with bound imported child nodes and remaps both top-level and child bindings", () => {
+    const editor = createSourceEditor({ withImportedTargets: true });
+    const child = findImportedChildNode(editor, "object-a");
+    saveBinding(editor, child.id, "valve-01");
+
+    const duplicated = editor.dispatch({
+      type: "duplicate-objects",
+      objectIds: ["object-a"],
+      objectIdMap: { "object-a": "object-copy-a" }
+    });
+
+    expect(duplicated.ok).toBe(true);
+    const copiedChild = findImportedChildNode(editor, "object-copy-a");
+    expect(copiedChild.id).not.toBe(child.id);
+    expect(duplicated.snapshot.dataSources.bindings["object-copy-a"]).toEqual({
+      nodeId: "object-copy-a",
+      connectionId: "connection-a",
+      deviceId: "pump-01"
+    });
+    expect(duplicated.snapshot.dataSources.bindings[copiedChild.id]).toEqual({
+      nodeId: copiedChild.id,
+      connectionId: "connection-a",
+      deviceId: "valve-01"
+    });
+
+    // Undo restores to only original bindings in one step.
+    editor.undo();
+    expect(editor.getSnapshot().dataSources.bindings["object-copy-a"]).toBeUndefined();
+    expect(editor.getSnapshot().dataSources.bindings[copiedChild.id]).toBeUndefined();
+    expect(editor.getSnapshot().dataSources.bindings[child.id]?.deviceId).toBe("valve-01");
+
+    // operations.copy(["object-a"]) + operations.paste() also carries imported child bindings.
+    const copied = editor.operations.copy(["object-a"]);
+    expect(copied?.kind).toBe("ek-aiot-3d-editor-nodes");
+    const pasted = editor.operations.paste(copied);
+    expect(pasted.ok).toBe(true);
+    const pastedRootId = pasted.snapshot.selection.nodeId!;
+    const pastedObjectId = pasted.snapshot.nodes[pastedRootId]?.kind === "object"
+      ? pasted.snapshot.nodes[pastedRootId].objectId
+      : "";
+    const pastedChild = findImportedChildNode(editor, pastedObjectId);
+    expect(pasted.snapshot.dataSources.bindings[pastedRootId]).toEqual({
+      nodeId: pastedRootId,
+      connectionId: "connection-a",
+      deviceId: "pump-01"
+    });
+    expect(pasted.snapshot.dataSources.bindings[pastedChild.id]).toEqual({
+      nodeId: pastedChild.id,
+      connectionId: "connection-a",
+      deviceId: "valve-01"
+    });
     editor.dispose();
   });
 
   it("copies bindings for every object in a duplicated subtree", () => {
     const editor = createSourceEditor();
     editor.dispatch({ type: "import-glb", objectId: "object-b", parentId: "object-a", asset: { id: "asset-b" } });
-    saveBinding(editor, "object-b");
+    saveBinding(editor, "object-b", "pump-02");
 
     const result = editor.dispatch({
       type: "duplicate-objects",
@@ -60,15 +118,18 @@ describe("data source clipboard", () => {
       "object-copy-a",
       "object-copy-b"
     ]);
-    expect(result.snapshot.dataSources.bindings["object-copy-b"]).toMatchObject({
-      queryId: "query-a",
-      deviceId: "pump-01"
+    expect(result.snapshot.dataSources.bindings["object-copy-b"]).toEqual({
+      nodeId: "object-copy-b",
+      connectionId: "connection-a",
+      deviceId: "pump-02"
     });
     editor.dispose();
   });
 
-  it("copies bindings for nested objects in node clipboard payloads", () => {
-    const editor = createSourceEditor();
+  it("copies bindings for nested objects and imported children in node clipboard payloads", () => {
+    const editor = createSourceEditor({ withImportedTargets: true });
+    const child = findImportedChildNode(editor, "object-a");
+    saveBinding(editor, child.id, "valve-01");
     editor.dispatch({ type: "create-group", nodeId: "group-a", name: "Assembly" });
     editor.dispatch({ type: "reparent-node", nodeId: "object-a", parentId: "group-a" });
 
@@ -81,107 +142,130 @@ describe("data source clipboard", () => {
 
     expect(payload.version).toBe(3);
     expect(payload.dataSources?.bindings["object-a"]).toBeTruthy();
+    expect(payload.dataSources?.bindings[child.id]).toBeTruthy();
     expect(result.ok).toBe(true);
-    expect(result.snapshot.dataSources.bindings["object-copy-a"]).toMatchObject({
-      queryId: "query-a",
-      deviceId: "pump-01",
-      details: [{ key: "temperature" }]
+    const copiedChild = findImportedChildNode(editor, "object-copy-a");
+    expect(result.snapshot.dataSources.bindings["object-copy-a"]).toEqual({
+      nodeId: "object-copy-a",
+      connectionId: "connection-a",
+      deviceId: "pump-01"
+    });
+    expect(result.snapshot.dataSources.bindings[copiedChild.id]).toEqual({
+      nodeId: copiedChild.id,
+      connectionId: "connection-a",
+      deviceId: "valve-01"
     });
     editor.dispose();
   });
 
-  it("reuses identical source definitions when pasting into another editor", () => {
-    const source = createSourceEditor();
-    const target = createSourceEditorWithAssets();
-    const payload = createClipboardPayload(source.getSnapshot(), ["object-a"]);
+  it("reuses identical connection definitions across editors whether IDs match or differ", () => {
+    const source = createSourceEditor({ withImportedTargets: true });
+    const sourceChild = findImportedChildNode(source, "object-a");
+    saveBinding(source, sourceChild.id, "valve-01");
+    const payload = createNodeClipboardPayload(source.getSnapshot(), ["object-a"]);
 
-    const result = target.dispatch({
+    // Case 1: same ID and identical structure (including deviceEndpoints)
+    const targetSameId = createSourceEditorWithAssets("connection-a");
+    const sameResult = targetSameId.dispatch({
       type: "paste-objects",
       payload,
       objectIdMap: { "object-a": "object-copy-a" }
     });
-
-    expect(payload.version).toBe(2);
-    expect(result.ok).toBe(true);
-    expect(result.snapshot.dataSources.connections).toEqual(target.getSnapshot().dataSources.connections);
-    expect(result.snapshot.dataSources.queries).toEqual(target.getSnapshot().dataSources.queries);
-    expect(target.getSnapshot().dataSources.connections["connection-a"]).toBeTruthy();
-    expect(target.getSnapshot().dataSources.queries["query-a"]).toBeTruthy();
-    expect(result.snapshot.dataSources.bindings["object-copy-a"]).toMatchObject({
-      queryId: "query-a",
+    expect(sameResult.ok).toBe(true);
+    expect(Object.keys(sameResult.snapshot.dataSources.connections)).toEqual(["connection-a"]);
+    expect(sameResult.snapshot.dataSources.bindings["object-copy-a"]).toEqual({
+      nodeId: "object-copy-a",
+      connectionId: "connection-a",
       deviceId: "pump-01"
     });
-    expect(target.getHistoryState()).toEqual({ undoCount: 4, redoCount: 0 });
-    source.dispose();
-    target.dispose();
-  });
-
-  it("clones conflicting connections with new ids and unique names and rewrites query references", () => {
-    const source = createSourceEditor();
-    const target = createSourceEditorWithAssets();
-    target.dispatch({
-      type: "update-data-connection",
+    const sameChild = findImportedChildNode(targetSameId, "object-copy-a");
+    expect(sameResult.snapshot.dataSources.bindings[sameChild.id]).toEqual({
+      nodeId: sameChild.id,
       connectionId: "connection-a",
-      connection: {
-        name: "Plant API",
-        baseUrl: "https://other.example.test/v1",
-        auth: { kind: "none" },
-        headers: {},
-        timeoutMs: 10_000
-      }
+      deviceId: "valve-01"
     });
-    const payload = createClipboardPayload(source.getSnapshot(), ["object-a"]);
 
-    const result = target.dispatch({
+    // Case 2: different ID in target, but structurally identical connection (URL/auth/headers/timeout/deviceEndpoints)
+    const targetDiffId = createSourceEditorWithAssets("connection-target");
+    const diffResult = targetDiffId.dispatch({
       type: "paste-objects",
       payload,
       objectIdMap: { "object-a": "object-copy-a" }
     });
+    expect(diffResult.ok).toBe(true);
+    expect(Object.keys(diffResult.snapshot.dataSources.connections)).toEqual(["connection-target"]);
+    expect(diffResult.snapshot.dataSources.bindings["object-copy-a"]).toEqual({
+      nodeId: "object-copy-a",
+      connectionId: "connection-target",
+      deviceId: "pump-01"
+    });
+    const diffChild = findImportedChildNode(targetDiffId, "object-copy-a");
+    expect(diffResult.snapshot.dataSources.bindings[diffChild.id]).toEqual({
+      nodeId: diffChild.id,
+      connectionId: "connection-target",
+      deviceId: "valve-01"
+    });
 
-    expect(result.ok).toBe(true);
-    expect(target.getSnapshot().dataSources.connections["connection-a"].baseUrl).toBe("https://other.example.test/v1");
-    const copiedConnection = Object.values(result.snapshot.dataSources.connections)
+    source.dispose();
+    targetSameId.dispose();
+    targetDiffId.dispose();
+  });
+
+  it("clones conflicting connections when baseUrl or deviceEndpoints differ and rewrites bindings", () => {
+    const source = createSourceEditor();
+    const payload = createClipboardPayload(source.getSnapshot(), ["object-a"]);
+
+    // Conflict on baseUrl
+    const targetUrlConflict = createSourceEditorWithAssets("connection-a", {
+      baseUrl: "https://other.example.test/v1"
+    });
+    const urlResult = targetUrlConflict.dispatch({
+      type: "paste-objects",
+      payload,
+      objectIdMap: { "object-a": "object-copy-a" }
+    });
+    expect(urlResult.ok).toBe(true);
+    expect(urlResult.snapshot.dataSources.connections["connection-a"]?.baseUrl).toBe("https://other.example.test/v1");
+    const clonedForUrl = Object.values(urlResult.snapshot.dataSources.connections)
       .find((connection) => connection.id !== "connection-a");
-    expect(copiedConnection).toMatchObject({
+    expect(clonedForUrl).toMatchObject({
       name: "Plant API 2",
       baseUrl: "https://api.example.test/v1"
     });
-    const copiedQuery = Object.values(result.snapshot.dataSources.queries)
-      .find((query) => query.id !== "query-a");
-    expect(copiedQuery).toMatchObject({ connectionId: copiedConnection?.id, path: "/pumps" });
-    expect(result.snapshot.dataSources.queries["query-a"].connectionId).toBe("connection-a");
-    expect(result.snapshot.dataSources.bindings["object-copy-a"].queryId).toBe(copiedQuery?.id);
-    expect(result.snapshot.dataSources.bindings["object-copy-a"].deviceId).toBe("pump-01");
-    source.dispose();
-    target.dispose();
-  });
+    expect(urlResult.snapshot.dataSources.bindings["object-copy-a"]).toEqual({
+      nodeId: "object-copy-a",
+      connectionId: clonedForUrl!.id,
+      deviceId: "pump-01"
+    });
 
-  it("clones conflicting queries with new ids and unique names without overwriting target config", () => {
-    const source = createSourceEditor();
-    const target = createSourceEditorWithAssets();
-    const conflict = buildSaveDataQueryCommand(
-      target.getSnapshot(),
-      queryDefinition("connection-a", { name: "Pump status", path: "/target-pumps" }),
-      { queryId: "query-a" }
-    );
-    if (!conflict.ok) throw new Error(conflict.problems.map((problem) => problem.message).join("\n"));
-    expect(target.dispatch(conflict.command).ok).toBe(true);
-    const payload = createClipboardPayload(source.getSnapshot(), ["object-a"]);
-
-    const result = target.dispatch({
+    // Conflict ONLY on deviceEndpoints (same baseUrl/auth/headers/timeout)
+    const targetEndpointConflict = createSourceEditorWithAssets("connection-a", {
+      deviceEndpoints: {
+        deviceList: { method: "GET", readOnly: true, path: "/v2/devices", parameters: [] },
+        deviceRealtime: { method: "GET", readOnly: true, path: "/v2/devices/realtime", parameters: [] }
+      }
+    });
+    const endpointResult = targetEndpointConflict.dispatch({
       type: "paste-objects",
       payload,
       objectIdMap: { "object-a": "object-copy-a" }
     });
+    expect(endpointResult.ok).toBe(true);
+    expect(Object.keys(endpointResult.snapshot.dataSources.connections)).toHaveLength(2);
+    const clonedForEndpoints = Object.values(endpointResult.snapshot.dataSources.connections)
+      .find((connection) => connection.id !== "connection-a");
+    expect(clonedForEndpoints).toMatchObject({
+      name: "Plant API 2",
+      deviceEndpoints: {
+        deviceList: { path: "/devices" },
+        deviceRealtime: { path: "/devices/realtime" }
+      }
+    });
+    expect(endpointResult.snapshot.dataSources.bindings["object-copy-a"]?.connectionId).toBe(clonedForEndpoints!.id);
 
-    expect(result.ok).toBe(true);
-    expect(target.getSnapshot().dataSources.queries["query-a"].path).toBe("/target-pumps");
-    const copiedQuery = Object.values(result.snapshot.dataSources.queries)
-      .find((query) => query.id !== "query-a");
-    expect(copiedQuery).toMatchObject({ name: "Pump status 2", connectionId: "connection-a", path: "/pumps" });
-    expect(result.snapshot.dataSources.bindings["object-copy-a"].queryId).toBe(copiedQuery?.id);
     source.dispose();
-    target.dispose();
+    targetUrlConflict.dispose();
+    targetEndpointConflict.dispose();
   });
 
   it("deduplicates connection names when the source id is free", () => {
@@ -196,7 +280,8 @@ describe("data source clipboard", () => {
         baseUrl: "https://other.example.test",
         auth: { kind: "none" },
         headers: {},
-        timeoutMs: 10_000
+        timeoutMs: 10_000,
+        deviceEndpoints: standardEndpoints()
       }
     });
     const payload = createClipboardPayload(source.getSnapshot(), ["object-a"]);
@@ -212,7 +297,11 @@ describe("data source clipboard", () => {
       name: "Plant API 2",
       baseUrl: "https://api.example.test/v1"
     });
-    expect(result.snapshot.dataSources.bindings["object-copy-a"].queryId).toBe("query-a");
+    expect(result.snapshot.dataSources.bindings["object-copy-a"]).toEqual({
+      nodeId: "object-copy-a",
+      connectionId: "connection-a",
+      deviceId: "pump-01"
+    });
     source.dispose();
     target.dispose();
   });
@@ -238,11 +327,20 @@ describe("data source clipboard", () => {
     target.dispose();
   });
 
-  it("keeps pasted configuration editable when the target host lacks its credential", () => {
+  it("keeps pasted configuration editable when the target host lacks its credential and carries only credentialRef", () => {
     const source = createSourceEditor();
     const target = createEditor();
     target.dispatch({ type: "register-asset", asset: { id: "asset-a" } });
     const payload = createClipboardPayload(source.getSnapshot(), ["object-a"]);
+    const serialized = JSON.stringify(payload.dataSources);
+
+    expect(payload.dataSources?.connections["connection-a"]?.auth).toEqual({
+      kind: "bearer",
+      credentialRef: "credential-host"
+    });
+    expect(serialized).not.toContain("secret");
+    expect(serialized).not.toContain("executor");
+    expect(serialized).not.toContain("deviceName");
 
     const result = target.dispatch({
       type: "paste-objects",
@@ -251,10 +349,6 @@ describe("data source clipboard", () => {
     });
 
     expect(result.ok).toBe(true);
-    expect(target.getSnapshot().dataSources.connections["connection-a"].auth).toEqual({
-      kind: "bearer",
-      credentialRef: "credential-host"
-    });
     const workspace = buildDataSourcesWorkspaceModel(target.getSnapshot(), {
       credentials: target.getDataCredentials()
     });
@@ -263,47 +357,14 @@ describe("data source clipboard", () => {
       missingCredential: true,
       referenced: true
     }));
-    expect(target.getDataService().getObjectDataState().preview.enabled).toBe(false);
     source.dispose();
     target.dispose();
   });
 
-  it("deduplicates query names within a reused connection", () => {
+  it("remaps bindings by node identity when node ids differ from object ids or collide in target", () => {
     const source = createSourceEditor();
-    const target = createSourceEditorWithAssets();
-    expect(target.dispatch({ type: "delete-data-query", queryId: "query-a" }).ok).toBe(true);
-    const extra = buildSaveDataQueryCommand(target.getSnapshot(), {
-      ...queryDefinition("connection-a", { name: "Pump status", path: "/other" })
-    });
-    if (!extra.ok) throw new Error("Expected a query command.");
-    expect(target.dispatch(extra.command).ok).toBe(true);
-    const payload = createClipboardPayload(source.getSnapshot(), ["object-a"]);
-
-    const result = target.dispatch({
-      type: "paste-objects",
-      payload,
-      objectIdMap: { "object-a": "object-copy-a" }
-    });
-
-    expect(result.ok).toBe(true);
-    const queryNames = Object.values(result.snapshot.dataSources.queries)
-      .filter((query) => query.connectionId === "connection-a")
-      .map((query) => query.name)
-      .sort();
-    expect(queryNames).toEqual(["Pump status", "Pump status 2"]);
-    expect(result.snapshot.dataSources.queries["query-a"]).toMatchObject({
-      name: "Pump status 2",
-      path: "/pumps"
-    });
-    expect(result.snapshot.dataSources.bindings["object-copy-a"].queryId).toBe("query-a");
+    const renamed = renameObjectNode(source, "object-a", "node-a");
     source.dispose();
-    target.dispose();
-  });
-
-  it("remaps bindings by object node identity when node ids differ from object ids", () => {
-    const editor = createSourceEditor();
-    const renamed = renameObjectNode(editor, "object-a", "node-a");
-    editor.dispose();
 
     const duplicated = renamed.dispatch({
       type: "duplicate-objects",
@@ -311,9 +372,10 @@ describe("data source clipboard", () => {
       objectIdMap: { "object-a": "object-copy-a" }
     });
     expect(duplicated.ok).toBe(true);
-    expect(duplicated.snapshot.dataSources.bindings["object-copy-a"]).toMatchObject({
-      deviceId: "pump-01",
-      queryId: "query-a"
+    expect(duplicated.snapshot.dataSources.bindings["object-copy-a"]).toEqual({
+      nodeId: "object-copy-a",
+      connectionId: "connection-a",
+      deviceId: "pump-01"
     });
 
     const payload = createNodeClipboardPayload(renamed.getSnapshot(), ["node-a"]);
@@ -327,71 +389,73 @@ describe("data source clipboard", () => {
       node.kind === "object" && node.objectId === "object-copy-b"
     );
     expect(pastedObjectNode).toBeTruthy();
-    expect(pasted.snapshot.dataSources.bindings[pastedObjectNode!.id]).toMatchObject({
-      objectNodeId: pastedObjectNode!.id,
+    expect(pasted.snapshot.dataSources.bindings[pastedObjectNode!.id]).toEqual({
+      nodeId: pastedObjectNode!.id,
+      connectionId: "connection-a",
       deviceId: "pump-01"
     });
     renamed.dispose();
-  });
 
-  it("attaches pasted bindings to the actual object node id when node ids collide", () => {
-    const source = createSourceEditor();
-    const payload = createNodeClipboardPayload(source.getSnapshot(), ["object-a"]);
+    // Node ID collision in target
+    const collisionSource = createSourceEditor();
+    const collisionPayload = createNodeClipboardPayload(collisionSource.getSnapshot(), ["object-a"]);
     const target = createEditor();
     target.dispatch({ type: "register-asset", asset: { id: "asset-a" } });
     target.dispatch({ type: "create-group", nodeId: "object-copy-a" });
-
-    const result = target.dispatch({
+    const collisionResult = target.dispatch({
       type: "paste-objects",
-      payload,
+      payload: collisionPayload,
       objectIdMap: { "object-a": "object-copy-a" }
     });
-
-    expect(result.ok).toBe(true);
-    const objectNode = Object.values(result.snapshot.nodes).find((node) =>
+    expect(collisionResult.ok).toBe(true);
+    const collidedNode = Object.values(collisionResult.snapshot.nodes).find((node) =>
       node.kind === "object" && node.objectId === "object-copy-a"
     );
-    expect(objectNode).toBeTruthy();
-    expect(objectNode?.id).not.toBe("object-copy-a");
-    expect(result.snapshot.dataSources.bindings[objectNode!.id]).toMatchObject({
-      objectNodeId: objectNode!.id,
+    expect(collidedNode).toBeTruthy();
+    expect(collidedNode!.id).not.toBe("object-copy-a");
+    expect(collisionResult.snapshot.dataSources.bindings[collidedNode!.id]).toEqual({
+      nodeId: collidedNode!.id,
+      connectionId: "connection-a",
       deviceId: "pump-01"
     });
-    source.dispose();
+    collisionSource.dispose();
     target.dispose();
-  });
-
-  it("carries only durable configuration and credential references", () => {
-    const source = createSourceEditor();
-    source.dispatch({
-      type: "update-data-connection",
-      connectionId: "connection-a",
-      connection: {
-        name: "Plant API",
-        baseUrl: "https://api.example.test/v1",
-        auth: { kind: "bearer", credentialRef: "credential-host" },
-        headers: { "X-Tenant": "plant-1" },
-        timeoutMs: 10_000
-      }
-    });
-    const payload = createClipboardPayload(source.getSnapshot(), ["object-a"]);
-    const serialized = JSON.stringify(payload.dataSources);
-
-    expect(payload.dataSources?.connections["connection-a"].auth).toEqual({
-      kind: "bearer",
-      credentialRef: "credential-host"
-    });
-    expect(serialized).not.toContain("secret");
-    expect(serialized).not.toContain("samples");
-    expect(serialized).not.toContain("executor");
-    expect(serialized).not.toContain("lastResult");
-    source.dispose();
   });
 });
 
-function createSourceEditor() {
+function standardEndpoints(): NonNullable<DataConnection["deviceEndpoints"]> {
+  return {
+    deviceList: { method: "GET", readOnly: true, path: "/devices", parameters: [] },
+    deviceRealtime: { method: "GET", readOnly: true, path: "/devices/realtime", parameters: [] }
+  };
+}
+
+function createPanelManifest() {
+  return createGlbImportManifest({
+    gltf: {
+      parser: {
+        json: {
+          nodes: [{ name: "Valve", mesh: 0 }],
+          meshes: [{ primitives: [{ attributes: { POSITION: 0 }, material: 0 }] }],
+          materials: [{ name: "Steel" }]
+        }
+      }
+    }
+  });
+}
+
+function createSourceEditor(options: { withImportedTargets?: boolean } = {}) {
   const editor = createEditor();
-  editor.dispatch({ type: "import-glb", objectId: "object-a", name: "Pump A", asset: { id: "asset-a" } });
+  const asset = options.withImportedTargets
+    ? { id: "asset-a", metadata: attachGlbImportManifestMetadata(undefined, createPanelManifest()) }
+    : { id: "asset-a" };
+  editor.dispatch({
+    type: "import-glb",
+    objectId: "object-a",
+    name: "Pump A",
+    asset,
+    expandImportedTargets: Boolean(options.withImportedTargets)
+  });
   editor.dispatch({
     type: "create-data-connection",
     connection: {
@@ -399,129 +463,83 @@ function createSourceEditor() {
       name: "Plant API",
       baseUrl: "https://api.example.test/v1",
       auth: { kind: "bearer", credentialRef: "credential-host" },
-      headers: {},
-      timeoutMs: 10_000
+      headers: { "X-Tenant": "plant-1" },
+      timeoutMs: 10_000,
+      deviceEndpoints: standardEndpoints()
     }
   });
-  saveQuery(editor, queryDefinition("connection-a"));
-  saveBinding(editor);
+  saveBinding(editor, "object-a", "pump-01");
   return editor;
 }
 
-function createSourceEditorWithAssets() {
+function createSourceEditorWithAssets(
+  connectionId: string,
+  patch: Partial<Omit<DataConnection, "id">> = {}
+) {
   const editor = createEditor();
-  editor.dispatch({ type: "register-asset", asset: { id: "asset-a" } });
+  editor.dispatch({
+    type: "register-asset",
+    asset: {
+      id: "asset-a",
+      metadata: attachGlbImportManifestMetadata(undefined, createPanelManifest())
+    }
+  });
   editor.dispatch({
     type: "create-data-connection",
     connection: {
-      id: "connection-a",
+      id: connectionId,
       name: "Plant API",
       baseUrl: "https://api.example.test/v1",
       auth: { kind: "bearer", credentialRef: "credential-host" },
-      headers: {},
-      timeoutMs: 10_000
+      headers: { "X-Tenant": "plant-1" },
+      timeoutMs: 10_000,
+      deviceEndpoints: standardEndpoints(),
+      ...patch
     }
   });
-  saveQuery(editor, queryDefinition("connection-a"));
   return editor;
 }
 
-function saveQuery(editor: ReturnType<typeof createEditor>, definition: DataQueryDefinition): void {
-  const result = buildSaveDataQueryCommand(editor.getSnapshot(), { ...definition, id: "query-a" });
-  if (!result.ok) throw new Error(result.problems.map((problem) => problem.message).join("\n"));
-  const dispatched = editor.dispatch(result.command);
-  if (!dispatched.ok) throw new Error(dispatched.error);
+function findImportedChildNode(
+  editor: ReturnType<typeof createEditor>,
+  ownerObjectId: string
+): SceneImportedGlbNode {
+  const node = Object.values(editor.getSnapshot().nodes).find((candidate): candidate is SceneImportedGlbNode =>
+    candidate.kind === "imported" &&
+    candidate.ownerObjectId === ownerObjectId &&
+    candidate.source.kind === "node"
+  );
+  if (!node) throw new Error(`Expected imported node for ${ownerObjectId}`);
+  return node;
 }
 
-function saveBinding(editor: ReturnType<typeof createEditor>, objectNodeId = "object-a"): void {
-  const result = buildSaveDataObjectBindingCommand(editor.getSnapshot(), {
-    objectNodeId,
-    queryId: "query-a",
-    parameterOverrides: { areaId: "B" },
-    deviceId: "pump-01",
-    enabled: true,
-    details: [{ key: "temperature", label: "Temperature", precision: 1 }],
-    color: {
-      propertyKey: "temperature",
-      rules: [{ operator: "gte", value: 40, max: null, color: "#ef4444" }]
-    }
+function saveBinding(editor: ReturnType<typeof createEditor>, nodeId: string, deviceId: string): void {
+  const built = buildSaveNodeDeviceBindingCommand(editor.getSnapshot(), {
+    nodeId,
+    connectionId: "connection-a",
+    deviceId
   });
-  if (!result.ok) throw new Error(result.problems.map((problem) => problem.message).join("\n"));
-  const dispatched = editor.dispatch(result.command);
-  if (!dispatched.ok) throw new Error(dispatched.error);
+  if (!built.ok) throw new Error(built.problems.map((problem) => problem.message).join("\n"));
+  const result = editor.dispatch(built.command);
+  if (!result.ok) throw new Error(result.error);
 }
 
 function renameObjectNode(
   editor: ReturnType<typeof createEditor>,
-  objectId: string,
-  nodeId: string
-): ReturnType<typeof createEditor> {
-  const snapshot = editor.serialize();
-  const node = snapshot.nodes[objectId];
-  if (!node || node.kind !== "object") {
-    throw new Error(`Object node ${objectId} does not exist.`);
+  oldNodeId: string,
+  newNodeId: string
+) {
+  const snapshot = JSON.parse(JSON.stringify(editor.serialize()));
+  const node = snapshot.nodes[oldNodeId];
+  delete snapshot.nodes[oldNodeId];
+  snapshot.nodes[newNodeId] = { ...node, id: newNodeId };
+  snapshot.rootNodeIds = snapshot.rootNodeIds.map((id: string) => (id === oldNodeId ? newNodeId : id));
+  if (snapshot.selection.nodeId === oldNodeId) snapshot.selection.nodeId = newNodeId;
+  snapshot.selection.nodeIds = snapshot.selection.nodeIds.map((id: string) => (id === oldNodeId ? newNodeId : id));
+  const binding = snapshot.dataSources.bindings[oldNodeId];
+  if (binding) {
+    delete snapshot.dataSources.bindings[oldNodeId];
+    snapshot.dataSources.bindings[newNodeId] = { ...binding, nodeId: newNodeId };
   }
-  const nodes = Object.fromEntries(
-    Object.entries(snapshot.nodes)
-      .filter(([id]) => id !== objectId)
-      .map(([id, entry]) => [
-        id === objectId ? nodeId : id,
-        {
-          ...entry,
-          ...(entry.parentId === objectId ? { parentId: nodeId } : {}),
-          children: entry.children.map((childId) => childId === objectId ? nodeId : childId)
-        }
-      ])
-  );
-  nodes[nodeId] = { ...node, id: nodeId };
-  const bindings = Object.fromEntries(Object.entries(snapshot.dataSources.bindings).map(([key, binding]) =>
-    key === objectId ? [nodeId, { ...binding, objectNodeId: nodeId }] : [key, binding]
-  ));
-  return createEditor({
-    snapshot: {
-      ...snapshot,
-      nodes,
-      rootNodeIds: snapshot.rootNodeIds.map((id) => id === objectId ? nodeId : id),
-      selection: {
-        ...snapshot.selection,
-        nodeId: snapshot.selection.nodeId === objectId ? nodeId : snapshot.selection.nodeId,
-        nodeIds: snapshot.selection.nodeIds.map((id) => id === objectId ? nodeId : id)
-      },
-      dataSources: {
-        ...snapshot.dataSources,
-        bindings
-      }
-    }
-  });
-}
-
-function queryDefinition(
-  connectionId: string,
-  patch: { name?: string; path?: string } = {}
-): DataQueryDefinition {  return {
-    connectionId,
-    name: patch.name ?? "Pump status",
-    path: patch.path ?? "/pumps",
-    parameters: [{ name: "areaId", type: "string", defaultValue: "A" }],
-    mapping: {
-      mode: "array",
-      root: [{ kind: "key", key: "items" }],
-      identity: { kind: "path", path: [{ kind: "key", key: "deviceCode" }], valueType: "string" },
-      displayName: [{ kind: "key", key: "name" }],
-      properties: [{
-        key: "temperature",
-        label: "Temperature",
-        type: "number",
-        nullable: false,
-        unit: "°C",
-        source: [{ kind: "key", key: "temp" }],
-        transform: { kind: "raw" },
-        range: null,
-        allowed: null
-      }],
-      observedAt: null,
-      sourceQuality: null
-    },
-    updatePolicy: createDefaultDataQueryUpdatePolicy()
-  };
+  return createEditor({ snapshot });
 }

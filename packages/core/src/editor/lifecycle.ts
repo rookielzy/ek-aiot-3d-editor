@@ -18,7 +18,6 @@ import { CommandDispatcher } from "../commands/dispatcher";
 import type { Command, CommandResult } from "../commands/types";
 import type { DataCredentialDescriptor } from "../data-sources/types";
 import { classifyDataConfigProblems } from "../data-sources/config-problems";
-import { CoreDataColorService, type EditorDataColorService } from "../data-sources/color-preview";
 import { CoreDataService, type EditorDataService } from "../data-sources/service";
 import { CommandHistory, type HistoryState } from "../history/history";
 import { defaultArchiveAdapter } from "../project/archive-adapter";
@@ -61,9 +60,7 @@ export class CoreEditor implements EditorWithGlbImport {
   #resolver = new AssetResolverBridge(undefined, this.projectAssets);
   #dataCredentials: readonly DataCredentialDescriptor[] = [];
   #dataService: CoreDataService;
-  #dataColorService: CoreDataColorService;
   #nodeMotionDataController: CoreNodeMotionDataController;
-  #unsubscribePreviewLock: (() => void) | null = null;
   #disposed = false;
 
   constructor(options: EditorOptions = {}) {
@@ -80,7 +77,7 @@ export class CoreEditor implements EditorWithGlbImport {
           isCommandLockedByTimelinePreview(command)) {
           return "timeline-preview-locked: Stop timeline preview before editing scene nodes.";
         }
-        return this.#dataEditGuard(command);
+        return null;
       }
     });
     this.operations = createAdvancedEditorOperations(this, this.clipboard);
@@ -93,18 +90,10 @@ export class CoreEditor implements EditorWithGlbImport {
       authRevision: options.authRevision,
       maxResponseBytes: options.maxResponseBytes
     });
-    this.#dataColorService = new CoreDataColorService({
-      getSnapshot: () => this.store.getSnapshot(),
-      subscribeSnapshot: (listener) => this.store.subscribe(() => listener()),
-      dataService: this.#dataService
-    });
     this.#nodeMotionDataController = new CoreNodeMotionDataController({
       getSnapshot: () => this.store.getSnapshot(),
       subscribeSnapshot: (listener) => this.store.subscribe(() => listener()),
       dataService: this.#dataService
-    });
-    this.#unsubscribePreviewLock = this.#dataService.subscribeObjectData((state) => {
-      this.#runtime?.setTransformEnabled?.(!state.preview.enabled, true);
     });
   }
 
@@ -211,10 +200,6 @@ export class CoreEditor implements EditorWithGlbImport {
 
   getDataService(): EditorDataService {
     return this.#dataService;
-  }
-
-  getDataColorService(): EditorDataColorService {
-    return this.#dataColorService;
   }
 
   getAssetWorkspacePayloads(): ProjectAssetPayloadSummary[] {
@@ -720,8 +705,6 @@ export class CoreEditor implements EditorWithGlbImport {
 
   mountRuntime(options: MountRuntimeOptions): EditorRuntime {
     this.#assertActive();
-    this.#dataColorService.setSink(null);
-    this.#dataColorService.endTrial();
     this.#nodeMotionDataController.setSink(null);
     if (this.#runtime) {
       this.#runtime.dispose();
@@ -741,10 +724,6 @@ export class CoreEditor implements EditorWithGlbImport {
       transformMode: this.transformMode
     });
     const runtime = this.#runtime;
-    this.#dataColorService.setSink({
-      setDataColors: (assignments) => runtime.setDataColors?.(assignments) ?? [],
-      subscribeProjection: (subscriber) => runtime.subscribeProjection?.(subscriber) ?? (() => {})
-    });
     this.#nodeMotionDataController.setSink({
       isPresentationMode: () => Boolean(runtime.isPresentationMode?.()),
       setDataMotionMappings: (assignments) => { runtime.setDataMotionMappings?.(assignments); },
@@ -752,7 +731,6 @@ export class CoreEditor implements EditorWithGlbImport {
       subscribeProjection: (subscriber) => runtime.subscribeProjection?.(subscriber) ?? (() => {}),
       subscribePresentationMode: (subscriber) => runtime.subscribePresentationMode?.(subscriber) ?? (() => {})
     });
-    runtime.setTransformEnabled?.(!this.#dataService.getObjectDataState().preview.enabled, true);
     this.#notifyRuntimeSubscribers();
     return this.#runtime;
   }
@@ -767,10 +745,7 @@ export class CoreEditor implements EditorWithGlbImport {
     }
 
     this.#disposed = true;
-    this.#unsubscribePreviewLock?.();
-    this.#unsubscribePreviewLock = null;
     this.#nodeMotionDataController.dispose();
-    this.#dataColorService.dispose();
     this.#dataService.dispose();
     this.#runtime?.dispose();
     this.#runtime = null;
@@ -798,11 +773,8 @@ export class CoreEditor implements EditorWithGlbImport {
   }
 
   #stopDataRuntime(): void {
-    if (this.#disposed) {
-      return;
-    }
-    this.#dataColorService.endTrial();
-    this.#dataService.stopPreview();
+    // Legacy data preview / color trials are retired in v11; realtime channels
+    // remain synchronized with snapshot/host lifecycle via CoreDataService.
   }
 
   #dataRestoreOutcome(snapshot: SceneSnapshot): ProjectRestoreOutcome {
@@ -814,19 +786,6 @@ export class CoreEditor implements EditorWithGlbImport {
       return { kind: "reconnect", missingCredentialCount: outcome.missingCredentialCount };
     }
     return { kind: "none", missingCredentialCount: 0 };
-  }
-
-  #dataEditGuard(command: Command): string | null {
-    if (!this.#dataService.getObjectDataState().preview.enabled) {
-      return null;
-    }
-    if (command.type === "import-glb") {
-      this.#stopDataRuntime();
-      return null;
-    }
-    return isCommandAllowedDuringPreview(command, this.store.getSnapshot())
-      ? null
-      : "data-preview-locked: Stop data preview before changing scene transforms or materials.";
   }
 
   #notifyRuntimeSubscribers(): void {
@@ -876,28 +835,6 @@ export class CoreEditor implements EditorWithGlbImport {
   }
 }
 
-const DATA_PREVIEW_COMMANDS = new Set<Command["type"]>([
-  "select-node",
-  "select-nodes",
-  "select-object",
-  "select-objects",
-  "set-node-motion",
-  "set-node-motions",
-  "create-data-connection",
-  "update-data-connection",
-  "duplicate-data-connection",
-  "delete-data-connection",
-  "create-data-display",
-  "set-data-display-anchor",
-  "update-data-display-style",
-  "create-data-query",
-  "update-data-query",
-  "duplicate-data-query",
-  "delete-data-query",
-  "set-data-object-binding",
-  "delete-data-object-binding"
-]);
-
 function isCommandLockedByTimelinePreview(command: Command): boolean {
   switch (command.type) {
     case "batch":
@@ -935,17 +872,6 @@ function isCommandLockedByNodeMotion(command: Command, node: SceneNode): boolean
     default:
       return false;
   }
-}
-
-function isCommandAllowedDuringPreview(command: Command, snapshot: SceneSnapshot): boolean {
-  if (command.type === "batch") {
-    return command.commands.every((entry) => isCommandAllowedDuringPreview(entry, snapshot));
-  }
-  if (command.type === "set-node-transform") return snapshot.nodes[command.nodeId]?.kind === "data-display";
-  if (command.type === "delete-nodes") {
-    return (command.nodeIds ?? snapshot.selection.nodeIds).every((id) => snapshot.nodes[id]?.kind === "data-display");
-  }
-  return DATA_PREVIEW_COMMANDS.has(command.type);
 }
 
 function isProjectAssetSource(source: AssetInput["source"]): source is ProjectAssetSourceInput {

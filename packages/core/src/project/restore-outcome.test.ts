@@ -1,9 +1,11 @@
 import { describe, expect, it } from "vitest";
 import { createEditor } from "../editor/create-editor";
 import type { SceneSnapshot } from "../snapshot/types";
-import { buildSaveDataObjectBindingCommand, buildSaveDataQueryCommand } from "../index";
-import { encodeArchiveJson } from "./archive-adapter";
-import { defaultArchiveAdapter } from "./archive-adapter";
+import {
+  buildSaveDataDeviceEndpointCommand,
+  buildSaveNodeDeviceBindingCommand
+} from "../index";
+import { encodeArchiveJson, defaultArchiveAdapter } from "./archive-adapter";
 import type { DataCredentialDescriptor } from "../data-sources/types";
 
 const PROJECT_MANIFEST = {
@@ -13,10 +15,10 @@ const PROJECT_MANIFEST = {
   assets: {}
 };
 
-describe("project restore reporting", () => {
-  it("reports a scene with a dangling query reference as damaged data configuration", () => {
+describe("project restore reporting (v11)", () => {
+  it("opens a scene with a binding pointing to a missing connection as a non-fatal warning and allows repair", () => {
     const editor = createEditor();
-    const packageBytes = packageWithScene(withDanglingBinding(healthyScene()));
+    const packageBytes = packageWithScene(withMissingConnectionBinding(healthyScene()));
 
     const result = editor.importProject(packageBytes);
 
@@ -26,9 +28,66 @@ describe("project restore reporting", () => {
       code: "project-data-config-invalid",
       source: "validation"
     })]);
-    expect(result.problems[0]!.message).toContain("query-missing");
+    expect(result.problems[0]!.message).toContain("connection-missing");
     expect(editor.getSnapshot().objects["object-a"]).toBeDefined();
-    expect(editor.getSnapshot().dataSources.bindings["object-a"]?.queryId).toBe("query-missing");
+    expect(editor.getSnapshot().dataSources.bindings["object-a"]?.connectionId).toBe("connection-missing");
+
+    // User can repair inside the editor by unbinding or recreating the connection.
+    expect(editor.dispatch({ type: "delete-node-device-binding", nodeId: "object-a" }).ok).toBe(true);
+    expect(editor.getSnapshot().dataSources.bindings["object-a"]).toBeUndefined();
+    editor.dispose();
+  });
+
+  it("opens a scene whose bound connection lacks standard endpoints as a non-fatal warning and allows step-by-step repair", () => {
+    const editor = createEditor();
+    const scene = healthyScene();
+    const incompleteScene: SceneSnapshot = {
+      ...scene,
+      dataSources: {
+        ...scene.dataSources,
+        connections: {
+          "connection-a": {
+            ...scene.dataSources.connections["connection-a"]!,
+            deviceEndpoints: {}
+          }
+        }
+      }
+    };
+
+    const result = editor.importProject(packageWithScene(incompleteScene));
+
+    expect(result.ok).toBe(true);
+    expect(result.outcome?.kind).toBe("config-error");
+    expect(result.problems).toMatchObject([expect.objectContaining({
+      code: "project-data-config-invalid",
+      source: "validation"
+    })]);
+    expect(editor.getSnapshot().dataSources.bindings["object-a"]?.deviceId).toBe("pump-01");
+
+    // Step 1: configure deviceList (still incomplete until deviceRealtime is also saved)
+    const saveList = buildSaveDataDeviceEndpointCommand(editor.getSnapshot(), "connection-a", "deviceList", {
+      method: "GET",
+      readOnly: true,
+      path: "/devices",
+      parameters: []
+    });
+    expect(saveList.ok).toBe(true);
+    if (saveList.ok) {
+      expect(editor.dispatch(saveList.command).ok).toBe(true);
+    }
+
+    // Step 2: configure deviceRealtime -> configuration is now completely healthy
+    const saveRealtime = buildSaveDataDeviceEndpointCommand(editor.getSnapshot(), "connection-a", "deviceRealtime", {
+      method: "GET",
+      readOnly: true,
+      path: "/devices/realtime",
+      parameters: []
+    });
+    expect(saveRealtime.ok).toBe(true);
+    if (saveRealtime.ok) {
+      expect(editor.dispatch(saveRealtime.command).ok).toBe(true);
+    }
+    expect(editor.getSnapshot().dataSources.connections["connection-a"]?.deviceEndpoints?.deviceRealtime?.path).toBe("/devices/realtime");
     editor.dispose();
   });
 
@@ -43,11 +102,11 @@ describe("project restore reporting", () => {
     editor.dispose();
   });
 
-  it("keeps structurally corrupt data configuration a package problem, not a repairable one", () => {
+  it("rejects structurally corrupt data configuration (id mismatch, extra binding fields, or legacy queries) as package-error", () => {
     const editor = createEditor();
     const scene = healthyScene();
-    // A connection whose own id does not match its key is corruption, not a dangling reference.
-    const corrupt = {
+
+    const idMismatch = {
       ...scene,
       dataSources: {
         ...scene.dataSources,
@@ -56,12 +115,38 @@ describe("project restore reporting", () => {
         }
       }
     };
+    const r1 = editor.importProject(packageWithScene(idMismatch));
+    expect(r1.ok).toBe(false);
+    expect(r1.outcome?.kind).toBe("package-error");
+    expect(r1.problems).toMatchObject([expect.objectContaining({ code: "project-scene-invalid" })]);
 
-    const result = editor.importProject(packageWithScene(corrupt));
+    const extraBindingField = {
+      ...scene,
+      dataSources: {
+        ...scene.dataSources,
+        bindings: {
+          "object-a": {
+            ...scene.dataSources.bindings["object-a"]!,
+            deviceName: "Pump 1"
+          }
+        }
+      }
+    };
+    const r2 = editor.importProject(packageWithScene(extraBindingField));
+    expect(r2.ok).toBe(false);
+    expect(r2.outcome?.kind).toBe("package-error");
 
-    expect(result.ok).toBe(false);
-    expect(result.outcome?.kind).toBe("package-error");
-    expect(result.problems).toMatchObject([expect.objectContaining({ code: "project-scene-invalid" })]);
+    const legacyQueries = {
+      ...scene,
+      dataSources: {
+        ...scene.dataSources,
+        queries: {}
+      }
+    };
+    const r3 = editor.importProject(packageWithScene(legacyQueries));
+    expect(r3.ok).toBe(false);
+    expect(r3.outcome?.kind).toBe("package-error");
+
     editor.dispose();
   });
 
@@ -76,8 +161,11 @@ describe("project restore reporting", () => {
 
     expect(result.ok).toBe(true);
     expect(result.outcome).toMatchObject({ kind: "reconnect", missingCredentialCount: 1 });
-    expect(editor.getSnapshot().dataSources.bindings["object-a"]).toMatchObject({ deviceId: "pump-01" });
-    expect(editor.getDataService().getObjectDataState().preview.enabled).toBe(false);
+    expect(editor.getSnapshot().dataSources.bindings["object-a"]).toEqual({
+      nodeId: "object-a",
+      connectionId: "connection-a",
+      deviceId: "pump-01"
+    });
     editor.dispose();
   });
 
@@ -135,69 +223,40 @@ function seedRestorableConfiguration(
       baseUrl: "https://api.example.test/v1",
       auth: options.auth ?? { kind: "bearer", credentialRef: "plant-token" },
       headers: {},
-      timeoutMs: 10_000
+      timeoutMs: 10_000,
+      deviceEndpoints: {
+        deviceList: { method: "GET", readOnly: true, path: "/devices", parameters: [] },
+        deviceRealtime: { method: "GET", readOnly: true, path: "/devices/realtime", parameters: [] }
+      }
     }
   });
   if (!connection.ok) throw new Error(connection.error);
-  const query = buildSaveDataQueryCommand(editor.getSnapshot(), {
-    id: "query-a",
-    connectionId: "connection-a",
-    name: "Pump status",
-    path: "/pumps",
-    parameters: [],
-    mapping: {
-      mode: "array",
-      root: [{ kind: "key", key: "items" }],
-      identity: { kind: "path", path: [{ kind: "key", key: "deviceCode" }], valueType: "string" },
-      displayName: null,
-      properties: [{
-        key: "temperature",
-        label: "Temperature",
-        type: "number",
-        nullable: false,
-        unit: "°C",
-        source: [{ kind: "key", key: "tempRaw" }],
-        transform: { kind: "scale", factor: 0.1, offset: 0 },
-        range: null,
-        allowed: null
-      }],
-      observedAt: null,
-      sourceQuality: null
-    },
-    updatePolicy: { refreshIntervalMs: 5_000, maxAgeMs: 15_000 }
-  });
-  if (!query.ok) throw new Error(query.problems.map((problem) => problem.message).join("\n"));
-  const savedQuery = editor.dispatch(query.command);
-  if (!savedQuery.ok) throw new Error(savedQuery.error);
   editor.dispatch({
     type: "import-glb",
     objectId: "object-a",
     name: "Pump A",
     asset: { id: "asset-a", source: new Uint8Array([1, 2, 3]) }
   });
-  const binding = buildSaveDataObjectBindingCommand(editor.getSnapshot(), {
-    objectNodeId: "object-a",
-    queryId: "query-a",
-    parameterOverrides: {},
-    deviceId: "pump-01",
-    enabled: true,
-    details: [{ key: "temperature", precision: 1 }],
-    color: { propertyKey: "temperature", rules: [{ operator: "gte", value: 40, color: "#ff0000" }] }
+  const binding = buildSaveNodeDeviceBindingCommand(editor.getSnapshot(), {
+    nodeId: "object-a",
+    connectionId: "connection-a",
+    deviceId: "pump-01"
   });
   if (!binding.ok) throw new Error(binding.problems.map((problem) => problem.message).join("\n"));
   const savedBinding = editor.dispatch(binding.command);
   if (!savedBinding.ok) throw new Error(savedBinding.error);
 }
 
-function withDanglingBinding(scene: SceneSnapshot): SceneSnapshot {
+function withMissingConnectionBinding(scene: SceneSnapshot): SceneSnapshot {
   return {
     ...scene,
     dataSources: {
       ...scene.dataSources,
       bindings: {
         "object-a": {
-          ...scene.dataSources.bindings["object-a"],
-          queryId: "query-missing"
+          nodeId: "object-a",
+          connectionId: "connection-missing",
+          deviceId: "pump-01"
         }
       }
     }

@@ -1,5 +1,5 @@
 import type { DataDeviceRealtimeField, DataDeviceRealtimeItem } from "./device-response";
-import type { DataConnection, DataQueryMethod } from "./types";
+import type { DataConnection, DataQueryMethod, NodeDeviceBinding } from "./types";
 
 export type DataDeviceRealtimeStatus = "idle" | "loading" | "ready" | "error" | "paused";
 
@@ -10,6 +10,8 @@ export type DataDeviceRealtimeDeviceStatus =
   | "missing-device"
   | "error"
   | "paused";
+
+export type DataDeviceRealtimeNodeStatus = DataDeviceRealtimeDeviceStatus | "unbound";
 
 export type DataDeviceRealtimePhase = "idle" | "queued" | "requesting" | "waiting" | "paused";
 
@@ -64,8 +66,30 @@ export interface DataDeviceRealtimeDeviceState {
   readonly authRevision: number;
 }
 
+export interface DataNodeDeviceRealtimeState {
+  readonly nodeId: string;
+  readonly connectionId: string | null;
+  readonly deviceId: string | null;
+  readonly status: DataDeviceRealtimeNodeStatus;
+  readonly phase: DataDeviceRealtimePhase;
+  readonly refreshing: boolean;
+  readonly device: DataDeviceRealtimeItem | null;
+  readonly runningStatus: number | null;
+  readonly runningStatusEnum: readonly { readonly value: number; readonly desc: string }[];
+  readonly data: readonly DataDeviceRealtimeField[];
+  readonly observedAt: string | null;
+  readonly receivedAt: number | null;
+  readonly lastAttemptAt: number | null;
+  readonly lastCompletedAt: number | null;
+  readonly nextRefreshAt: number | null;
+  readonly paused: DataDeviceRealtimeAuthPause | null;
+  readonly problems: readonly DataDeviceRealtimeProblem[];
+  readonly authRevision: number;
+}
+
 export type DataDeviceRealtimeSubscriber = (state: DataDeviceRealtimeState) => void;
 export type DataDeviceRealtimeDeviceSubscriber = (state: DataDeviceRealtimeDeviceState) => void;
+export type DataNodeDeviceRealtimeSubscriber = (state: DataNodeDeviceRealtimeState) => void;
 
 const EMPTY_RECORDS: readonly DataDeviceRealtimeItem[] = Object.freeze([]);
 const EMPTY_RECORD_MAP: Readonly<Record<string, DataDeviceRealtimeItem>> = Object.freeze({});
@@ -99,6 +123,32 @@ export function createIdleDeviceRealtimeState(
     paused: null,
     problems: EMPTY_PROBLEMS,
     subscriberCount: 0,
+    authRevision
+  });
+}
+
+export function createUnboundNodeDeviceRealtimeState(
+  nodeId: string,
+  authRevision: number
+): DataNodeDeviceRealtimeState {
+  return Object.freeze({
+    nodeId,
+    connectionId: null,
+    deviceId: null,
+    status: "unbound",
+    phase: "idle",
+    refreshing: false,
+    device: null,
+    runningStatus: null,
+    runningStatusEnum: EMPTY_ENUM,
+    data: EMPTY_FIELDS,
+    observedAt: null,
+    receivedAt: null,
+    lastAttemptAt: null,
+    lastCompletedAt: null,
+    nextRefreshAt: null,
+    paused: null,
+    problems: EMPTY_PROBLEMS,
     authRevision
   });
 }
@@ -172,5 +222,21 @@ export function projectDeviceRealtimeDeviceState(
     paused: state.paused,
     problems: state.problems,
     authRevision: state.authRevision
+  });
+}
+
+export function projectDeviceRealtimeNodeState(
+  nodeId: string,
+  binding: NodeDeviceBinding | null | undefined,
+  state: DataDeviceRealtimeState | null,
+  authRevision: number
+): DataNodeDeviceRealtimeState {
+  if (!binding || !state) {
+    return createUnboundNodeDeviceRealtimeState(nodeId, authRevision);
+  }
+  const projected = projectDeviceRealtimeDeviceState(state, binding.deviceId);
+  return Object.freeze({
+    nodeId,
+    ...projected
   });
 }
