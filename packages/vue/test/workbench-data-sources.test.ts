@@ -282,6 +282,48 @@ describe("Vue data source workspace", () => {
     expect(Object.keys(editor.getSnapshot().dataSources.connections)).toHaveLength(2);
     wrapper.unmount();
   });
+
+  it("blocks deleting a data source referenced by data display cards and shows card reference count", async () => {
+    const editor = createEditor();
+    editor.dispatch({
+      type: "create-data-connection",
+      connection: {
+        id: "connection-a",
+        name: "Plant API",
+        baseUrl: "https://api.example.test/v1",
+        auth: { kind: "none" },
+        headers: {},
+        timeoutMs: 10_000
+      }
+    });
+    editor.dispatch({
+      type: "create-data-display",
+      nodeId: "card-1",
+      name: "Pump 1 · Temperature",
+      source: { connectionId: "connection-a", deviceId: "pump-01", fieldKey: "temperature" }
+    });
+    editor.dispatch({
+      type: "create-data-display",
+      nodeId: "card-2",
+      name: "Pump 1 · Status",
+      source: { connectionId: "connection-a", deviceId: "pump-01", fieldKey: null }
+    });
+    const wrapper = mountWorkbench(editor, { locale: "en" });
+    await openDataPanel(wrapper);
+
+    const deleteButton = wrapper.get('[aria-label="Delete Plant API"]');
+    expect((deleteButton.element as HTMLButtonElement).disabled).toBe(true);
+    expect(wrapper.text()).toContain("2 data display cards");
+    expect(wrapper.text()).toContain("Remove the data display cards using this data source first.");
+
+    await wrapper.setProps({ locale: "zh-CN" });
+    await settle();
+    expect(wrapper.text()).toContain("2 张数据展示卡片");
+    expect(wrapper.text()).toContain("请先移除引用该数据源的数据展示卡片。");
+
+    wrapper.unmount();
+    editor.dispose();
+  });
 });
 
 export function mountWorkbench(

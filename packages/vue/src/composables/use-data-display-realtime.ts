@@ -1,9 +1,16 @@
 import { computed, onScopeDispose, ref, shallowReactive, watch, watchEffect } from "vue";
-import { formatDeviceRealtimeField, type DataDeviceRealtimeItem, type Problem, type SceneDataDisplayNode } from "@ek-aiot/3d-editor-core";
-import { startDeviceEndpoint } from "./use-device-endpoint";
+import {
+  formatDeviceRealtimeField,
+  type DataDeviceRealtimeItem,
+  type DataDeviceRealtimeState,
+  type Problem,
+  type SceneDataDisplayNode
+} from "@ek-aiot/3d-editor-core";
 import type { UseWorkbenchResult } from "./use-workbench";
 
 type RealtimeResult = { ok: true; devices: ReadonlyMap<string, DataDeviceRealtimeItem> } | { ok: false; message: string };
+
+const SERVICE_UNAVAILABLE: RealtimeResult = { ok: false, message: "The editor does not provide device requests." };
 
 export function useDataDisplayRealtime(workbench: Pick<UseWorkbenchResult, "editor" | "snapshot" | "runtime" | "dataServiceState">) {
   const service = computed(() => workbench.editor.getDataService?.());
@@ -14,38 +21,68 @@ export function useDataDisplayRealtime(workbench: Pick<UseWorkbenchResult, "edit
   const cards = computed(() => Object.values(workbench.snapshot.value.nodes)
     .filter((node): node is SceneDataDisplayNode => node.kind === "data-display"));
   const browsing = ref<string | null>(null);
-  const refreshes = shallowReactive(new Map<string, number>());
-  const results = shallowReactive(new Map<string, RealtimeResult>());
-  const requests = new Map<string, { key: string; cancel(): void }>();
-  const activeConnections = computed(() => {
-    const ids = new Set(cards.value.map((card) => card.source.connectionId));
-    if (browsing.value) ids.add(browsing.value);
-    return [...ids].flatMap((id) => {
-      const connection = workbench.snapshot.value.dataSources.connections[id];
-      return connection ? [{ connection, key: JSON.stringify([connection, revision.value, refreshes.get(id)]) }] : [];
-    });
+  const realtimeStates = shallowReactive(new Map<string, DataDeviceRealtimeState>());
+  const subscriptions = new Map<string, () => void>();
+
+  const activeConnectionIds = computed(() => {
+    const connections = workbench.snapshot.value.dataSources.connections;
+    const ids = new Set<string>();
+    for (const card of cards.value) {
+      if (connections[card.source.connectionId]) {
+        ids.add(card.source.connectionId);
+      }
+    }
+    if (browsing.value && connections[browsing.value]) {
+      ids.add(browsing.value);
+    }
+    return [...ids].sort();
   });
 
-  watch([service, activeConnections], ([currentService, connections], [previousService]) => {
-    const nextKeys = new Map(connections.map((entry) => [entry.connection.id, entry.key]));
-    for (const [id, request] of requests) {
-      if (currentService === previousService && nextKeys.get(id) === request.key) continue;
-      request.cancel();
-      requests.delete(id);
-      results.delete(id);
+  watch([service, activeConnectionIds], ([currentService, ids], [previousService]) => {
+    if (currentService !== previousService) {
+      for (const unsubscribe of subscriptions.values()) {
+        unsubscribe();
+      }
+      subscriptions.clear();
+      realtimeStates.clear();
     }
-    for (const entry of connections) {
-      const id = entry.connection.id;
-      if (requests.has(id)) continue;
-      const cancel = startDeviceEndpoint(currentService, entry.connection, "deviceRealtime", (result) => {
-        results.set(id, result.ok ? { ok: true, devices: new Map(result.records.map((device) => [device.deviceId, device])) } : result);
+    if (!currentService) {
+      return;
+    }
+    const nextIds = new Set(ids);
+    for (const [id, unsubscribe] of [...subscriptions.entries()]) {
+      if (!nextIds.has(id)) {
+        unsubscribe();
+        subscriptions.delete(id);
+        realtimeStates.delete(id);
+      }
+    }
+    for (const id of ids) {
+      if (subscriptions.has(id)) {
+        continue;
+      }
+      const unsubscribe = currentService.subscribeDeviceRealtime(id, (nextState) => {
+        realtimeStates.set(id, nextState);
       });
-      requests.set(id, { key: entry.key, cancel });
+      subscriptions.set(id, unsubscribe);
     }
   }, { immediate: true });
+
   onScopeDispose(() => {
-    for (const request of requests.values()) request.cancel();
+    for (const unsubscribe of subscriptions.values()) {
+      unsubscribe();
+    }
+    subscriptions.clear();
+    realtimeStates.clear();
   });
+
+  function getResult(id: string): RealtimeResult | undefined {
+    if (!workbench.snapshot.value.dataSources.connections[id]) return undefined;
+    const currentService = service.value;
+    if (!currentService) return SERVICE_UNAVAILABLE;
+    const state = realtimeStates.get(id) ?? currentService.getDeviceRealtimeState(id);
+    return toRealtimeResult(state);
+  }
 
   watchEffect(() => {
     const runtime = workbench.runtime.value;
@@ -55,7 +92,7 @@ export function useDataDisplayRealtime(workbench: Pick<UseWorkbenchResult, "edit
     const snapshot = workbench.snapshot.value;
     for (const card of cards.value) {
       const source = card.source;
-      const result = results.get(source.connectionId);
+      const result = getResult(source.connectionId);
       const value = formatDeviceRealtimeField(
         result?.ok ? result.devices.get(source.deviceId) : undefined, source.fieldKey, { includeUnit: false }
       );
@@ -82,10 +119,26 @@ export function useDataDisplayRealtime(workbench: Pick<UseWorkbenchResult, "edit
     cards,
     service,
     revision,
-    getResult: (id: string) => results.get(id),
+    getResult,
     browse: (id: string | null) => { browsing.value = id; },
-    refresh: (id: string) => { refreshes.set(id, (refreshes.get(id) ?? 0) + 1); }
+    refresh: (id: string) => { void service.value?.refreshDeviceRealtime(id); }
   };
+}
+
+function toRealtimeResult(state: DataDeviceRealtimeState): RealtimeResult | undefined {
+  if (state.status === "ready") {
+    return {
+      ok: true,
+      devices: new Map(state.records.map((device) => [device.deviceId, device]))
+    };
+  }
+  if (state.status === "error" || state.status === "paused") {
+    return {
+      ok: false,
+      message: state.problems[0]?.message ?? "Failed to load realtime device data."
+    };
+  }
+  return undefined;
 }
 
 export type DataDisplayRealtimeContext = ReturnType<typeof useDataDisplayRealtime>;
