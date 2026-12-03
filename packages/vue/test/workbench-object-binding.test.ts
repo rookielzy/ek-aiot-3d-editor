@@ -483,11 +483,14 @@ describe("Vue object device binding", () => {
       deviceId: "pump-1"
     });
 
-    // 2. Retry returns a device list that omits pump-1 -> keeps binding + shows missing-device notice
+    // 2. Retry returns a device list that omits pump-1 -> keeps binding + shows missing-device notice with inline Retry
     phase = "omitted";
     await clickButton(alert, "Retry");
     await waitFor(() => requestCount === 2);
     await waitFor(() => /Saved device pump-1 was not found in the latest device list/i.test(dataPanel().text()));
+    const missingNotice = dataPanel().findAll(".ek-workbench__binding-notice")
+      .find((notice) => /Saved device pump-1 was not found/i.test(notice.text()));
+    expect(missingNotice).toBeTruthy();
     expect(dataPanel().get('section[aria-label="Current binding"]').text()).toContain("pump-1");
     expect(editor.getSnapshot().dataSources.bindings["object-a"]).toEqual({
       nodeId: "object-a",
@@ -495,9 +498,9 @@ describe("Vue object device binding", () => {
       deviceId: "pump-1"
     });
 
-    // 3. Refresh list once backend restores pump-1 -> resolves display name & clears notice
+    // 3. Inline Retry inside missing-device notice refreshes deviceList -> resolves display name & clears notice
     phase = "restored";
-    await clickButton(dataPanel(), "Refresh list");
+    await clickButton(missingNotice!, "Retry");
     await waitFor(() => requestCount === 3);
     await waitFor(() => dataPanel().get('section[aria-label="Current binding"]').text().includes("Primary pump"));
     expect(dataPanel().text()).not.toMatch(/Saved device pump-1 was not found/i);
@@ -510,6 +513,77 @@ describe("Vue object device binding", () => {
     expect(findButton(dataPanel(), "解除绑定")).toBeTruthy();
     expect(findButton(dataPanel(), "刷新列表")).toBeTruthy();
     expect(editor.getSnapshot().dataSources).toEqual(snapshotBefore);
+
+    wrapper.unmount();
+    editor.dispose();
+  });
+
+  it("keeps the highlighted option scrolled into view during virtualized keyboard navigation (ArrowDown, ArrowUp, Home, End)", async () => {
+    const devices = Array.from({ length: 500 }, (_, index) => ({
+      deviceId: `pump-${index}`,
+      deviceName: `Water pump ${index}`
+    }));
+    const executor = vi.fn<DataRequestExecutor>(async () => jsonResponse(devices));
+    const editor = createEditor({ executor });
+    seedGlbWithImportedChild(editor, "object-a", "Pump object", "Impeller");
+    seedConnection(editor, {
+      id: "conn-a",
+      name: "Plant A",
+      baseUrl: "https://plant-a.example.test",
+      deviceList: { method: "GET", readOnly: true, path: "/devices", parameters: [] },
+      deviceRealtime: { method: "GET", readOnly: true, path: "/realtime", parameters: [] }
+    });
+
+    const wrapper = mountWorkbench(editor);
+    const inspector = () => wrapper.get("aside.ek-inspector");
+    const dataPanel = () => inspector().get('[role="tabpanel"][id$="-panel-data"]');
+    await selectNode(wrapper, "Pump object");
+    await clickTab(inspector(), "Device data");
+    await selectInspectorOption(dataPanel().get('[role="combobox"][aria-label="Data source"]'), "conn-a");
+    await waitFor(() => dataPanel().find('[aria-label="Search by device name or ID"]').exists());
+
+    const combobox = dataPanel().get('[aria-label="Search by device name or ID"]');
+    await openDeviceCombobox(combobox);
+    await waitFor(() => document.querySelectorAll('[role="option"]').length > 0);
+    const scrollContainer = document.querySelector<HTMLElement>(".ek-device-select-scroll");
+    expect(scrollContainer).toBeTruthy();
+
+    // End jumps to the final virtualized option (index 499) and scrolls the viewport down.
+    await combobox.trigger("keydown", { key: "End" });
+    await settle();
+    expect(scrollContainer!.scrollTop).toBeGreaterThan(0);
+    const highlightedEnd = document.querySelector<HTMLElement>('[role="option"][data-highlighted]');
+    expect(highlightedEnd?.textContent).toContain("pump-499");
+
+    // ArrowUp moves to index 498 and keeps it highlighted inside the scrolled window.
+    await combobox.trigger("keydown", { key: "ArrowUp" });
+    await settle();
+    const highlightedPrev = document.querySelector<HTMLElement>('[role="option"][data-highlighted]');
+    expect(highlightedPrev?.textContent).toContain("pump-498");
+
+    // Home jumps back to index 0 and scrolls viewport back to the top.
+    await combobox.trigger("keydown", { key: "Home" });
+    await settle();
+    expect(scrollContainer!.scrollTop).toBe(0);
+    const highlightedHome = document.querySelector<HTMLElement>('[role="option"][data-highlighted]');
+    expect(highlightedHome?.textContent).toContain("pump-0");
+
+    // Repeated ArrowDown past the 256px viewport scrolls the virtual window forward and allows Enter to commit.
+    for (let step = 0; step < 12; step += 1) {
+      await combobox.trigger("keydown", { key: "ArrowDown" });
+      await settle();
+    }
+    expect(scrollContainer!.scrollTop).toBeGreaterThan(0);
+    const highlightedTwelfth = document.querySelector<HTMLElement>('[role="option"][data-highlighted]');
+    expect(highlightedTwelfth?.textContent).toContain("pump-12");
+
+    await combobox.trigger("keydown", { key: "Enter" });
+    await settle();
+    expect(editor.getSnapshot().dataSources.bindings["object-a"]).toEqual({
+      nodeId: "object-a",
+      connectionId: "conn-a",
+      deviceId: "pump-12"
+    });
 
     wrapper.unmount();
     editor.dispose();

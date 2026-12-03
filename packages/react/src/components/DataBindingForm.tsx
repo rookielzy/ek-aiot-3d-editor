@@ -220,6 +220,11 @@ export function DataBindingForm({
           {savedDeviceMissingInList ? (
             <div className="ek-workbench__binding-notice" role="status">
               <p>{t("dataBinding.notice.missingInList", { deviceId: binding.deviceId })}</p>
+              <div className="ek-workbench__binding-notice-actions">
+                <Button onClick={() => setListRefresh((count) => count + 1)}>
+                  {t("dataBinding.form.device.retry")}
+                </Button>
+              </div>
             </div>
           ) : null}
 
