@@ -136,7 +136,7 @@ function createMixedNodeSnapshot(): SceneSnapshot {
 
   return {
     ...snapshot,
-    version: 10,
+    version: 11,
     scene: {
       id: "scene-a",
       name: "Scene"

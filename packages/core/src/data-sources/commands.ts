@@ -150,7 +150,7 @@ export function buildDeleteDataConnectionCommand(
   }
 
   const counts = countDataConnectionReferences(snapshot.dataSources, connectionId, snapshot.nodes);
-  if (counts.queryCount > 0 || counts.bindingCount > 0 || counts.dataDisplayCount > 0) {
+  if (counts.bindingCount > 0 || counts.dataDisplayCount > 0) {
     return {
       ok: false,
       problems: [{
@@ -172,17 +172,14 @@ export function buildDeleteDataConnectionCommand(
 
 function formatConnectionInUseMessage(
   connectionId: string,
-  counts: { queryCount: number; bindingCount: number; dataDisplayCount: number }
+  counts: { bindingCount: number; dataDisplayCount: number }
 ): string {
   const parts: string[] = [];
-  if (counts.queryCount > 0) {
-    parts.push(`${counts.queryCount} queries`);
+  if (counts.bindingCount > 0) {
+    parts.push(counts.bindingCount === 1 ? "1 device binding" : `${counts.bindingCount} device bindings`);
   }
   if (counts.dataDisplayCount > 0) {
     parts.push(counts.dataDisplayCount === 1 ? "1 data display card" : `${counts.dataDisplayCount} data display cards`);
-  }
-  if (parts.length === 0) {
-    parts.push(`${counts.bindingCount} bindings`);
   }
   return `Connection ${connectionId} is used by ${parts.join(" and ")}.`;
 }

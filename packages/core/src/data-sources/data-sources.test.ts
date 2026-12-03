@@ -1,21 +1,23 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
+  attachGlbImportManifestMetadata,
   buildDataSourcesWorkspaceModel,
   buildDeleteDataConnectionCommand,
   buildDuplicateDataConnectionCommand,
   buildSaveDataConnectionCommand,
+  buildSaveNodeDeviceBindingCommand,
   buildWorkbenchModel,
   countDataConnectionReferences,
-  createDefaultDataQueryUpdatePolicy,
   createEditor,
   createEmptySnapshot,
+  createGlbImportManifest,
   filterDataConnectionItems,
   validateDataConnectionDraft,
   validateSceneSnapshot,
   validateSerializedSceneSnapshot,
   type DataConnectionDraft,
   type DataConnectionProblemCode,
-  type SerializedSceneSnapshot
+  type SceneImportedGlbNode
 } from "../index";
 
 const BASE_CONNECTION = {
@@ -26,6 +28,11 @@ const BASE_CONNECTION = {
   timeoutMs: 10_000
 } satisfies DataConnectionDraft;
 
+const STANDARD_ENDPOINTS = {
+  deviceList: { method: "GET" as const, readOnly: true as const, path: "/devices", parameters: [] },
+  deviceRealtime: { method: "GET" as const, readOnly: true as const, path: "/devices/realtime", parameters: [] }
+};
+
 describe("data source connections", () => {
   beforeEach(() => {
     vi.stubGlobal("fetch", vi.fn());
@@ -35,13 +42,13 @@ describe("data source connections", () => {
     vi.unstubAllGlobals();
   });
 
-  it("keeps a default editor empty and offline", () => {
+  it("keeps a default editor empty and offline at snapshot version 11", () => {
     const editor = createEditor();
     const restored = createEditor({ snapshot: editor.serialize() });
 
-    expect(editor.getSnapshot().version).toBe(10);
-    expect(editor.getSnapshot().dataSources).toEqual({ connections: {}, queries: {}, bindings: {} });
-    expect(restored.getSnapshot().dataSources).toEqual({ connections: {}, queries: {}, bindings: {} });
+    expect(editor.getSnapshot().version).toBe(11);
+    expect(editor.getSnapshot().dataSources).toEqual({ connections: {}, bindings: {} });
+    expect(restored.getSnapshot().dataSources).toEqual({ connections: {}, bindings: {} });
     expect(globalThis.fetch).not.toHaveBeenCalled();
     editor.dispose();
     restored.dispose();
@@ -163,78 +170,146 @@ describe("data source connections", () => {
     editor.dispose();
   });
 
-  it("duplicates a connection with a new id and unique name without copying queries", () => {
+  it("duplicates a connection with a new id and unique name preserving device endpoints without copying bindings", () => {
     const editor = createEditor();
-    editor.dispatch({ type: "create-data-connection", connection: { id: "connection-a", ...BASE_CONNECTION } });
+    editor.dispatch({
+      type: "create-data-connection",
+      connection: { id: "connection-a", ...BASE_CONNECTION, deviceEndpoints: STANDARD_ENDPOINTS }
+    });
+    editor.dispatch({ type: "import-glb", objectId: "pump-a", name: "Pump A", asset: { id: "asset-pump-a" } });
+    editor.dispatch({
+      type: "set-node-device-binding",
+      binding: { nodeId: "pump-a", connectionId: "connection-a", deviceId: "pump-01" }
+    });
 
     const first = editor.dispatch({ type: "duplicate-data-connection", connectionId: "connection-a", id: "connection-b" });
     expect(first.ok).toBe(true);
     expect(editor.getSnapshot().dataSources.connections["connection-b"]).toMatchObject({
       name: "Plant API copy",
-      baseUrl: "https://api.example.test/v1"
+      baseUrl: "https://api.example.test/v1",
+      deviceEndpoints: STANDARD_ENDPOINTS
     });
 
     const second = editor.dispatch({ type: "duplicate-data-connection", connectionId: "connection-a", id: "connection-c" });
     expect(second.ok).toBe(true);
     expect(editor.getSnapshot().dataSources.connections["connection-c"]?.name).toBe("Plant API copy 2");
-    expect(editor.getSnapshot().dataSources.queries).toEqual({});
-    expect(editor.getHistoryState()).toEqual({ undoCount: 3, redoCount: 0 });
+    expect(Object.keys(editor.getSnapshot().dataSources.bindings)).toEqual(["pump-a"]);
+    expect(editor.getHistoryState()).toEqual({ undoCount: 5, redoCount: 0 });
 
     editor.undo();
     expect(Object.keys(editor.getSnapshot().dataSources.connections).sort()).toEqual(["connection-a", "connection-b"]);
     editor.dispose();
   });
 
-  it("deletes unreferenced connections and blocks referenced ones", () => {
+  it("deletes unreferenced connections and blocks connections referenced by object bindings, imported child bindings, and data display cards", () => {
     const editor = createEditor();
-    editor.dispatch({ type: "create-data-connection", connection: { id: "connection-a", ...BASE_CONNECTION } });
+    editor.dispatch({
+      type: "create-data-connection",
+      connection: { id: "connection-a", ...BASE_CONNECTION, deviceEndpoints: STANDARD_ENDPOINTS }
+    });
     const deleted = editor.dispatch({ type: "delete-data-connection", connectionId: "connection-a" });
     expect(deleted.ok).toBe(true);
     expect(editor.getSnapshot().dataSources.connections).toEqual({});
     editor.undo();
     expect(editor.getSnapshot().dataSources.connections["connection-a"]).toBeTruthy();
 
-    const referenced: SerializedSceneSnapshot = {
-      ...editor.serialize(),
-      dataSources: {
-        ...editor.getSnapshot().dataSources,
-        queries: {
-          "query-devices": {
-            id: "query-devices",
-            connectionId: "connection-a",
-            name: "Devices",
-            path: "/devices",
-            parameters: [],
-            mapping: {
-              mode: "array",
-              root: [],
-              identity: { kind: "path", path: [{ kind: "key", key: "id" }], valueType: "string" },
-              displayName: null,
-              properties: [{
-                key: "value",
-                label: "Value",
-                type: "string",
-                nullable: false,
-                unit: null,
-                source: [{ kind: "key", key: "value" }],
-                transform: { kind: "raw" },
-                range: null,
-                allowed: null
-              }],
-              observedAt: null,
-              sourceQuality: null
-            },
-            updatePolicy: createDefaultDataQueryUpdatePolicy()
+    // Add a top-level GLB object binding, an imported child binding, and a data display card.
+    const manifest = createGlbImportManifest({
+      gltf: {
+        parser: {
+          json: {
+            nodes: [{ name: "Impeller A", mesh: 0 }],
+            meshes: [{ primitives: [{ attributes: { POSITION: 0 }, material: 0 }] }],
+            materials: [{ name: "Metal" }]
           }
         }
       }
-    };
-    editor.restore(referenced);
+    });
+    expect(editor.dispatch({
+      type: "import-glb",
+      objectId: "object-a",
+      name: "Pump A",
+      asset: { id: "asset-a", metadata: attachGlbImportManifestMetadata(undefined, manifest) },
+      expandImportedTargets: true
+    }).ok).toBe(true);
+    const importedChild = Object.values(editor.getSnapshot().nodes).find((node): node is SceneImportedGlbNode =>
+      node.kind === "imported" && node.ownerObjectId === "object-a" && node.importKey.includes("/node:nodes/")
+    );
+    if (!importedChild) throw new Error("Expected imported child node.");
+    const saveObjectBinding = buildSaveNodeDeviceBindingCommand(editor.getSnapshot(), {
+      nodeId: "object-a",
+      connectionId: "connection-a",
+      deviceId: "pump-01"
+    });
+    if (!saveObjectBinding.ok) throw new Error("Expected valid object binding.");
+    expect(editor.dispatch(saveObjectBinding.command).ok).toBe(true);
+
+    const saveChildBinding = buildSaveNodeDeviceBindingCommand(editor.getSnapshot(), {
+      nodeId: importedChild.id,
+      connectionId: "connection-a",
+      deviceId: "impeller-01"
+    });
+    if (!saveChildBinding.ok) throw new Error("Expected valid imported binding.");
+    expect(editor.dispatch(saveChildBinding.command).ok).toBe(true);
+
+    expect(editor.dispatch({
+      type: "create-data-display",
+      nodeId: "card-1",
+      name: "Pump A · Temperature",
+      source: { connectionId: "connection-a", deviceId: "pump-01", fieldKey: "temperature" }
+    }).ok).toBe(true);
+
+    const snapshot = editor.getSnapshot();
+    expect(countDataConnectionReferences(snapshot.dataSources, "connection-a", snapshot.nodes)).toEqual({
+      bindingCount: 2,
+      dataDisplayCount: 1
+    });
+    expect(buildDataSourcesWorkspaceModel(snapshot).connections[0]).toMatchObject({
+      id: "connection-a",
+      bindingCount: 2,
+      dataDisplayCount: 1,
+      hasStandardDeviceEndpoints: true,
+      referenced: true
+    });
+
+    // Blocked while all three references exist.
     const before = editor.serialize();
-    const blocked = editor.dispatch({ type: "delete-data-connection", connectionId: "connection-a" });
-    expect(blocked.ok).toBe(false);
-    expect(blocked.error).toContain("connection-in-use");
+    const historyBefore = editor.getHistoryState();
+    expect(buildDeleteDataConnectionCommand(snapshot, "connection-a")).toMatchObject({
+      ok: false,
+      problems: [expect.objectContaining({ code: "connection-in-use" })]
+    });
+    const blockedAll = editor.dispatch({ type: "delete-data-connection", connectionId: "connection-a" });
+    expect(blockedAll.ok).toBe(false);
+    expect(blockedAll.error).toContain("connection-in-use");
     expect(editor.serialize()).toEqual(before);
+    expect(editor.getHistoryState()).toEqual(historyBefore);
+
+    // Removing the object binding still blocks because imported child binding + card remain.
+    expect(editor.dispatch({ type: "delete-node-device-binding", nodeId: "object-a" }).ok).toBe(true);
+    expect(countDataConnectionReferences(editor.getSnapshot().dataSources, "connection-a", editor.getSnapshot().nodes)).toEqual({
+      bindingCount: 1,
+      dataDisplayCount: 1
+    });
+    expect(editor.dispatch({ type: "delete-data-connection", connectionId: "connection-a" }).ok).toBe(false);
+
+    // Removing the data display card still blocks because imported child binding remains.
+    expect(editor.dispatch({ type: "delete-nodes", nodeIds: ["card-1"] }).ok).toBe(true);
+    expect(countDataConnectionReferences(editor.getSnapshot().dataSources, "connection-a", editor.getSnapshot().nodes)).toEqual({
+      bindingCount: 1,
+      dataDisplayCount: 0
+    });
+    expect(editor.dispatch({ type: "delete-data-connection", connectionId: "connection-a" }).ok).toBe(false);
+
+    // Removing the imported child binding unblocks deletion.
+    expect(editor.dispatch({ type: "delete-node-device-binding", nodeId: importedChild.id }).ok).toBe(true);
+    expect(countDataConnectionReferences(editor.getSnapshot().dataSources, "connection-a", editor.getSnapshot().nodes)).toEqual({
+      bindingCount: 0,
+      dataDisplayCount: 0
+    });
+    expect(buildDeleteDataConnectionCommand(editor.getSnapshot(), "connection-a").ok).toBe(true);
+    expect(editor.dispatch({ type: "delete-data-connection", connectionId: "connection-a" }).ok).toBe(true);
+    expect(editor.getSnapshot().dataSources.connections).toEqual({});
     editor.dispose();
   });
 
@@ -340,24 +415,69 @@ describe("data source connections", () => {
     editor.dispose();
   });
 
-  it("reports connection usage, credential availability, and searchable fields", () => {
+  it("reports connection usage, endpoint readiness, credential availability, and searchable fields", () => {
     const editor = createEditor({
       credentials: [
         { ref: "credential-ops", label: "Operations token", available: true },
         { ref: "credential-retired", label: "Retired token", available: false }
       ]
     });
-    editor.dispatch({ type: "create-data-connection", connection: { id: "connection-a", ...BASE_CONNECTION, name: "Zone A", auth: { kind: "bearer", credentialRef: "credential-ops" } } });
-    editor.dispatch({ type: "create-data-connection", connection: { id: "connection-b", ...BASE_CONNECTION, name: "Zone B", baseUrl: "https://zone-b.example.test", auth: { kind: "bearer", credentialRef: "credential-retired" } } });
-    editor.dispatch({ type: "create-data-connection", connection: { id: "connection-c", ...BASE_CONNECTION, name: "Zone C", baseUrl: "https://zone-c.example.test" } });
+    editor.dispatch({
+      type: "create-data-connection",
+      connection: {
+        id: "connection-a",
+        ...BASE_CONNECTION,
+        name: "Zone A",
+        auth: { kind: "bearer", credentialRef: "credential-ops" },
+        deviceEndpoints: STANDARD_ENDPOINTS
+      }
+    });
+    editor.dispatch({
+      type: "create-data-connection",
+      connection: {
+        id: "connection-b",
+        ...BASE_CONNECTION,
+        name: "Zone B",
+        baseUrl: "https://zone-b.example.test",
+        auth: { kind: "bearer", credentialRef: "credential-retired" }
+      }
+    });
+    editor.dispatch({
+      type: "create-data-connection",
+      connection: {
+        id: "connection-c",
+        ...BASE_CONNECTION,
+        name: "Zone C",
+        baseUrl: "https://zone-c.example.test"
+      }
+    });
 
     const model = buildDataSourcesWorkspaceModel(editor.getSnapshot(), { credentials: editor.getDataCredentials() });
     expect(model.totalCount).toBe(3);
     expect(model.empty).toBe(false);
     expect(model.connections.map((connection) => connection.name)).toEqual(["Zone A", "Zone B", "Zone C"]);
-    expect(model.connections[0]).toMatchObject({ credentialLabel: "Operations token", credentialAvailable: true, missingCredential: false, queryCount: 0, referenced: false });
-    expect(model.connections[1]).toMatchObject({ credentialLabel: "Retired token", credentialAvailable: false, missingCredential: true });
-    expect(model.connections[2]).toMatchObject({ credentialLabel: null, credentialAvailable: null, missingCredential: false });
+    expect(model.connections[0]).toMatchObject({
+      credentialLabel: "Operations token",
+      credentialAvailable: true,
+      missingCredential: false,
+      bindingCount: 0,
+      dataDisplayCount: 0,
+      hasStandardDeviceEndpoints: true,
+      referenced: false
+    });
+    expect("queryCount" in model.connections[0]!).toBe(false);
+    expect(model.connections[1]).toMatchObject({
+      credentialLabel: "Retired token",
+      credentialAvailable: false,
+      missingCredential: true,
+      hasStandardDeviceEndpoints: false
+    });
+    expect(model.connections[2]).toMatchObject({
+      credentialLabel: null,
+      credentialAvailable: null,
+      missingCredential: false,
+      hasStandardDeviceEndpoints: false
+    });
     expect(model.missingCredentialCount).toBe(1);
     expect(filterDataConnectionItems(model.connections, { query: "Retired token" }).map((connection) => connection.name)).toEqual(["Zone B"]);
     expect(filterDataConnectionItems(model.connections, { query: "zone-c" }).map((connection) => connection.name)).toEqual(["Zone C"]);
@@ -413,18 +533,18 @@ describe("data source connections", () => {
     editor.dispose();
   });
 
-  it("validates closed connection fields and references through the snapshot entry", () => {
+  it("validates closed connection and v11 binding fields through the snapshot entry", () => {
     const base = createEmptySnapshot("scene-a");
     const connection = {
       id: "connection-a",
       ...BASE_CONNECTION,
-      baseUrl: "https://api.example.test/v1"
+      baseUrl: "https://api.example.test/v1",
+      deviceEndpoints: STANDARD_ENDPOINTS
     };
     const valid = {
       ...base,
       dataSources: {
         connections: { "connection-a": connection },
-        queries: {},
         bindings: {}
       }
     };
@@ -432,6 +552,15 @@ describe("data source connections", () => {
 
     const { dataSources: _missingDataSources, ...withoutDataSources } = base;
     expect(validateSceneSnapshot(withoutDataSources).ok).toBe(false);
+
+    const withLegacyQueries = {
+      ...valid,
+      dataSources: {
+        ...valid.dataSources,
+        queries: {}
+      }
+    };
+    expect(validateSceneSnapshot(withLegacyQueries).ok).toBe(false);
 
     const missingAuth = {
       ...valid,
@@ -472,40 +601,56 @@ describe("data source connections", () => {
     expect(validateSceneSnapshot(reservedHeader).ok).toBe(false);
     expect(validateSceneSnapshot(reservedHeader).errors.join("\n")).toContain("header-reserved");
 
-    const invalidQueryReference = {
-      ...valid,
-      dataSources: {
-        ...valid.dataSources,
-        queries: {
-          "query-a": { id: "query-a", connectionId: "connection-missing", name: "Devices" }
-        }
-      }
-    };
-    expect(validateSceneSnapshot(invalidQueryReference).ok).toBe(false);
-
     const invalidBindingTarget = {
       ...valid,
       dataSources: {
         ...valid.dataSources,
-        queries: {
-          "query-a": { id: "query-a", connectionId: "connection-a", name: "Devices" }
-        },
         bindings: {
-          "object-missing": { objectNodeId: "object-missing", queryId: "query-a" }
+          "object-missing": { nodeId: "object-missing", connectionId: "connection-a", deviceId: "pump-01" }
         }
       }
     };
     const bindingErrors = validateSceneSnapshot(invalidBindingTarget);
     expect(bindingErrors.ok).toBe(false);
-    expect(bindingErrors.errors.join("\n")).toContain("existing object node");
+    expect(bindingErrors.errors.join("\n")).toContain("model node");
+
+    const bindingWithExtraMetadata = {
+      ...valid,
+      nodes: {
+        ...valid.nodes,
+        "object-a": {
+          id: "object-a",
+          kind: "object" as const,
+          name: "Pump A",
+          parentId: valid.rootId,
+          childIds: [],
+          visible: true,
+          locked: false,
+          transform: { position: [0, 0, 0] as [number, number, number], rotation: [0, 0, 0] as [number, number, number], scale: [1, 1, 1] as [number, number, number] },
+          asset: { id: "asset-a" }
+        }
+      },
+      dataSources: {
+        ...valid.dataSources,
+        bindings: {
+          "object-a": {
+            nodeId: "object-a",
+            connectionId: "connection-a",
+            deviceId: "pump-01",
+            deviceName: "Pump 01"
+          }
+        }
+      }
+    };
+    expect(validateSceneSnapshot(bindingWithExtraMetadata).ok).toBe(false);
   });
 
-  it("migrates v1-v8 snapshots to an empty data domain", () => {
+  it("migrates v1-v8 snapshots to an empty v11 data domain", () => {
     const { dataSources: _dataSources, ...v8 } = createEmptySnapshot("scene-a");
     const editor = createEditor({ snapshot: { ...v8, version: 8 } });
 
-    expect(editor.getSnapshot().version).toBe(10);
-    expect(editor.getSnapshot().dataSources).toEqual({ connections: {}, queries: {}, bindings: {} });
+    expect(editor.getSnapshot().version).toBe(11);
+    expect(editor.getSnapshot().dataSources).toEqual({ connections: {}, bindings: {} });
     editor.dispose();
   });
 
@@ -530,7 +675,6 @@ describe("data source connections", () => {
 
     const snapshot = editor.getSnapshot();
     expect(countDataConnectionReferences(snapshot.dataSources, "connection-a", snapshot.nodes)).toEqual({
-      queryCount: 0,
       bindingCount: 0,
       dataDisplayCount: 2
     });
@@ -538,7 +682,6 @@ describe("data source connections", () => {
     expect(workspace.referencedCount).toBe(1);
     expect(workspace.connections[0]).toMatchObject({
       id: "connection-a",
-      queryCount: 0,
       bindingCount: 0,
       dataDisplayCount: 2,
       referenced: true

@@ -1,33 +1,10 @@
 import type {
-  DataBindingColor,
-  DataColorOperator,
-  DataColorRule,
-  DataMappedValueType,
+  DataComparisonOperator,
   DataParameterValue
 } from "./types";
 
-export interface DataColorMatch {
-  color: string;
-  ruleIndex: number;
-}
-
-export function evaluateDataColorRules(
-  color: Pick<DataBindingColor, "rules">,
-  value: DataParameterValue | null | undefined
-): DataColorMatch | null {
-  if (value === null || value === undefined) {
-    return null;
-  }
-  for (const [ruleIndex, rule] of color.rules.entries()) {
-    if (matchesDataColorRule(rule, value)) {
-      return { color: rule.color, ruleIndex };
-    }
-  }
-  return null;
-}
-
 export function matchesDataComparison(
-  operator: DataColorOperator,
+  operator: DataComparisonOperator,
   expected: DataParameterValue,
   max: number | null | undefined,
   value: DataParameterValue
@@ -64,20 +41,6 @@ export function matchesDataComparison(
       }
     }
   }
-}
-
-export function matchesDataColorRule(rule: DataColorRule, value: DataParameterValue): boolean {
-  return matchesDataComparison(rule.operator, rule.value, rule.max, value);
-}
-
-export function dataColorOperatorsForType(type: DataMappedValueType): readonly DataColorOperator[] {
-  return type === "number"
-    ? ["gte", "gt", "lte", "lt", "between"]
-    : ["eq", "ne"];
-}
-
-export function isDataColorOperatorAllowed(operator: DataColorOperator, type: DataMappedValueType): boolean {
-  return dataColorOperatorsForType(type).includes(operator);
 }
 
 const COLOR_HEX = /^#[0-9a-fA-F]{6}$/;

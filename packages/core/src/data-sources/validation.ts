@@ -1,8 +1,17 @@
-import type { SceneSnapshot, SceneNode } from "../snapshot/types";
+import type { SceneSnapshot } from "../snapshot/types";
 import { isPlainRecord } from "../snapshot/json";
-import { validateDataObjectBindingInput } from "./bindings";
-import { validateDataDeviceEndpointRequest, validateDataQueryDefinition } from "./query-validation";
-import { DATA_DEVICE_ENDPOINT_KINDS, type DataConnection, type DataQuery } from "./types";
+import { hasStandardDeviceEndpoints } from "./device-realtime";
+import { validateDataDeviceEndpointRequest } from "./query-validation";
+import {
+  DATA_DEVICE_ENDPOINT_KINDS,
+  type DataConnection,
+  type DataConnectionAuth,
+  type DataConnectionDraft,
+  type DataConnectionInput,
+  type DataConnectionNameEntry,
+  type DataConnectionProblem,
+  type DataConnectionValidationResult
+} from "./types";
 import {
   DEFAULT_DATA_CONNECTION_TIMEOUT_MS,
   isDataConnectionNameTaken
@@ -13,26 +22,22 @@ import {
   reservedDataHeaderNames,
   validateDataHeaders
 } from "./headers";
-import type {
-  DataConnectionAuth,
-  DataConnectionDraft,
-  DataConnectionInput,
-  DataConnectionNameEntry,
-  DataConnectionProblem,
-  DataConnectionValidationResult
-} from "./types";
 
 /**
  * Durable references that fail to resolve. Structural defects stay in `errors`
- * (the configuration is corrupt); a missing query/connection/target object is a
- * *dangling* reference the user can repair by editing, so it is reported
- * separately and must not be mistaken for a corrupt package.
+ * (the configuration is corrupt); a missing connection, incomplete standard
+ * device endpoints, or non-model target is a repairable reference issue reported
+ * separately so project import can open with non-fatal warnings.
  */
 export interface DataReferenceIssue {
-  code: "query-missing" | "connection-missing" | "target-not-object";
+  code: "connection-missing" | "connection-endpoints-incomplete" | "target-not-model";
+  /** Target node ID when this issue belongs to a specific binding. */
+  nodeId?: string;
   /** Human-readable message, also pushed into `errors`. */
   message: string;
 }
+
+const ALLOWED_BINDING_KEYS = new Set(["nodeId", "connectionId", "deviceId"]);
 
 export function validateDataSources(
   value: unknown,
@@ -45,15 +50,15 @@ export function validateDataSources(
     return;
   }
 
+  if ("queries" in value && value.queries !== undefined) {
+    errors.push("Snapshot v11 dataSources must not include legacy queries.");
+  }
+
   const connections = isPlainRecord(value.connections) ? value.connections : null;
-  const queries = isPlainRecord(value.queries) ? value.queries : null;
   const bindings = isPlainRecord(value.bindings) ? value.bindings : null;
 
   if (!connections) {
     errors.push("Snapshot dataSources.connections must be a plain object map.");
-  }
-  if (!queries) {
-    errors.push("Snapshot dataSources.queries must be a plain object map.");
   }
   if (!bindings) {
     errors.push("Snapshot dataSources.bindings must be a plain object map.");
@@ -98,88 +103,56 @@ export function validateDataSources(
     }
   }
 
-  const validQueries: Record<string, DataQuery> = {};
-  if (queries) {
-    const existingQueries: Pick<DataQuery, "id" | "name" | "connectionId">[] = [];
-    for (const [queryId, query] of Object.entries(queries)) {
-      if (!isPlainRecord(query)) {
-        errors.push(`Data query ${queryId} must be a plain object.`);
-        continue;
-      }
-      if (query.id !== queryId || typeof query.id !== "string" || query.id.length === 0) {
-        errors.push(`Data query ${queryId} must use a matching non-empty id.`);
-      }
-      const connectionId = typeof query.connectionId === "string" ? query.connectionId : "";
-      if (connectionId.length > 0 && !validConnections.has(connectionId)) {
-        const message = `Data query ${queryId} connection ${connectionId} must exist in dataSources.connections.`;
-        errors.push(message);
-        danglingReferences.push({ code: "connection-missing", message });
-      }
-      const result = validateDataQueryDefinition(query, {
-        queryId,
-        existingQueries,
-        connection: validConnections.get(connectionId) ?? null
-      });
-      for (const problem of result.problems) {
-        errors.push(`Data query ${queryId} ${problem.code}: ${problem.message}`);
-      }
-      // Draft validation supplies defaults; stored queries must already contain them.
-      if (result.value && !matchesNormalizedValue(query, result.value)) {
-        errors.push(`Data query ${queryId} must contain normalized fields and explicit mapping defaults.`);
-      }
-      if (typeof query.name === "string") {
-        existingQueries.push({
-          id: queryId,
-          name: query.name,
-          connectionId
-        });
-      }
-      if (result.value) {
-        validQueries[queryId] = { id: queryId, ...result.value };
-      }
-    }
-  }
-
   if (bindings) {
-    const bindingNodes = isPlainRecord(nodes) ? nodes as Record<string, SceneNode> : {};
-    for (const [objectNodeId, binding] of Object.entries(bindings)) {
+    for (const [nodeId, binding] of Object.entries(bindings)) {
       if (!isPlainRecord(binding)) {
-        errors.push(`Data binding ${objectNodeId} must be a plain object.`);
+        errors.push(`Data binding ${nodeId} must be a plain object.`);
         continue;
       }
-      if (binding.objectNodeId !== objectNodeId) {
-        errors.push(`Data binding ${objectNodeId} must use a matching objectNodeId.`);
+      if (
+        typeof binding.nodeId !== "string" ||
+        binding.nodeId !== nodeId ||
+        binding.nodeId.trim().length === 0 ||
+        binding.nodeId !== binding.nodeId.trim()
+      ) {
+        errors.push(`Data binding ${nodeId} must use a matching non-empty nodeId.`);
       }
-      const queryExists = typeof binding.queryId === "string" && Boolean(validQueries[binding.queryId]);
-      if (!queryExists) {
-        const message = `Data binding ${objectNodeId} query ${String(binding.queryId)} must exist in dataSources.queries.`;
-        errors.push(message);
-        danglingReferences.push({ code: "query-missing", message });
+      const keys = Object.keys(binding);
+      if (keys.some((key) => !ALLOWED_BINDING_KEYS.has(key))) {
+        errors.push(`Data binding ${nodeId} must contain only nodeId, connectionId, and deviceId.`);
       }
-      const node = isPlainRecord(nodes) ? nodes[objectNodeId] : undefined;
-      if (!isPlainRecord(node) || node.kind !== "object") {
-        const message = `Data binding ${objectNodeId} target must be an existing object node.`;
-        errors.push(message);
-        danglingReferences.push({ code: "target-not-object", message });
+      if (
+        typeof binding.connectionId !== "string" ||
+        binding.connectionId.trim().length === 0 ||
+        binding.connectionId !== binding.connectionId.trim()
+      ) {
+        errors.push(`Data binding ${nodeId} must include a non-empty connectionId.`);
+      } else {
+        const connection = validConnections.get(binding.connectionId);
+        if (!connection) {
+          const message = `Data binding ${nodeId} connection ${binding.connectionId} must exist in dataSources.connections.`;
+          errors.push(message);
+          danglingReferences.push({ code: "connection-missing", nodeId, message });
+        } else if (!hasStandardDeviceEndpoints(connection)) {
+          const message = `Data binding ${nodeId} connection ${binding.connectionId} must configure both deviceList and deviceRealtime endpoints.`;
+          errors.push(message);
+          danglingReferences.push({ code: "connection-endpoints-incomplete", nodeId, message });
+        }
+      }
+      if (
+        typeof binding.deviceId !== "string" ||
+        binding.deviceId.trim().length === 0 ||
+        binding.deviceId !== binding.deviceId.trim() ||
+        /[\u0000-\u001f\u007f]/.test(binding.deviceId)
+      ) {
+        errors.push(`Data binding ${nodeId} must include a valid non-empty deviceId.`);
       }
 
-      // Field validation needs the query it validates against; with a dangling
-      // query its failures would only restate the missing reference.
-      const result = queryExists ? validateDataObjectBindingInput({
-        dataSources: {
-          connections: Object.fromEntries(validConnections),
-          queries: validQueries,
-          bindings: {}
-        },
-        nodes: bindingNodes
-      }, binding) : null;
-      if (result) {
-        for (const problem of result.problems) {
-          errors.push(`Data binding ${objectNodeId} ${problem.code}: ${problem.message}`);
-        }
-        if (result.value && !matchesNormalizedValue(binding, result.value, true)) {
-          errors.push(`Data binding ${objectNodeId} must contain normalized binding fields.`);
-        }
+      const node = isPlainRecord(nodes) ? nodes[nodeId] : undefined;
+      if (!isPlainRecord(node) || (node.kind !== "object" && node.kind !== "imported")) {
+        const message = `Data binding ${nodeId} target must be an existing object or imported model node.`;
+        errors.push(message);
+        danglingReferences.push({ code: "target-not-model", nodeId, message });
       }
     }
   }
@@ -219,29 +192,11 @@ export function validateDataConnectionDraft(
     name: connection.name
   }));
   const connectionId = options.connectionId ?? null;
-  const result = validateConnectionFields(draft, {
+  return validateConnectionFields(draft, {
     existing,
     connectionId,
     deviceEndpoints: connectionId ? snapshot.dataSources.connections[connectionId]?.deviceEndpoints : undefined
   });
-  if (!result.value || !connectionId) {
-    return result;
-  }
-
-  const reserved = reservedDataHeaderNames(result.value.auth);
-  const conflicts = Object.values(snapshot.dataSources.queries)
-    .filter((query) => query.connectionId === connectionId)
-    .flatMap((query) => Object.keys(query.headers)
-      .filter((name) => reserved.has(name.toLowerCase()))
-      .map((name): DataConnectionProblem => ({
-        field: "auth",
-        code: "header-reserved",
-        message: `Query "${query.name}" uses header "${name}", which this authentication reserves.`
-      })));
-  if (conflicts.length === 0) {
-    return result;
-  }
-  return { ok: false, problems: [...result.problems, ...conflicts] };
 }
 
 function validateConnectionFields(

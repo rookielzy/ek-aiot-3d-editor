@@ -2,6 +2,7 @@ import { createClipboardPayload, createNodeClipboardPayload } from "../clipboard
 import type { EditorClipboardPayload } from "../clipboard/types";
 import type { CommandResult } from "../commands/types";
 import { getSelectedNodeIds } from "../selection/selection";
+import { findObjectNodeId } from "../snapshot/nodes";
 import type { SceneSnapshot } from "../snapshot/types";
 import type { Editor } from "./editor-api";
 
@@ -40,9 +41,17 @@ export function createAdvancedEditorOperations(editor: Editor, clipboard: Editor
   return {
     copy(objectIds) {
       const snapshot = editor.getSnapshot();
-      const payload = objectIds
-        ? createClipboardPayload(snapshot, objectIds)
-        : createClipboardPayloadForSelection(snapshot);
+      let payload: EditorClipboardPayload;
+      if (objectIds) {
+        const objectNodeIds = objectIds
+          .map((objectId) => findObjectNodeId(snapshot, objectId))
+          .filter((nodeId): nodeId is string => Boolean(nodeId));
+        payload = objectSelectionContainsImportedDescendants(snapshot, objectNodeIds)
+          ? createNodeClipboardPayload(snapshot, objectNodeIds)
+          : createClipboardPayload(snapshot, objectIds);
+      } else {
+        payload = createClipboardPayloadForSelection(snapshot);
+      }
       if (getClipboardRootCount(payload) === 0) {
         clipboard.clear();
         return null;

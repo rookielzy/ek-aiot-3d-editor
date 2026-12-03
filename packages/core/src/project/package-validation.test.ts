@@ -31,8 +31,8 @@ describe("project package validation", () => {
     });
 
     expect("problems" in parsed).toBe(false);
-    expect("scene" in parsed ? parsed.scene.version : 0).toBe(10);
-    expect("scene" in parsed ? parsed.scene.dataSources : undefined).toEqual({ connections: {}, queries: {}, bindings: {} });
+    expect("scene" in parsed ? parsed.scene.version : 0).toBe(11);
+    expect("scene" in parsed ? parsed.scene.dataSources : undefined).toEqual({ connections: {}, bindings: {} });
     expect("scene" in parsed ? parsed.scene.nodes["object-a"].kind : "").toBe("object");
   });
 

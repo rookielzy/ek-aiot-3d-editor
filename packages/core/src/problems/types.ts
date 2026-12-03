@@ -15,9 +15,7 @@ export type ProblemTarget =
   | { kind: "light"; lightId: string }
   | { kind: "imported-target"; objectId: string; nodeId: string; importKey: string }
   | { kind: "imported-material-slot"; objectId: string; nodeId: string; importKey: string; slotId: string }
-  | { kind: "data-query"; connectionId: string; queryId: string }
-  | { kind: "data-object"; nodeId: string; queryId: string }
-  | { kind: "data-field"; nodeId: string; queryId: string; propertyKey: string }
+  | { kind: "data-object"; nodeId: string; connectionId: string }
   | { kind: "command"; commandType: string };
 
 export interface ProblemDisplay {

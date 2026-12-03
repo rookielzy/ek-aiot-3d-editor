@@ -13,7 +13,6 @@ import {
   isNodeMotionClipResolvedInSnapshot,
   isNodeMotionExplodePartResolved,
   isNodeMotionFollowTargetResolved,
-  isNumericOnlyDataOperator,
   isTargetConstraintMotion,
   resolveNodeMotionDataSourceNodeId,
   resolveNodeMotionFlowTarget,
@@ -31,46 +30,39 @@ import {
 } from "../snapshot/timeline";
 import type { Problem, ProblemTarget } from "../problems/types";
 import type { SceneNode, SceneSnapshot } from "../snapshot/types";
-import type { DataCredentialDescriptor, DataPropertyMapping } from "./types";
+import { isBindableDeviceNode } from "./bindings";
+import { hasStandardDeviceEndpoints } from "./device-realtime";
+import type { DataCredentialDescriptor } from "./types";
 
 /**
  * Durable references that cannot resolve are configuration damage, not a
  * transient runtime failure. They survive a project round-trip broken, so an
  * importer must report them instead of silently treating the scene as healthy.
- *
- * Codes are prefixed `config-` so they never collide with the runtime problem
- * codes that reuse similar wording (for example the runtime `query-missing`
- * reported when preview cannot resolve a binding).
  */
 const CONFIG_PROBLEM_CODES = {
-  "config-query-missing": {
-    title: "Data binding points to a missing query",
-    detail: "The binding references query {queryId}, which is not part of the saved data configuration.",
-    severity: "error"
-  },
-  "config-target-not-object": {
-    title: "Data binding target is not an object",
-    detail: "The binding targets node {nodeId}, which must be an object node.",
-    severity: "error"
-  },
   "config-connection-missing": {
-    title: "Data query points to a missing connection",
-    detail: "Query {queryId} references connection {connectionId}, which is not part of the saved data configuration.",
+    title: "Device binding points to a missing data source",
+    detail: "The binding on node {nodeId} references connection {connectionId}, which is not part of the saved data configuration.",
     severity: "error"
+  },
+  "config-connection-endpoints-incomplete": {
+    title: "Device binding data source is missing standard device endpoints",
+    detail: "The binding on node {nodeId} references connection {connectionId}, which must configure both deviceList and deviceRealtime endpoints.",
+    severity: "warning"
+  },
+  "config-target-not-model": {
+    title: "Device binding target is not a model node",
+    detail: "The binding targets node {nodeId}, which must be an object or imported model node.",
+    severity: "error"
+  },
+  "config-binding-target-unresolved": {
+    title: "Device binding targets an unresolved imported node",
+    detail: "The binding on imported node {nodeId} could not be matched after GLB replacement and requires repair.",
+    severity: "warning"
   },
   "config-motion-binding-missing": {
-    title: "Motion references a missing device data binding",
-    detail: "Motion on node {nodeId} requires a device data binding on object {sourceNodeId}.",
-    severity: "error"
-  },
-  "config-motion-field-missing": {
-    title: "Motion references a missing device field",
-    detail: "Motion on node {nodeId} references field {propertyKey}, which is not mapped by query {queryId}.",
-    severity: "error"
-  },
-  "config-motion-field-type-mismatch": {
-    title: "Motion references an incompatible device field",
-    detail: "Motion on node {nodeId} cannot use field {propertyKey} ({actualType}) as {expectedType}.",
+    title: "Motion references a missing device binding",
+    detail: "Motion on node {nodeId} requires a device binding on node {sourceNodeId}.",
     severity: "error"
   },
   "config-motion-path-missing": {
@@ -146,47 +138,24 @@ export interface DataRestoreOutcome {
 export type NodeMotionDataConfigInspection =
   | {
     status: "ok";
-    sourceObjectNodeId: string;
-    queryId: string;
-    property: DataPropertyMapping;
+    sourceNodeId: string;
+    connectionId: string;
+    deviceId: string;
   }
   | {
     status: "binding-missing";
-    sourceObjectNodeId: string | null;
+    sourceNodeId: string | null;
   }
   | {
-    status: "query-missing";
-    sourceObjectNodeId: string;
-    queryId: string;
+    status: "connection-missing";
+    sourceNodeId: string;
+    connectionId: string;
   }
   | {
-    status: "field-missing";
-    sourceObjectNodeId: string;
-    queryId: string;
-    propertyKey: string;
-  }
-  | {
-    status: "field-type-mismatch";
-    sourceObjectNodeId: string;
-    queryId: string;
-    propertyKey: string;
-    expectedType: string;
-    actualType: string;
+    status: "connection-endpoints-incomplete";
+    sourceNodeId: string;
+    connectionId: string;
   };
-
-function inspectComparisonRuleCompatibility(
-  operator: Parameters<typeof isNumericOnlyDataOperator>[0],
-  value: unknown,
-  property: DataPropertyMapping
-): { expectedType: string; actualType: string } | null {
-  if (isNumericOnlyDataOperator(operator) && property.type !== "number") {
-    return { expectedType: "number", actualType: property.type };
-  }
-  if (typeof value !== property.type) {
-    return { expectedType: property.type, actualType: typeof value };
-  }
-  return null;
-}
 
 export function inspectNodeMotionDataConfig(
   snapshot: Pick<SceneSnapshot, "nodes" | "dataSources">,
@@ -195,115 +164,77 @@ export function inspectNodeMotionDataConfig(
 ): NodeMotionDataConfigInspection | null {
   const ref = getNodeMotionDataBindingRef(motion);
   if (!ref) return null;
-  const sourceObjectNodeId = resolveNodeMotionDataSourceNodeId(snapshot, nodeId, ref.sourceNodeId);
-  const binding = sourceObjectNodeId ? snapshot.dataSources.bindings[sourceObjectNodeId] : undefined;
-  if (!sourceObjectNodeId || !binding) {
-    return { status: "binding-missing", sourceObjectNodeId };
+  const sourceNodeId = resolveNodeMotionDataSourceNodeId(snapshot, nodeId, ref.sourceNodeId);
+  const binding = sourceNodeId ? snapshot.dataSources.bindings[sourceNodeId] : undefined;
+  if (!sourceNodeId || !binding) {
+    return { status: "binding-missing", sourceNodeId };
   }
-  const query = snapshot.dataSources.queries[binding.queryId];
-  if (!query) {
-    return { status: "query-missing", sourceObjectNodeId, queryId: binding.queryId };
+  const connection = snapshot.dataSources.connections[binding.connectionId];
+  if (!connection) {
+    return { status: "connection-missing", sourceNodeId, connectionId: binding.connectionId };
   }
-  const propertyKey = ref.propertyKey.trim();
-  const property = propertyKey
-    ? query.mapping.properties.find((candidate) => candidate.key === propertyKey)
-    : undefined;
-  if (!property) {
-    return { status: "field-missing", sourceObjectNodeId, queryId: binding.queryId, propertyKey };
+  if (!hasStandardDeviceEndpoints(connection)) {
+    return { status: "connection-endpoints-incomplete", sourceNodeId, connectionId: binding.connectionId };
   }
-  if (ref.kind === "mapping") {
-    if (ref.motion.property === "flow-color") {
-      const rules = ref.motion.colorRules;
-      if (!rules || rules.length === 0) {
-        if (property.type !== "string") {
-          return {
-            status: "field-type-mismatch",
-            sourceObjectNodeId,
-            queryId: binding.queryId,
-            propertyKey,
-            expectedType: "string",
-            actualType: property.type
-          };
-        }
-        return { status: "ok", sourceObjectNodeId, queryId: binding.queryId, property };
-      }
-      for (const rule of rules) {
-        const mismatch = inspectComparisonRuleCompatibility(rule.operator, rule.value, property);
-        if (mismatch) {
-          return {
-            status: "field-type-mismatch",
-            sourceObjectNodeId,
-            queryId: binding.queryId,
-            propertyKey,
-            ...mismatch
-          };
-        }
-      }
-      return { status: "ok", sourceObjectNodeId, queryId: binding.queryId, property };
-    }
-    if (property.type !== "number") {
-      return {
-        status: "field-type-mismatch",
-        sourceObjectNodeId,
-        queryId: binding.queryId,
-        propertyKey,
-        expectedType: "number",
-        actualType: property.type
-      };
-    }
-    return { status: "ok", sourceObjectNodeId, queryId: binding.queryId, property };
-  }
-  const triggerMismatch = inspectComparisonRuleCompatibility(ref.trigger.operator, ref.trigger.value, property);
-  if (triggerMismatch) {
-    return {
-      status: "field-type-mismatch",
-      sourceObjectNodeId,
-      queryId: binding.queryId,
-      propertyKey,
-      ...triggerMismatch
-    };
-  }
-  return { status: "ok", sourceObjectNodeId, queryId: binding.queryId, property };
+  return {
+    status: "ok",
+    sourceNodeId,
+    connectionId: binding.connectionId,
+    deviceId: binding.deviceId
+  };
 }
 
 /**
  * Derive problems for durable data configuration that cannot resolve on its
  * own. Runtime gaps such as a missing executor, credential, network, or an
- * unloaded model are recoverable and deliberately absent here.
+ * offline device field are recoverable and deliberately absent here.
  */
 export function buildDataConfigProblems(
   snapshot: Pick<SceneSnapshot, "nodes" | "dataSources"> & Partial<Pick<SceneSnapshot, "objects" | "assets" | "cameras" | "timelines" | "scene">>
 ): Problem[] {
   const problems: Problem[] = [];
-  const queries = snapshot.dataSources.queries;
-
-  for (const query of Object.values(queries)) {
-    if (!snapshot.dataSources.connections[query.connectionId]) {
-      problems.push(createConfigProblem("config-connection-missing", {
-        kind: "data-query",
-        connectionId: query.connectionId,
-        queryId: query.id
-      }, { queryId: query.id, connectionId: query.connectionId }));
-    }
-  }
 
   for (const binding of Object.values(snapshot.dataSources.bindings)) {
+    const node = snapshot.nodes[binding.nodeId];
     const target: ProblemTarget = {
       kind: "data-object",
-      nodeId: binding.objectNodeId,
-      queryId: binding.queryId
+      nodeId: binding.nodeId,
+      connectionId: binding.connectionId
     };
-    if (!queries[binding.queryId]) {
-      problems.push(createConfigProblem("config-query-missing", target, {
-        nodeId: binding.objectNodeId,
-        queryId: binding.queryId
+    const connection = snapshot.dataSources.connections[binding.connectionId];
+    if (!connection) {
+      problems.push(createConfigProblem("config-connection-missing", target, {
+        nodeId: binding.nodeId,
+        connectionId: binding.connectionId
+      }));
+    } else if (!hasStandardDeviceEndpoints(connection)) {
+      problems.push(createConfigProblem("config-connection-endpoints-incomplete", target, {
+        nodeId: binding.nodeId,
+        connectionId: binding.connectionId
       }));
     }
-    if (snapshot.nodes[binding.objectNodeId]?.kind !== "object") {
-      problems.push(createConfigProblem("config-target-not-object", target, {
-        nodeId: binding.objectNodeId,
-        queryId: binding.queryId
+    if (!isBindableDeviceNode(node)) {
+      problems.push(createConfigProblem("config-target-not-model", target, {
+        nodeId: binding.nodeId,
+        connectionId: binding.connectionId
       }));
+    } else if (node.kind === "imported" && node.remap?.status === "unresolved") {
+      problems.push(createConfigProblem(
+        "config-binding-target-unresolved",
+        {
+          kind: "imported-target",
+          objectId: node.ownerObjectId,
+          nodeId: node.id,
+          importKey: node.importKey
+        },
+        {
+          nodeId: node.id,
+          ownerObjectId: node.ownerObjectId,
+          connectionId: binding.connectionId,
+          deviceId: binding.deviceId
+        },
+        `data:config:binding:${node.id}:config-binding-target-unresolved`
+      ));
     }
   }
 
@@ -313,7 +244,7 @@ export function buildDataConfigProblems(
     for (let motionIndex = 0; motionIndex < motions.length; motionIndex += 1) {
       const motion = motions[motionIndex]!;
       if (motion.kind === "data-mapping" && motion.property === "path-progress" && !resolveNodeMotionPathTarget(node, motion.pathMotionId)) {
-        const target = motionConfigTarget(node, null, null, null);
+        const target = motionConfigTarget(node);
         problems.push(createConfigProblem(
           "config-motion-path-missing",
           target,
@@ -330,7 +261,7 @@ export function buildDataConfigProblems(
         isFlowDataMappingProperty(motion.property) &&
         !resolveNodeMotionFlowTarget(node, motion.flowMotionId, motion.property)
       ) {
-        const target = motionConfigTarget(node, null, null, null);
+        const target = motionConfigTarget(node);
         problems.push(createConfigProblem(
           "config-motion-flow-missing",
           target,
@@ -343,7 +274,7 @@ export function buildDataConfigProblems(
         ));
       }
       if (isTargetConstraintMotion(motion) && !isNodeMotionFollowTargetResolved(snapshot, node.id, motion.targetNodeId)) {
-        const target = motionConfigTarget(node, null, null, null);
+        const target = motionConfigTarget(node);
         problems.push(createConfigProblem(
           "config-motion-target-missing",
           target,
@@ -356,7 +287,7 @@ export function buildDataConfigProblems(
         ));
       }
       if (isGlbClipMotion(motion) && hasGlbImportManifestInSnapshot(snapshot, node.id) && !isNodeMotionClipResolvedInSnapshot(snapshot, node.id, motion)) {
-        const target = motionConfigTarget(node, null, null, null);
+        const target = motionConfigTarget(node);
         const assetId = node.kind === "object" ? snapshot.objects?.[node.objectId]?.asset.id : undefined;
         problems.push(createConfigProblem(
           "config-motion-clip-missing",
@@ -371,7 +302,7 @@ export function buildDataConfigProblems(
         ));
       }
       if (isExplodeMotion(motion)) {
-        const target = motionConfigTarget(node, null, null, null);
+        const target = motionConfigTarget(node);
         if (motion.parts.length === 0) {
           problems.push(createConfigProblem(
             "config-motion-part-missing",
@@ -402,7 +333,7 @@ export function buildDataConfigProblems(
         }
       }
       if (isCameraTransitionMotion(motion) && !isNodeMotionCameraViewResolved(snapshot, motion.cameraViewId)) {
-        const target = motionConfigTarget(node, null, null, null);
+        const target = motionConfigTarget(node);
         problems.push(createConfigProblem(
           "config-motion-camera-missing",
           target,
@@ -415,53 +346,19 @@ export function buildDataConfigProblems(
         ));
       }
       const inspection = inspectNodeMotionDataConfig(snapshot, node.id, motion);
-      if (!inspection || inspection.status === "ok" || inspection.status === "query-missing") {
+      if (!inspection || inspection.status !== "binding-missing") {
         continue;
       }
-      if (inspection.status === "binding-missing") {
-        const target = motionConfigTarget(node, null, null, null);
-        problems.push(createConfigProblem(
-          "config-motion-binding-missing",
-          target,
-          {
-            nodeId: node.id,
-            sourceNodeId: inspection.sourceObjectNodeId ?? node.id,
-            motionIndex
-          },
-          `data:config:motion:${node.id}:${motionIndex}:config-motion-binding-missing`
-        ));
-        continue;
-      }
-      if (inspection.status === "field-missing") {
-        const target = motionConfigTarget(node, inspection.sourceObjectNodeId, inspection.queryId, inspection.propertyKey);
-        problems.push(createConfigProblem(
-          "config-motion-field-missing",
-          target,
-          {
-            nodeId: node.id,
-            sourceNodeId: inspection.sourceObjectNodeId,
-            queryId: inspection.queryId,
-            propertyKey: inspection.propertyKey || "(empty)",
-            motionIndex
-          },
-          `data:config:motion:${node.id}:${motionIndex}:config-motion-field-missing`
-        ));
-        continue;
-      }
-      const target = motionConfigTarget(node, inspection.sourceObjectNodeId, inspection.queryId, inspection.propertyKey);
+      const target = motionConfigTarget(node);
       problems.push(createConfigProblem(
-        "config-motion-field-type-mismatch",
+        "config-motion-binding-missing",
         target,
         {
           nodeId: node.id,
-          sourceNodeId: inspection.sourceObjectNodeId,
-          queryId: inspection.queryId,
-          propertyKey: inspection.propertyKey,
-          expectedType: inspection.expectedType,
-          actualType: inspection.actualType,
+          sourceNodeId: inspection.sourceNodeId ?? node.id,
           motionIndex
         },
-        `data:config:motion:${node.id}:${motionIndex}:config-motion-field-type-mismatch`
+        `data:config:motion:${node.id}:${motionIndex}:config-motion-binding-missing`
       ));
     }
   }
@@ -471,7 +368,7 @@ export function buildDataConfigProblems(
       const targetNode = snapshot.nodes[track.nodeId];
       if (supportsTimelineProperty(targetNode, track.property)) continue;
       const target: ProblemTarget = targetNode
-        ? motionConfigTarget(targetNode, null, null, null)
+        ? motionConfigTarget(targetNode)
         : { kind: "scene", sceneId: snapshot.scene?.id ?? timeline.id };
       problems.push(createConfigProblem(
         "config-timeline-target-missing",
@@ -503,7 +400,7 @@ export function buildDataConfigProblems(
       if (resolveTimelineNodeMotionAction(snapshot, action)) continue;
       const targetNode = snapshot.nodes[action.nodeId];
       const target: ProblemTarget = targetNode
-        ? motionConfigTarget(targetNode, null, null, null)
+        ? motionConfigTarget(targetNode)
         : { kind: "scene", sceneId: snapshot.scene?.id ?? timeline.id };
       problems.push(createConfigProblem(
         "config-timeline-action-missing",
@@ -522,26 +419,13 @@ export function buildDataConfigProblems(
   return problems.sort((left, right) => left.id.localeCompare(right.id));
 }
 
-function motionConfigTarget(
-  node: SceneNode,
-  sourceObjectNodeId: string | null,
-  queryId: string | null,
-  propertyKey: string | null
-): ProblemTarget {
+function motionConfigTarget(node: SceneNode): ProblemTarget {
   if (node.kind === "imported") {
     return {
       kind: "imported-target",
       objectId: node.ownerObjectId,
       nodeId: node.id,
       importKey: node.importKey
-    };
-  }
-  if (node.kind === "object" && sourceObjectNodeId === node.id && queryId && propertyKey !== null) {
-    return {
-      kind: "data-field",
-      nodeId: node.id,
-      queryId,
-      propertyKey
     };
   }
   if (node.kind === "object") {
@@ -583,7 +467,7 @@ function createConfigProblem(
 ): Problem {
   const definition = CONFIG_PROBLEM_CODES[code];
   const message = formatDetail(definition.detail, values);
-  const objectId = target.kind === "data-object" || target.kind === "data-field"
+  const objectId = target.kind === "data-object"
     ? target.nodeId
     : target.kind === "object" || target.kind === "imported-target"
       ? target.objectId
@@ -621,9 +505,6 @@ function createConfigProblem(
 }
 
 function configProblemId(target: ProblemTarget, code: DataConfigProblemCode): string {
-  if (target.kind === "data-query") {
-    return `data:config:query:${target.queryId}:${code}`;
-  }
   if (target.kind === "data-object") {
     return `data:config:object:${target.nodeId}:${code}`;
   }

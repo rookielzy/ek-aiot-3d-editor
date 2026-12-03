@@ -59,17 +59,14 @@ export type {
   CommandResult,
   CreateCameraViewCommand,
   CreateDataConnectionCommand,
-  CreateDataQueryCommand,
   CreateGroupCommand,
   CreateImportedGlbTargetsCommand,
   DeleteCameraViewCommand,
   DeleteDataConnectionCommand,
-  DeleteDataObjectBindingCommand,
-  DeleteDataQueryCommand,
+  DeleteNodeDeviceBindingCommand,
   DeleteNodesCommand,
   DeleteObjectsCommand,
   DuplicateDataConnectionCommand,
-  DuplicateDataQueryCommand,
   DuplicateObjectsCommand,
   GroupNodesCommand,
   GroupObjectsCommand,
@@ -84,7 +81,7 @@ export type {
   SelectNodesCommand,
   SelectObjectCommand,
   SelectObjectsCommand,
-  SetDataObjectBindingCommand,
+  SetNodeDeviceBindingCommand,
   LegacySceneEnvironmentPatch,
   SceneEnvironmentPatch,
   SetDefaultCameraViewCommand,
@@ -99,24 +96,18 @@ export type {
   UngroupObjectsCommand,
   UpdateCameraViewCommand,
   UpdateDataConnectionCommand,
-  UpdateDataQueryCommand,
   UpdateLightCommand
 } from "./commands/types";
 export type {
   BuildDataSourcesWorkspaceOptions,
   DataConnectionListItem,
-  DataQueryListItem,
   DataSourcesWorkspaceModel,
   FilterDataConnectionsOptions
 } from "./data-sources/workspace";
 export type {
   DataBindingReference,
-  DataConnectionQueryReference,
   DataConnectionReferenceModel,
-  DataDisplayReference,
-  DataQueryParameterUsage,
-  DataQueryPropertyUsage,
-  DataQueryReferenceModel
+  DataDisplayReference
 } from "./data-sources/references";
 export type {
   DataConnectionCommand,
@@ -124,38 +115,16 @@ export type {
   SaveDataConnectionOptions
 } from "./data-sources/commands";
 export type {
-  DataQueryCommand,
-  DataQueryCommandBuildResult,
-  SaveDataQueryOptions
-} from "./data-sources/query-commands";
-export type {
-  DataObjectBindingCommand,
-  DataObjectBindingCommandBuildResult,
-  DataObjectBindingParametersResult
+  NodeDeviceBindingCommand,
+  NodeDeviceBindingCommandBuildResult
 } from "./data-sources/bindings";
 export {
-  DATA_DETAIL_DEFAULT_PRECISION,
-  DATA_DETAIL_MAX_PRECISION,
-  buildDeleteDataObjectBindingCommand,
-  buildSaveDataObjectBindingCommand,
-  resolveDataObjectBindingParameters,
-  validateDataObjectBindingInput
+  buildDeleteNodeDeviceBindingCommand,
+  buildSaveNodeDeviceBindingCommand,
+  isBindableDeviceNode,
+  validateNodeDeviceBindingInput
 } from "./data-sources/bindings";
 export type {
-  DataMappingProblem,
-  DataMappingProblemCode,
-  DataMappedEntity,
-  DataMappedField,
-  DataFieldStatus,
-  DataMappingResult,
-  DataMappingValidationResult,
-  DataStandardSample,
-  MapDataQueryBodyOptions,
-  ValidateDataQueryMappingOptions
-} from "./data-sources/mapping";
-export type {
-  BuildDataGetRequestOptions,
-  BuildDataGetRequestResult,
   BuildDataQueryRequestOptions,
   BuildDataQueryRequestResult,
   DataParameterType,
@@ -172,27 +141,8 @@ export type {
   ResolveDataQueryParametersResult
 } from "./data-sources/query";
 export type {
-  ValidateDataQueryDefinitionOptions
+  DataDeviceEndpointValidationResult
 } from "./data-sources/query-validation";
-export type {
-  DataAuthenticationPause,
-  DataObjectContextState,
-  DataObjectDataState,
-  DataObjectDataSubscriber,
-  DataObjectDetailFieldModel,
-  DataObjectDetailModel,
-  DataObjectFreshness,
-  DataObjectHistorySnapshot,
-  DataObjectRuntimeProblem,
-  DataObjectRuntimeState,
-  DataObjectRuntimeStatus,
-  DataPreviewState,
-  DataRequestPhase
-} from "./data-sources/object-data";
-export {
-  buildDataObjectDetailModel
-} from "./data-sources/object-data";
-export { buildDataRuntimeProblems } from "./data-sources/runtime-problems";
 export {
   buildDataConfigProblems,
   classifyDataConfigProblems,
@@ -211,11 +161,14 @@ export type {
   DataDeviceRealtimeDeviceState,
   DataDeviceRealtimeDeviceStatus,
   DataDeviceRealtimeDeviceSubscriber,
+  DataDeviceRealtimeNodeStatus,
   DataDeviceRealtimePhase,
   DataDeviceRealtimeProblem,
   DataDeviceRealtimeState,
   DataDeviceRealtimeStatus,
-  DataDeviceRealtimeSubscriber
+  DataDeviceRealtimeSubscriber,
+  DataNodeDeviceRealtimeState,
+  DataNodeDeviceRealtimeSubscriber
 } from "./data-sources/device-realtime";
 export { hasStandardDeviceEndpoints } from "./data-sources/device-realtime";
 export type {
@@ -237,42 +190,14 @@ export type {
   EditorDataService
 } from "./data-sources/service";
 export {
-  dataColorOperatorsForType,
-  evaluateDataColorRules,
-  matchesDataColorRule,
+  matchesDataComparison,
   normalizeDataColorHex
 } from "./data-sources/color-rules";
-export type { DataColorMatch } from "./data-sources/color-rules";
 export type {
-  DataColorAssignment,
-  DataColorCapabilityProblem,
-  DataColorCapabilityStatus,
-  DataColorInactiveReason,
-  DataColorObjectCapability,
-  DataColorObjectState,
-  DataColorObjectStatus,
-  DataColorSink,
-  DataColorSource,
-  DataColorState,
-  DataColorSubscriber,
-  DataColorTrialInput,
-  DataColorTrialProblem,
-  DataColorTrialProblemCode,
-  DataColorTrialResult,
-  DataColorTrialState,
-  EditorDataColorService
-} from "./data-sources/color-preview";
-export type {
-  DataBindingColor,
-  DataBindingColorInput,
-  DataBindingDetailField,
-  DataBindingDetailFieldInput,
   DataBindingProblem,
   DataBindingProblemCode,
   DataBindingProblemField,
-  DataColorOperator,
-  DataColorRule,
-  DataColorRuleInput,
+  DataComparisonOperator,
   DataConnection,
   DataConnectionAuth,
   DataConnectionAuthApiKey,
@@ -289,40 +214,13 @@ export type {
   DataDeviceEndpointKind,
   DataDeviceEndpointRequest,
   DataCredentialDescriptor,
-  DataIdentityMapping,
-  DataMappedValueType,
-  DataMappingMode,
-  NormalizedDataQueryDefinition,
-  DataObjectBinding,
-  DataObjectBindingInput,
-  DataObjectBindingValidationResult,
-  DataObservedAtMapping,
   DataParameterLocation,
   DataParameterLocationInput,
-  DataPath,
-  DataPathPrimitive,
-  DataPathSegment,
-  DataPropertyMapping,
-  DataPropertyRange,
-  DataPropertyTransform,
-  DataQuality,
-  DataQualityMapEntry,
-  DataQualityMapping,
-  DataQuery,
-  DataQueryDefinition,
-  DataQueryDefinitionProblem,
-  DataQueryDefinitionProblemCode,
-  DataQueryField,
-  DataQueryId,
-  DataQueryInput,
-  DataQueryMapping,
   DataQueryMethod,
-  DataQueryReferenceCounts,
-  DataQueryUpdatePolicy,
-  DataQueryValidationResult,
-  DataSuccessCondition,
-  DataTimeFormat,
-  DataValueMapEntry,
+  LegacySceneDataSources,
+  NodeDeviceBinding,
+  NodeDeviceBindingInput,
+  NodeDeviceBindingValidationResult,
   SceneDataSources
 } from "./data-sources/types";
 export type {
@@ -592,6 +490,7 @@ export type {
   SceneSnapshot,
   SerializedSceneSnapshot,
   Transform,
+  V10SceneSnapshot,
   V8SceneSnapshot,
   V9SceneSnapshot,
   V7SceneSnapshot,
@@ -604,14 +503,14 @@ export type {
 
 export {
   buildDataSourcesWorkspaceModel,
-  buildDataQueryList,
   countDataConnectionReferences,
-  countDataQueryReferences,
   filterDataConnectionItems
 } from "./data-sources/workspace";
 export {
   buildDataConnectionReferenceModel,
-  buildDataQueryReferenceModel
+  findBoundNodeIdsByDevice,
+  getNodeDeviceBinding,
+  listNodeDeviceBindings
 } from "./data-sources/references";
 export {
   buildDeleteDataConnectionCommand,
@@ -619,25 +518,8 @@ export {
   buildSaveDataConnectionCommand,
   buildSaveDataDeviceEndpointCommand
 } from "./data-sources/commands";
+export { validateDataDeviceEndpointRequest } from "./data-sources/query-validation";
 export {
-  buildDeleteDataQueryCommand,
-  buildDuplicateDataQueryCommand,
-  buildSaveDataQueryCommand
-} from "./data-sources/query-commands";
-export {
-  DATA_OBSERVED_AT_FUTURE_TOLERANCE_MS,
-  mapDataQueryBody,
-  validateDataQueryMapping
-} from "./data-sources/mapping";
-export { validateDataQueryDefinition } from "./data-sources/query-validation";
-export {
-  formatDataPath,
-  isValidDataPath,
-  parseDataPath,
-  resolveDataPath
-} from "./data-sources/path";
-export {
-  buildDataGetRequest,
   buildDataQueryRequest,
   resolveDataParameterLocations,
   resolveDataQueryParameters,
@@ -647,42 +529,14 @@ export {
   DEFAULT_API_KEY_HEADER_NAME,
   DEFAULT_DATA_CONNECTION_TIMEOUT_MS,
   DEFAULT_DATA_MAX_RESPONSE_BYTES,
-  DEFAULT_DATA_QUERY_MAX_AGE_MS,
   DEFAULT_DATA_QUERY_REFRESH_INTERVAL_MS,
   MAX_DATA_QUERY_RETRY_BACKOFF_MS,
-  MIN_DATA_QUERY_REFRESH_INTERVAL_MS,
   createDataConnectionId,
-  createDataQueryId,
-  createDefaultDataQueryUpdatePolicy,
   createEmptyDataSources,
-  createUniqueDataConnectionName,
-  createUniqueDataQueryName
+  createUniqueDataConnectionName
 } from "./data-sources/defaults";
 export { validateDataConnectionDraft } from "./data-sources/validation";
 export { DATA_DEVICE_ENDPOINT_KINDS } from "./data-sources/types";
-export type {
-  QueryFormProblem,
-  QueryFormState,
-  QueryMapEntryForm,
-  QueryPropertyForm,
-  QueryQualityEntryForm,
-  QuerySuccessValueType
-} from "./data-sources/query-form";
-export {
-  buildMappingFromForm,
-  buildQueryDefinitionFromForm,
-  buildSuccessConditionFromForm,
-  createQueryFormState,
-  createQueryMapEntryForm,
-  createQueryPropertyForm,
-  createQueryQualityEntryForm,
-  formatMapValue,
-  queryDraftSignature,
-  queryFormFromQuery,
-  queryHeadersToRecord,
-  resolvedParametersForForm,
-  serializeQueryForm
-} from "./data-sources/query-form";
 export type {
   QueryHeaderForm,
   QueryParameterForm
@@ -697,8 +551,6 @@ export {
   toQueryParameterDrafts
 } from "./data-sources/query-parameter-form";
 export {
-  DATA_MAPPING_PROBLEM_MESSAGE_KEYS,
-  DATA_QUERY_DEFINITION_PROBLEM_MESSAGE_KEYS,
   DATA_QUERY_PROBLEM_MESSAGE_KEYS,
   DATA_QUERY_RUN_STATUS_MESSAGE_KEYS,
   PARAMETER_TYPE_MESSAGE_KEYS,

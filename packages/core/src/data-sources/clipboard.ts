@@ -3,19 +3,43 @@ import { isPlainRecord } from "../snapshot/json";
 import { findObjectNodeId } from "../snapshot/nodes";
 import {
   createDataConnectionId,
-  createDataQueryId,
-  createUniqueDataConnectionName,
-  createUniqueDataQueryName
+  createUniqueDataConnectionName
 } from "./defaults";
 import type {
   DataConnection,
-  DataObjectBinding,
-  DataQuery,
+  NodeDeviceBinding,
   SceneDataSources
 } from "./types";
 
 /**
- * Durable configuration carried by the node and object clipboards. Bindings are
+ * Durable data configuration carried by node clipboards. Bindings are keyed by
+ * their source node ID (`object` or `imported`); paste remaps each key onto the
+ * pasted node ID.
+ */
+export function collectClipboardDataSourcesForNodes(
+  snapshot: Pick<SceneSnapshot, "dataSources">,
+  nodeIds: readonly string[]
+): SceneDataSources {
+  const bindings: Record<string, NodeDeviceBinding> = {};
+  const connectionIds = new Set<string>();
+  for (const nodeId of nodeIds) {
+    const binding = snapshot.dataSources.bindings[nodeId];
+    if (!binding) {
+      continue;
+    }
+    bindings[nodeId] = {
+      nodeId: binding.nodeId,
+      connectionId: binding.connectionId,
+      deviceId: binding.deviceId
+    };
+    connectionIds.add(binding.connectionId);
+  }
+
+  return buildClipboardFragment(snapshot, connectionIds, bindings);
+}
+
+/**
+ * Durable data configuration carried by object-only clipboards. Bindings are
  * keyed by source object ID for transport; paste resolves each key to the
  * pasted object node ID.
  */
@@ -23,29 +47,30 @@ export function collectClipboardDataSources(
   snapshot: Pick<SceneSnapshot, "dataSources" | "nodes">,
   objectIds: readonly string[]
 ): SceneDataSources {
-  const bindings: Record<string, DataObjectBinding> = {};
-  const queryIds = new Set<string>();
+  const bindings: Record<string, NodeDeviceBinding> = {};
+  const connectionIds = new Set<string>();
   for (const objectId of objectIds) {
     const nodeId = findObjectNodeId(snapshot, objectId);
     const binding = nodeId ? snapshot.dataSources.bindings[nodeId] : undefined;
     if (!binding) {
       continue;
     }
-    bindings[objectId] = cloneJson(binding);
-    queryIds.add(binding.queryId);
+    bindings[objectId] = {
+      nodeId: binding.nodeId,
+      connectionId: binding.connectionId,
+      deviceId: binding.deviceId
+    };
+    connectionIds.add(binding.connectionId);
   }
 
-  const queries: Record<string, DataQuery> = {};
-  const connectionIds = new Set<string>();
-  for (const queryId of queryIds) {
-    const query = snapshot.dataSources.queries[queryId];
-    if (!query) {
-      continue;
-    }
-    queries[queryId] = cloneJson(query);
-    connectionIds.add(query.connectionId);
-  }
+  return buildClipboardFragment(snapshot, connectionIds, bindings);
+}
 
+function buildClipboardFragment(
+  snapshot: Pick<SceneSnapshot, "dataSources">,
+  connectionIds: ReadonlySet<string>,
+  bindings: Record<string, NodeDeviceBinding>
+): SceneDataSources {
   const connections: Record<string, DataConnection> = {};
   for (const connectionId of connectionIds) {
     const connection = snapshot.dataSources.connections[connectionId];
@@ -53,25 +78,23 @@ export function collectClipboardDataSources(
       connections[connectionId] = cloneJson(connection);
     }
   }
-
-  return { connections, queries, bindings };
+  return { connections, bindings };
 }
 
 /**
- * Merge a clipboard fragment into the target data sources. Identical ids reuse
- * the target definition; conflicting ids receive fresh ids and unique names.
- * Binding keys are remapped onto the pasted object node ids.
+ * Merge a clipboard fragment into the target data sources. Structurally
+ * identical target connections (matching URL, auth ref, headers, timeout, and
+ * deviceEndpoints) are reused; conflicting definitions receive fresh IDs and
+ * unique names. Binding keys are remapped onto the pasted model node IDs.
  */
 export function applyClipboardDataSources(
   snapshot: Pick<SceneSnapshot, "dataSources">,
   fragment: SceneDataSources,
-  objectNodeIdMap: Record<string, string>
+  nodeIdMap: Record<string, string>
 ): SceneDataSources {
   const connections = { ...snapshot.dataSources.connections };
-  const queries = { ...snapshot.dataSources.queries };
   const bindings = { ...snapshot.dataSources.bindings };
   const connectionIdMap = new Map<string, string>();
-  const queryIdMap = new Map<string, string>();
 
   for (const sourceId of Object.keys(fragment.connections).sort()) {
     assertSafeId(sourceId, "connection");
@@ -79,61 +102,42 @@ export function applyClipboardDataSources(
     if (!isPlainRecord(source)) {
       throw new Error(`Clipboard connection ${sourceId} is invalid.`);
     }
-    const existing = connections[sourceId];
-    if (existing && structuresEqual(existing, source)) {
+    const existingById = connections[sourceId];
+    if (existingById && connectionStructuresEqual(existingById, source)) {
       connectionIdMap.set(sourceId, sourceId);
       continue;
     }
-    const id = existing ? createDataConnectionId(connections) : sourceId;
+    const existingByStructure = Object.values(connections)
+      .sort((left, right) => left.id.localeCompare(right.id))
+      .find((candidate) => connectionStructuresEqual(candidate, source));
+    if (existingByStructure) {
+      connectionIdMap.set(sourceId, existingByStructure.id);
+      continue;
+    }
+    const id = existingById ? createDataConnectionId(connections) : sourceId;
     const name = uniqueConnectionName(connections, source.name);
     connections[id] = { ...cloneJson(source), id, name };
     connectionIdMap.set(sourceId, id);
   }
 
-  for (const sourceId of Object.keys(fragment.queries).sort()) {
-    assertSafeId(sourceId, "query");
-    const source = fragment.queries[sourceId];
-    if (!isPlainRecord(source)) {
-      throw new Error(`Clipboard query ${sourceId} is invalid.`);
+  for (const [sourceKey, binding] of Object.entries(fragment.bindings)) {
+    assertSafeId(sourceKey, "binding");
+    const nodeId = nodeIdMap[sourceKey];
+    if (!nodeId) {
+      continue;
     }
-    const connectionId = connectionIdMap.get(source.connectionId);
+    const connectionId = connectionIdMap.get(binding.connectionId);
     if (!connectionId) {
-      throw new Error(`Clipboard query ${sourceId} references an unknown connection.`);
+      throw new Error(`Clipboard binding ${sourceKey} references an unknown connection.`);
     }
-    const candidate: DataQuery = { ...cloneJson(source), connectionId };
-    const existing = queries[sourceId];
-    if (existing && structuresEqual(existing, candidate)) {
-      queryIdMap.set(sourceId, sourceId);
-      continue;
-    }
-    const id = existing ? createDataQueryId(queries) : sourceId;
-    const name = createUniqueDataQueryName(
-      Object.values(queries),
+    bindings[nodeId] = {
+      nodeId,
       connectionId,
-      candidate.name
-    );
-    queries[id] = { ...candidate, id, name };
-    queryIdMap.set(sourceId, id);
-  }
-
-  for (const [sourceObjectNodeId, binding] of Object.entries(fragment.bindings)) {
-    assertSafeId(sourceObjectNodeId, "binding");
-    const objectNodeId = objectNodeIdMap[sourceObjectNodeId];
-    if (!objectNodeId) {
-      continue;
-    }
-    const queryId = queryIdMap.get(binding.queryId);
-    if (!queryId) {
-      throw new Error(`Clipboard binding ${sourceObjectNodeId} references an unknown query.`);
-    }
-    bindings[objectNodeId] = {
-      ...cloneJson(binding),
-      objectNodeId,
-      queryId
+      deviceId: binding.deviceId
     };
   }
 
-  return { connections, queries, bindings };
+  return { connections, bindings };
 }
 
 function uniqueConnectionName(
@@ -144,6 +148,41 @@ function uniqueConnectionName(
     Object.values(connections).map((connection) => connection.name),
     desiredName
   );
+}
+
+function connectionStructuresEqual(left: DataConnection, right: DataConnection): boolean {
+  return structuresEqual(
+    {
+      baseUrl: left.baseUrl,
+      auth: left.auth,
+      headers: left.headers,
+      timeoutMs: left.timeoutMs,
+      deviceEndpoints: normalizeDeviceEndpoints(left.deviceEndpoints)
+    },
+    {
+      baseUrl: right.baseUrl,
+      auth: right.auth,
+      headers: right.headers,
+      timeoutMs: right.timeoutMs,
+      deviceEndpoints: normalizeDeviceEndpoints(right.deviceEndpoints)
+    }
+  );
+}
+
+function normalizeDeviceEndpoints(
+  endpoints: DataConnection["deviceEndpoints"]
+): Record<string, unknown> {
+  if (!endpoints) {
+    return {};
+  }
+  const normalized: Record<string, unknown> = {};
+  if (endpoints.deviceList !== undefined) {
+    normalized.deviceList = endpoints.deviceList;
+  }
+  if (endpoints.deviceRealtime !== undefined) {
+    normalized.deviceRealtime = endpoints.deviceRealtime;
+  }
+  return normalized;
 }
 
 function structuresEqual(left: unknown, right: unknown): boolean {
@@ -172,7 +211,7 @@ function cloneJson<T>(value: T): T {
   return JSON.parse(JSON.stringify(value)) as T;
 }
 
-function assertSafeId(id: string, kind: "connection" | "query" | "binding"): void {
+function assertSafeId(id: string, kind: "connection" | "binding"): void {
   if (!id || id === "__proto__" || id === "constructor" || id === "prototype") {
     throw new Error(`Clipboard ${kind} id is invalid.`);
   }

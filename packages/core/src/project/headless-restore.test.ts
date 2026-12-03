@@ -1,14 +1,14 @@
 import { describe, expect, it, vi } from "vitest";
 import {
   buildDataSourcesWorkspaceModel,
-  buildSaveDataObjectBindingCommand,
-  buildSaveDataQueryCommand,
+  buildSaveNodeDeviceBindingCommand,
   createEditor,
+  getNodeDeviceBinding,
   type DataRequestExecutor
 } from "../index";
 
-describe("headless host restore", () => {
-  it("restores a data configuration in a new host without a DOM or WebGL", async () => {
+describe("headless host restore (v11)", () => {
+  it("restores a v11 data configuration in a new host without a DOM or WebGL and reads bound node realtime data", async () => {
     const source = createEditor();
     seedConfiguration(source);
     const packageBytes = source.exportProject().packageBytes as Uint8Array;
@@ -22,25 +22,40 @@ describe("headless host restore", () => {
     expect(result.ok).toBe(true);
     expect(host.getRuntime()).toBeNull();
     expect(host.getSnapshot().dataSources.connections["connection-a"]).toMatchObject({ name: "Plant API" });
+    expect(getNodeDeviceBinding(host.getSnapshot(), "object-a")).toEqual({
+      nodeId: "object-a",
+      connectionId: "connection-a",
+      deviceId: "pump-01"
+    });
     expect(buildDataSourcesWorkspaceModel(host.getSnapshot(), {
       credentials: host.getDataCredentials()
     })).toMatchObject({
       totalCount: 1,
-      missingCredentialCount: 0
+      missingCredentialCount: 0,
+      referencedCount: 1
     });
 
     const executor = vi.fn<DataRequestExecutor>(async () => ({
       status: 200,
       contentType: "application/json",
-      body: JSON.stringify({ items: [{ deviceCode: "pump-01", name: "Pump 1", tempRaw: 426 }] })
+      body: JSON.stringify([{
+        deviceId: "pump-01",
+        runningStatus: 1,
+        runningStatusEnum: [{ value: 1, desc: "Running" }],
+        data: [{ key: "temperature", desc: "Temperature", valueType: "number", value: 42.6, unit: "°C" }]
+      }])
     }));
     host.getDataService().setHostCapabilities({ executor });
-    await host.getDataService().startPreview();
+    await host.getDataService().refreshDeviceRealtime("connection-a");
 
     expect(executor).toHaveBeenCalledTimes(1);
-    expect(host.getDataService().getObjectDataState().objects["object-a"]).toMatchObject({
+    expect(host.getDataService().getNodeDeviceRealtime("object-a")).toMatchObject({
+      nodeId: "object-a",
+      connectionId: "connection-a",
+      deviceId: "pump-01",
       status: "ready",
-      entityId: "pump-01"
+      runningStatus: 1,
+      data: [expect.objectContaining({ key: "temperature", value: 42.6 })]
     });
     host.dispose();
   });
@@ -55,53 +70,24 @@ function seedConfiguration(editor: ReturnType<typeof createEditor>): void {
       baseUrl: "https://api.example.test/v1",
       auth: { kind: "bearer", credentialRef: "plant-token" },
       headers: {},
-      timeoutMs: 10_000
+      timeoutMs: 10_000,
+      deviceEndpoints: {
+        deviceList: { method: "GET", readOnly: true, path: "/devices", parameters: [] },
+        deviceRealtime: { method: "GET", readOnly: true, path: "/devices/realtime", parameters: [] }
+      }
     }
   });
   if (!connection.ok) throw new Error(connection.error);
-  const query = buildSaveDataQueryCommand(editor.getSnapshot(), {
-    id: "query-a",
-    connectionId: "connection-a",
-    name: "Pump status",
-    path: "/pumps",
-    parameters: [],
-    mapping: {
-      mode: "array",
-      root: [{ kind: "key", key: "items" }],
-      identity: { kind: "path", path: [{ kind: "key", key: "deviceCode" }], valueType: "string" },
-      displayName: null,
-      properties: [{
-        key: "temperature",
-        label: "Temperature",
-        type: "number",
-        nullable: false,
-        unit: "°C",
-        source: [{ kind: "key", key: "tempRaw" }],
-        transform: { kind: "scale", factor: 0.1, offset: 0 },
-        range: null,
-        allowed: null
-      }],
-      observedAt: null,
-      sourceQuality: null
-    },
-    updatePolicy: { refreshIntervalMs: 5_000, maxAgeMs: 15_000 }
-  });
-  if (!query.ok) throw new Error(query.problems.map((problem) => problem.message).join("\n"));
-  const savedQuery = editor.dispatch(query.command);
-  if (!savedQuery.ok) throw new Error(savedQuery.error);
   const imported = editor.dispatch({
     type: "import-glb",
     objectId: "object-a",
     asset: { id: "asset-a", source: new Uint8Array([1, 2, 3]) }
   });
   if (!imported.ok) throw new Error(imported.error);
-  const binding = buildSaveDataObjectBindingCommand(editor.getSnapshot(), {
-    objectNodeId: "object-a",
-    queryId: "query-a",
-    parameterOverrides: {},
-    deviceId: "pump-01",
-    enabled: true,
-    details: [{ key: "temperature", precision: 1 }]
+  const binding = buildSaveNodeDeviceBindingCommand(editor.getSnapshot(), {
+    nodeId: "object-a",
+    connectionId: "connection-a",
+    deviceId: "pump-01"
   });
   if (!binding.ok) throw new Error(binding.problems.map((problem) => problem.message).join("\n"));
   const savedBinding = editor.dispatch(binding.command);

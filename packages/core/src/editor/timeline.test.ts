@@ -625,24 +625,20 @@ describe("scene timelines and property keyframes", () => {
     await runtime.project();
     const doorObj = runtime.getNodeTarget("door")!;
 
-    // Apply live data mapping (rotation=45deg) and live data color (#ff0000).
+    // Apply live data mapping (rotation=45deg).
     runtime.setDataMotionMappings?.([{
       nodeId: "door",
       property: "rotation",
       axis: "y",
       value: 45
     }]);
-    runtime.setDataColors?.([{
-      objectNodeId: "door",
-      color: "#ff0000"
-    }]);
 
-    // Scrub timeline to t=1: rotation stays at 45deg (data mapping wins), color stays at #ff0000 (data color wins),
-    // while position (2) and opacity (0.65) are driven by the timeline!
+    // Scrub timeline to t=1: rotation stays at 45deg (data mapping wins),
+    // while position (2), color, and opacity (0.65) are driven by the timeline!
     expect(runtime.seekTimelinePreview?.("tl-ctrl", 1)).toBe(true);
     expect(doorObj.rotation.y).toBeCloseTo(Math.PI / 4, 5);
     expect(doorObj.position.x).toBeCloseTo(2, 5);
-    expect((doorMesh.material as MeshStandardMaterial).color.getHexString()).toBe("ff0000");
+    expect((doorMesh.material as MeshStandardMaterial).color.getHexString()).toBe("00bcbc");
     expect((doorMesh.material as MeshStandardMaterial).opacity).toBeCloseTo(0.65, 5);
 
     runtime.stopTimelinePreview?.();
@@ -2764,17 +2760,12 @@ describe("timeline action sequencing", () => {
     expect((dualMesh.material as MeshStandardMaterial[])[1]!.map!.offset.x).toBeCloseTo(0.75, 3);
     runtime.setPresentationMode?.(false);
 
-    // 4. Standalone stop freezes timeline texture in place; cross-timeline & post-end setDataColors preserve phase!
+    // 4. Standalone stop freezes timeline texture in place; cross-timeline handoff preserves phase!
     runtime.setPresentationMode?.(true);
     expect(runtime.triggerPresentationTimeline?.("tl-hot-only")).toBe(true);
     flushFrame(0);
     flushFrame(1400); // t=1.4s (post-end of 1s timeline!) -> phase 0.7 -> offset 0.3
     expect((dualMesh.material as MeshStandardMaterial[])[1]!.map!.offset.x).toBeCloseTo(0.3, 3);
-
-    // setDataColors mid post-end playback must NOT snap phase back to t=1.0s!
-    runtime.setDataColors?.([{ objectNodeId: "pipe", color: "#ef4444" }]);
-    expect((dualMesh.material as MeshStandardMaterial[])[1]!.map!.offset.x).toBeCloseTo(0.3, 3);
-    runtime.setDataColors?.([]);
 
     // Triggering tl-hot-handoff continues smoothly from live phase 0.7 (not snapping to 0)!
     expect(runtime.triggerPresentationTimeline?.("tl-hot-handoff")).toBe(true);

@@ -3,18 +3,19 @@ import { Object3D } from "three";
 import { createLightDefinition } from "../lights/defaults";
 import { createEmptySnapshot, createLightNode, createTransform } from "./defaults";
 import { migrateSerializedSnapshot } from "./migrations";
-import type { SceneSnapshot, V5SceneSnapshot, V4SceneSnapshot, V7SceneSnapshot, V8SceneSnapshot } from "./types";
+import type { SceneSnapshot, V5SceneSnapshot, V4SceneSnapshot, V7SceneSnapshot, V8SceneSnapshot, V9SceneSnapshot, V10SceneSnapshot } from "./types";
 import { isJsonCompatible, validateSceneSnapshot } from "./validation";
 
 describe("scene snapshot contract", () => {
   it("creates a versioned JSON-compatible empty snapshot", () => {
     const snapshot = createEmptySnapshot("scene-a");
 
-    expect(snapshot.version).toBe(10);
+    expect(snapshot.version).toBe(11);
     expect(snapshot.scene.id).toBe("scene-a");
     expect(snapshot.nodes).toEqual({});
     expect(snapshot.rootNodeIds).toEqual([]);
-    expect(snapshot.dataSources).toEqual({ connections: {}, queries: {}, bindings: {} });
+    expect(snapshot.dataSources).toEqual({ connections: {}, bindings: {} });
+    expect("queries" in snapshot.dataSources).toBe(false);
     expect(snapshot.materials).toEqual({ definitions: {}, assignments: {} });
     expect(snapshot.environment.lighting.source).toEqual({ kind: "none" });
     expect(snapshot.environment.background.source).toEqual({ kind: "none" });
@@ -235,10 +236,10 @@ describe("scene snapshot contract", () => {
       version: 5
     } satisfies V5SceneSnapshot);
 
-    expect(migrated.version).toBe(10);
+    expect(migrated.version).toBe(11);
     expect(migrated.cameras).toEqual({});
     expect(migrated.presentation).toEqual({ defaultCameraId: null });
-    expect(migrated.dataSources).toEqual({ connections: {}, queries: {}, bindings: {} });
+    expect(migrated.dataSources).toEqual({ connections: {}, bindings: {} });
     expect(migrated.nodes["object-a"]).toEqual(v5.nodes["object-a"]);
     expect(migrated.objects["object-a"]).toEqual(v5.objects["object-a"]);
   });
@@ -255,10 +256,10 @@ describe("scene snapshot contract", () => {
 
     const migrated = migrateSerializedSnapshot(v4);
 
-    expect(migrated.version).toBe(10);
+    expect(migrated.version).toBe(11);
     expect(migrated.cameras).toEqual({});
     expect(migrated.presentation).toEqual({ defaultCameraId: null });
-    expect(migrated.dataSources).toEqual({ connections: {}, queries: {}, bindings: {} });
+    expect(migrated.dataSources).toEqual({ connections: {}, bindings: {} });
     expect(Object.values(migrated.nodes).some((node) => node.kind === "imported")).toBe(false);
     expect(migrated.nodes["object-a"]).toEqual(v4.nodes["object-a"]);
   });
@@ -313,8 +314,8 @@ describe("scene snapshot contract", () => {
 
     const migrated = migrateSerializedSnapshot(v7);
 
-    expect(migrated.version).toBe(10);
-    expect(migrated.dataSources).toEqual({ connections: {}, queries: {}, bindings: {} });
+    expect(migrated.version).toBe(11);
+    expect(migrated.dataSources).toEqual({ connections: {}, bindings: {} });
     expect("shadow" in migrated.lights.ambient).toBe(false);
     expect(migrated.lights.directional).toMatchObject({
       kind: "directional",
@@ -349,10 +350,250 @@ describe("scene snapshot contract", () => {
       version: 8
     } satisfies V8SceneSnapshot);
 
-    expect(migrated.version).toBe(10);
-    expect(migrated.dataSources).toEqual({ connections: {}, queries: {}, bindings: {} });
+    expect(migrated.version).toBe(11);
+    expect(migrated.dataSources).toEqual({ connections: {}, bindings: {} });
     expect(migrated.nodes["object-a"]).toEqual(v8.nodes["object-a"]);
     expect(migrated.selection).toEqual(v8.selection);
+  });
+
+  it("migrates v9 snapshots by preserving connections and endpoints while discarding legacy queries, bindings, motions, and timelines", () => {
+    const base = createValidImportedSnapshot();
+    const connection = createStandardConnection("connection-a");
+    const v9 = {
+      ...base,
+      version: 9 as const,
+      nodes: {
+        ...base.nodes,
+        "object-a": {
+          ...base.nodes["object-a"],
+          motion: { kind: "spin", axis: "y", speed: 1 }
+        }
+      },
+      timelines: [{ id: "legacy-tl", name: "Old", durationSeconds: 2, tracks: [] }],
+      dataSources: {
+        connections: { "connection-a": connection },
+        queries: { "query-a": { id: "query-a", connectionId: "connection-a", name: "Legacy" } },
+        bindings: { "object-a": { objectNodeId: "object-a", queryId: "query-a", deviceId: "dev-1", enabled: true } }
+      }
+    } as unknown as V9SceneSnapshot;
+
+    const migrated = migrateSerializedSnapshot(v9);
+
+    expect(migrated.version).toBe(11);
+    expect(migrated.dataSources).toEqual({
+      connections: { "connection-a": connection },
+      bindings: {}
+    });
+    expect("queries" in migrated.dataSources).toBe(false);
+    expect("motion" in migrated.nodes["object-a"]).toBe(false);
+    expect(migrated.timelines).toBeUndefined();
+    expect(migrated.objects["object-a"]).toEqual(base.objects["object-a"]);
+  });
+
+  it("migrates v10 snapshots by preserving connections, endpoints, motions, data display cards, and timelines while clearing legacy queries and bindings", () => {
+    const base = createValidImportedSnapshot();
+    const connection = createStandardConnection("connection-a");
+    const light = createLightDefinition("point", { id: "light-a", name: "Spot" });
+    const camera = {
+      id: "cam-a",
+      name: "Front",
+      projection: { kind: "perspective" as const, fov: 50 },
+      position: [1, 2, 3] as [number, number, number],
+      target: [0, 0, 0] as [number, number, number],
+      near: 0.1,
+      far: 100
+    };
+    const motion = {
+      id: "motion-a",
+      kind: "fixed-rotation" as const,
+      axis: "y" as const,
+      degrees: 90,
+      durationSeconds: 1,
+      easing: "linear" as const
+    };
+    const timelines = [{
+      id: "tl-1",
+      name: "Sequence",
+      durationSeconds: 3,
+      tracks: [],
+      actions: [{
+        id: "act-1",
+        kind: "node-motion" as const,
+        nodeId: "object-a",
+        motionId: "motion-a",
+        startTimeSeconds: 0
+      }]
+    }];
+    const v10 = {
+      ...base,
+      version: 10 as const,
+      lights: { "light-a": light },
+      cameras: { "cam-a": camera },
+      nodes: {
+        ...base.nodes,
+        "object-a": { ...base.nodes["object-a"], motions: [motion] },
+        "light-a": createLightNode(light),
+        "cam-a": {
+          id: "cam-a",
+          kind: "camera" as const,
+          name: "Front",
+          cameraId: "cam-a",
+          parentId: null,
+          children: [],
+          transform: createTransform({ position: [1, 2, 3] })
+        },
+        "card-a": {
+          id: "card-a",
+          kind: "data-display" as const,
+          name: "Temp Card",
+          parentId: null,
+          children: [],
+          transform: createTransform({ position: [0, 2, 0] }),
+          source: { connectionId: "connection-a", deviceId: "pump-01", fieldKey: "temperature" },
+          style: {
+            width: 120,
+            height: 48,
+            backgroundColor: "#111827",
+            borderColor: "#334155",
+            fontSize: 16,
+            textColor: "#f8fafc"
+          }
+        }
+      },
+      rootNodeIds: [...base.rootNodeIds, "light-a", "cam-a", "card-a"],
+      timelines,
+      dataSources: {
+        connections: { "connection-a": connection },
+        queries: { "query-a": { id: "query-a", connectionId: "connection-a", name: "Old Query" } },
+        bindings: {
+          "object-a": {
+            objectNodeId: "object-a",
+            queryId: "query-a",
+            deviceId: "pump-01",
+            enabled: true,
+            parameterOverrides: {},
+            details: [{ key: "temp", label: null, precision: 1 }],
+            color: null
+          }
+        }
+      }
+    } as unknown as V10SceneSnapshot;
+
+    const migrated = migrateSerializedSnapshot(v10);
+
+    expect(migrated.version).toBe(11);
+    expect(migrated.dataSources).toEqual({
+      connections: { "connection-a": connection },
+      bindings: {}
+    });
+    expect("queries" in migrated.dataSources).toBe(false);
+    expect(migrated.nodes["object-a"]).toMatchObject({ motions: [motion] });
+    expect(migrated.nodes["card-a"]).toMatchObject({
+      kind: "data-display",
+      source: { connectionId: "connection-a", deviceId: "pump-01", fieldKey: "temperature" }
+    });
+    expect(migrated.lights["light-a"]).toEqual(light);
+    expect(migrated.cameras["cam-a"]).toEqual(camera);
+    expect(migrated.timelines).toEqual(timelines);
+  });
+
+  it("validates v11 pure node device bindings on object and imported nodes and rejects extra fields or non-model targets", () => {
+    const base = createValidImportedSnapshot();
+    const connection = createStandardConnection("connection-a");
+    const valid: SceneSnapshot = {
+      ...base,
+      dataSources: {
+        connections: { "connection-a": connection },
+        bindings: {
+          "object-a": { nodeId: "object-a", connectionId: "connection-a", deviceId: "pump-01" },
+          "imported-root": { nodeId: "imported-root", connectionId: "connection-a", deviceId: "pump-01" }
+        }
+      }
+    };
+    expect(validateSceneSnapshot(valid)).toEqual({ ok: true, errors: [], danglingDataReferences: [] });
+
+    // Rejects extra/runtime/metadata fields on a binding (ADR-0004).
+    const withExtraField = {
+      ...valid,
+      dataSources: {
+        ...valid.dataSources,
+        bindings: {
+          "object-a": {
+            nodeId: "object-a",
+            connectionId: "connection-a",
+            deviceId: "pump-01",
+            deviceName: "Pump 1"
+          }
+        }
+      }
+    };
+    expect(validateSceneSnapshot(withExtraField).ok).toBe(false);
+    expect(validateSceneSnapshot(withExtraField).danglingDataReferences).toEqual([]);
+
+    // Rejects legacy queries key in v11.
+    const withLegacyQueries = {
+      ...valid,
+      dataSources: {
+        ...valid.dataSources,
+        queries: {}
+      }
+    };
+    expect(validateSceneSnapshot(withLegacyQueries).ok).toBe(false);
+
+    // Flags missing connection and incomplete endpoints as dangling references.
+    const missingConn = validateSceneSnapshot({
+      ...valid,
+      dataSources: {
+        connections: {},
+        bindings: {
+          "object-a": { nodeId: "object-a", connectionId: "connection-missing", deviceId: "pump-01" }
+        }
+      }
+    });
+    expect(missingConn.ok).toBe(false);
+    expect(missingConn.danglingDataReferences).toMatchObject([{ code: "connection-missing" }]);
+
+    const incompleteEndpoints = validateSceneSnapshot({
+      ...valid,
+      dataSources: {
+        connections: {
+          "connection-a": {
+            ...connection,
+            deviceEndpoints: { deviceList: connection.deviceEndpoints!.deviceList }
+          }
+        },
+        bindings: {
+          "object-a": { nodeId: "object-a", connectionId: "connection-a", deviceId: "pump-01" }
+        }
+      }
+    });
+    expect(incompleteEndpoints.ok).toBe(false);
+    expect(incompleteEndpoints.danglingDataReferences).toMatchObject([{ code: "connection-endpoints-incomplete" }]);
+
+    // Rejects binding targeting a group node.
+    const groupTarget = validateSceneSnapshot({
+      ...valid,
+      nodes: {
+        ...valid.nodes,
+        "group-a": {
+          id: "group-a",
+          kind: "group",
+          name: "Group A",
+          parentId: null,
+          children: [],
+          transform: createTransform()
+        }
+      },
+      rootNodeIds: [...valid.rootNodeIds, "group-a"],
+      dataSources: {
+        connections: { "connection-a": connection },
+        bindings: {
+          "group-a": { nodeId: "group-a", connectionId: "connection-a", deviceId: "pump-01" }
+        }
+      }
+    });
+    expect(groupTarget.ok).toBe(false);
+    expect(groupTarget.danglingDataReferences).toMatchObject([{ code: "target-not-model" }]);
   });
 
   it("accepts valid imported GLB target nodes owned by a GLB object", () => {
@@ -524,6 +765,21 @@ function createValidObjectSnapshot(): SceneSnapshot {
       }
     },
     rootObjectIds: ["object-a", "object-b"]
+  };
+}
+
+function createStandardConnection(id: string) {
+  return {
+    id,
+    name: "Plant API",
+    baseUrl: "https://api.example.test/v1",
+    auth: { kind: "none" as const },
+    headers: {},
+    timeoutMs: 10_000,
+    deviceEndpoints: {
+      deviceList: { method: "GET" as const, readOnly: true, path: "/devices", parameters: [] },
+      deviceRealtime: { method: "GET" as const, readOnly: true, path: "/devices/realtime", parameters: [] }
+    }
   };
 }
 

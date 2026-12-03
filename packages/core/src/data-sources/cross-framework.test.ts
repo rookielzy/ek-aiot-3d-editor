@@ -1,17 +1,18 @@
 import { describe, expect, it } from "vitest";
 import {
-  buildDataObjectDetailModel,
-  buildSaveDataObjectBindingCommand,
-  buildSaveDataQueryCommand,
+  attachGlbImportManifestMetadata,
+  buildSaveNodeDeviceBindingCommand,
   createEditor,
   createEmptySnapshot,
-  type DataObjectDetailModel,
-  type DataQueryDefinition,
+  createGlbImportManifest,
+  getNodeDeviceBinding,
+  type DataNodeDeviceRealtimeState,
   type DataRequestDescriptor,
   type DataRequestExecutor,
   type DataResponseDescriptor,
   type Editor,
-  type SceneDataSources
+  type SceneDataSources,
+  type SceneImportedGlbNode
 } from "../index";
 import { decodeArchiveJson, defaultArchiveAdapter } from "../project/archive-adapter";
 import { PROJECT_SCENE_PATH } from "../project/package-types";
@@ -20,23 +21,20 @@ import { PROJECT_SCENE_PATH } from "../project/package-types";
  * Cross-framework delivery contract.
  *
  * No framework appears in this file on purpose. React, Vue, and vanilla hosts
- * are all clients of the same durable `dataSources` domain, the same host
- * executor seam, and the same runtime state. A project configured in one host
- * must restore in the next one with identical ids, identity, and values, and a
- * restored project must stay offline until a host explicitly connects.
- *
- * The wire format is identical across hosts, so this file is the shipped
- * cross-framework proof. The browser suite repeats the same three-hop journey
- * through the real Workbench UI against a real same-origin HTTP fixture.
+ * are all clients of the same durable v11 `dataSources` domain, the same host
+ * executor seam, and the same unified `deviceRealtime` service. A project
+ * configured in one host must restore in the next one with identical IDs,
+ * device bindings, and live records, and a restored project must stay offline
+ * until a host explicitly subscribes or refreshes.
  */
 const CONNECTION_ID = "plant-api";
-const QUERY_ID = "pump-status";
 const OBJECT_ID = "plant-pump";
 const DEVICE_ID = "plant-pump";
+const CHILD_DEVICE_ID = "plant-impeller";
 const SECRET = "plant-secret";
 
 describe("cross-framework data source delivery", () => {
-  it("carries a React-authored project into a Vue host and a vanilla host with the same ids and identity", async () => {
+  it("carries a React-authored v11 project into a Vue host and a vanilla host with identical bindings and realtime reads", async () => {
     const reactHost = createConnectedHost();
     const authored = await authorDataProject(reactHost);
     const projectBytes = reactHost.editor.exportProject().packageBytes;
@@ -49,39 +47,49 @@ describe("cross-framework data source delivery", () => {
     expect(vueImport.ok).toBe(true);
     expect(vueImport.outcome).toEqual({ kind: "reconnect", missingCredentialCount: 1 });
     expect(vueHost.getSnapshot().dataSources).toEqual(authored.dataSources);
-    expect(previewEnabled(vueHost)).toBe(false);
+    expect(getNodeDeviceBinding(vueHost.getSnapshot(), OBJECT_ID)).toEqual({
+      nodeId: OBJECT_ID,
+      connectionId: CONNECTION_ID,
+      deviceId: DEVICE_ID
+    });
+    expect(getNodeDeviceBinding(vueHost.getSnapshot(), authored.childId)).toEqual({
+      nodeId: authored.childId,
+      connectionId: CONNECTION_ID,
+      deviceId: CHILD_DEVICE_ID
+    });
     expect(reactHost.urls).toHaveLength(1);
 
-    // Vue has no executor yet: configuration stays editable and the missing
-    // host capability is a locatable runtime problem, not a broken snapshot.
-    await vueHost.getDataService().startPreview();
-    const offline = objectState(vueHost);
+    // Vue has no executor yet: configuration stays editable and subscribing surfaces
+    // the missing host capability as a runtime problem, not a broken snapshot.
+    const unsubVueOffline = vueHost.getDataService().subscribeNodeDeviceRealtime(OBJECT_ID, () => {});
+    const offline = vueHost.getDataService().getNodeDeviceRealtime(OBJECT_ID);
     expect(offline.status).toBe("error");
-    expect(problemsOf(offline)).toContain("executor-unavailable");
+    expect(offline.problems.map((problem) => problem.code)).toContain("executor-unavailable");
     expect(reactHost.urls).toHaveLength(1);
-    vueHost.getDataService().stopPreview();
-    expect(previewEnabled(vueHost)).toBe(false);
 
-    // Supplying the host capability repairs the same configuration in place.
+    // Supplying host capabilities repairs the live channel in place.
     const vueUrls: string[] = [];
     vueHost.getDataService().setHostCapabilities({
       executor: credentialCheckingExecutor(vueUrls),
       credentials: CREDENTIALS
     });
-    await vueHost.getDataService().startPreview();
-    await waitForReady(vueHost);
+    await waitForNodeReady(vueHost, OBJECT_ID);
     expect(vueUrls).toEqual([authored.url]);
-    expectDetail(vueHost, authored);
+    expectNodeReadings(vueHost, authored);
     expect(vueHost.getSnapshot().dataSources).toEqual(authored.dataSources);
+    unsubVueOffline();
+
     // The descriptor each host builds is the same request, not a reimplementation.
     expect(reactHost.requests).toHaveLength(1);
     expect(reactHost.requests[0]).toMatchObject({
       method: "GET",
+      readOnly: true,
       credentialRef: "plant-token",
       auth: { kind: "bearer", credentialRef: "plant-token" }
     });
 
-    // The same v9 JSON snapshot is all a vanilla (no DOM, no framework) host needs.
+    // The same v11 JSON snapshot is all a vanilla (no DOM, no framework) host needs,
+    // and remains completely offline until a consumer explicitly subscribes.
     const vanillaUrls: string[] = [];
     const vanilla = createEditor({
       snapshot: vueHost.serialize(),
@@ -89,14 +97,16 @@ describe("cross-framework data source delivery", () => {
       credentials: CREDENTIALS
     });
     expect(vanilla.getSnapshot()).toEqual(vueHost.getSnapshot());
-    expect(previewEnabled(vanilla)).toBe(false);
     expect(vanillaUrls).toEqual([]);
 
-    await vanilla.getDataService().startPreview();
-    await waitForReady(vanilla);
+    const unsubVanilla = vanilla.getDataService().subscribeNodeDeviceRealtime(OBJECT_ID, () => {});
+    const unsubVanillaChild = vanilla.getDataService().subscribeNodeDeviceRealtime(authored.childId, () => {});
+    await waitForNodeReady(vanilla, OBJECT_ID);
     expect(vanillaUrls).toEqual([authored.url]);
-    expectDetail(vanilla, authored);
+    expectNodeReadings(vanilla, authored);
     expect(vanilla.getSnapshot().dataSources).toEqual(authored.dataSources);
+    unsubVanilla();
+    unsubVanillaChild();
 
     reactHost.editor.dispose();
     vueHost.dispose();
@@ -109,7 +119,6 @@ describe("cross-framework data source delivery", () => {
       const source = createConnectedHost();
       await authorDataProject(source);
       const bytes = copyBytes(source.editor.exportProject().packageBytes as Uint8Array);
-      // Exercise both arrival paths: project package bytes and the JSON snapshot.
       const arrivingSnapshot = origin === "vanilla" ? source.editor.serialize() : undefined;
       source.editor.dispose();
 
@@ -130,10 +139,10 @@ describe("cross-framework data source delivery", () => {
       const urls: string[] = [];
       receiving.getDataService().setHostCapabilities({ executor: credentialCheckingExecutor(urls), credentials: [] });
 
-      await receiving.getDataService().startPreview();
-      const blocked = objectState(receiving);
+      const unsub = receiving.getDataService().subscribeNodeDeviceRealtime(OBJECT_ID, () => {});
+      const blocked = receiving.getDataService().getNodeDeviceRealtime(OBJECT_ID);
       expect(blocked.status).toBe("error");
-      expect(problemsOf(blocked)).toContain("credential-unavailable");
+      expect(blocked.problems.map((problem) => problem.code)).toContain("credential-unavailable");
       // A missing credential is a host capability gap, not a network call.
       expect(urls).toEqual([]);
 
@@ -142,66 +151,57 @@ describe("cross-framework data source delivery", () => {
         credentials: [{ ref: "plant-token", label: "Plant token", available: true }],
         authRevision: receiving.getDataService().getAuthRevision() + 1
       });
-      await receiving.getDataService().refreshPreview();
-      await waitForReady(receiving);
+      await waitForNodeReady(receiving, OBJECT_ID);
       expect(urls).toHaveLength(1);
-      expect(fieldValue(detailsOf(receiving), "temperature")).toBe("41.50");
+      expect(fieldValue(receiving.getDataService().getNodeDeviceRealtime(OBJECT_ID), "temperature")).toBe(41.5);
 
       const serialized = JSON.stringify(receiving.serialize());
       expect(serialized).not.toContain(SECRET);
       expect(serialized).not.toContain("fixture-request-");
+      unsub();
       receiving.dispose();
     }
   );
 
-  it("keeps hosts without connections at zero requests on every entry point", async () => {
+  it("keeps hosts without connections at zero requests on every entry point", () => {
     const requestedUrls: string[] = [];
     const countingExecutor: DataRequestExecutor = async (request) => {
       requestedUrls.push(request.url);
       return okResponse();
     };
     const emptySnapshotEditor = createEditor({ snapshot: createEmptySnapshot("empty-restored") });
-    const legacySnapshot = emptySnapshotEditor.serialize();
+    const serializedEmpty = emptySnapshotEditor.serialize();
     emptySnapshotEditor.dispose();
-    const editors = ["fresh", "empty", "legacy"].map((label) => createEditor({
+    const editors = ["fresh", "empty", "restored"].map((label) => createEditor({
       executor: countingExecutor,
       ...(label === "empty" ? { snapshot: createEmptySnapshot("empty-host") } : {}),
-      ...(label === "legacy" ? { snapshot: legacySnapshot } : {})
+      ...(label === "restored" ? { snapshot: serializedEmpty } : {})
     }));
     for (const editor of editors) {
-      expect(editor.getSnapshot().dataSources).toEqual({ connections: {}, queries: {}, bindings: {} });
-      // Explicitly asking an empty host to preview must not create work: no
-      // contexts, no object state, and no executor call.
-      expect(previewEnabled(editor)).toBe(false);
-      await editor.getDataService().startPreview();
-      await editor.getDataService().refreshPreview();
-      expect(editor.getDataService().getObjectDataState()).toMatchObject({
-        preview: { contextCount: 0 },
-        objects: {},
-        contexts: {}
-      });
-      editor.getDataService().stopPreview();
-      expect(previewEnabled(editor)).toBe(false);
+      expect(editor.getSnapshot().dataSources).toEqual({ connections: {}, bindings: {} });
+      expect(editor.getDataService().getNodeDeviceRealtime("missing-node").status).toBe("unbound");
+      const unsub = editor.getDataService().subscribeNodeDeviceRealtime("missing-node", () => {});
+      unsub();
       editor.dispose();
     }
-    // The default editor (no host executor at all) is equally inert.
     const bare = createEditor();
     expect(bare.getDataService().getState().executorAvailable).toBe(false);
-    await bare.getDataService().startPreview();
-    expect(bare.getDataService().getObjectDataState().preview.contextCount).toBe(0);
+    expect(bare.getDataService().getNodeDeviceRealtime("missing-node").status).toBe("unbound");
     bare.dispose();
     expect(requestedUrls).toEqual([]);
   });
 
-  it("keeps runtime samples, preview state, trials, and secrets out of snapshot, project, and clipboard", async () => {
+  it("keeps runtime realtime records and secrets out of snapshot, project package, and clipboard", async () => {
     const host = createConnectedHost();
     const authored = await authorDataProject(host);
-    // authorDataProject already ran one preview; the durable domain must be
-    // byte-identical to the authored configuration afterwards.
+    // Live subscription stays active briefly while checking runtime vs durable boundary.
+    const unsub = host.editor.getDataService().subscribeNodeDeviceRealtime(OBJECT_ID, () => {});
+    await waitForNodeReady(host.editor, OBJECT_ID);
+
     expect(host.editor.getSnapshot().dataSources).toEqual(authored.dataSources);
 
     const durable = JSON.stringify(host.editor.serialize());
-    for (const forbidden of [SECRET, "fixture-request-"]) {
+    for (const forbidden of [SECRET, "fixture-request-", "41.5", "observedAt"]) {
       expect(durable).not.toContain(forbidden);
     }
 
@@ -216,13 +216,11 @@ describe("cross-framework data source delivery", () => {
       expect(packageText).not.toContain(forbidden);
     }
 
-    // The runtime state genuinely holds the received sample and raw fields
-    // while the durable domain above does not.
-    const runtime = host.editor.getDataService().getObjectDataState();
-    expect(runtime.preview.enabled).toBe(true);
-    expect(runtime.objects[OBJECT_ID]?.status).toBe("ready");
-    expect(JSON.stringify(runtime)).toContain("\"receivedAt\"");
-    expect(JSON.stringify(runtime.objects[OBJECT_ID])).toContain("\"value\":41.5");
+    // The runtime state genuinely holds the received sample while the durable domain does not.
+    const runtime = host.editor.getDataService().getNodeDeviceRealtime(OBJECT_ID);
+    expect(runtime.status).toBe("ready");
+    expect(runtime.receivedAt).not.toBeNull();
+    expect(fieldValue(runtime, "temperature")).toBe(41.5);
 
     host.editor.dispatch({ type: "select-node", nodeId: OBJECT_ID });
     const clipboardPayload = host.editor.operations.copy();
@@ -231,11 +229,15 @@ describe("cross-framework data source delivery", () => {
       kind: "bearer",
       credentialRef: "plant-token"
     });
+    expect(Object.keys(clipboardPayload?.dataSources?.bindings ?? {}).sort()).toEqual(
+      [authored.childId, OBJECT_ID].sort()
+    );
     const clipboardText = JSON.stringify(clipboardPayload);
-    for (const forbidden of [SECRET, "fixture-request-"]) {
+    for (const forbidden of [SECRET, "fixture-request-", "41.5"]) {
       expect(clipboardText).not.toContain(forbidden);
     }
     expect(host.editor.getSnapshot().dataSources).toEqual(authored.dataSources);
+    unsub();
     host.editor.dispose();
   });
 });
@@ -260,10 +262,10 @@ function createConnectedHost(): ConnectedHost {
 
 async function authorDataProject(host: ConnectedHost): Promise<{
   dataSources: SceneDataSources;
+  childId: string;
   url: string;
-  deviceId: string;
-  value: string;
-  running: string;
+  temperature: number;
+  rpm: number;
 }> {
   const editor = host.editor;
   const connection = editor.dispatch({
@@ -274,91 +276,69 @@ async function authorDataProject(host: ConnectedHost): Promise<{
       baseUrl: "https://plant.example.test/__fixtures__/http-data-source",
       auth: { kind: "bearer", credentialRef: "plant-token" },
       headers: { "X-Fixture-Probe": "cross-framework" },
-      timeoutMs: 10_000
+      timeoutMs: 10_000,
+      deviceEndpoints: {
+        deviceList: { method: "GET", readOnly: true, path: "/devices", parameters: [] },
+        deviceRealtime: { method: "GET", readOnly: true, path: "/devices/realtime", parameters: [] }
+      }
     }
   });
   if (!connection.ok) throw new Error(connection.error);
+  const manifest = createGlbImportManifest({
+    gltf: {
+      parser: {
+        json: {
+          nodes: [{ name: "Impeller", mesh: 0 }],
+          meshes: [{ primitives: [{ attributes: { POSITION: 0 }, material: 0 }] }],
+          materials: [{ name: "Metal" }]
+        }
+      }
+    }
+  });
   const imported = editor.dispatch({
     type: "import-glb",
     objectId: OBJECT_ID,
     name: "Plant pump",
-    asset: { id: "plant-pump-model" }
+    asset: {
+      id: "plant-pump-model",
+      metadata: attachGlbImportManifestMetadata(undefined, manifest)
+    },
+    expandImportedTargets: true
   });
   if (!imported.ok) throw new Error(imported.error);
-  // Give the GLB a real payload so the exported project package is complete.
+  const childNode = Object.values(editor.getSnapshot().nodes).find((node): node is SceneImportedGlbNode =>
+    node.kind === "imported" && node.ownerObjectId === OBJECT_ID && node.importKey.includes("/node:nodes/")
+  );
+  if (!childNode) throw new Error("Expected imported child node.");
   editor.registerAsset({ id: "plant-pump-model", kind: "glb", label: "Plant pump.glb", source: new Uint8Array([103, 108, 84, 70]) });
-  const query = buildSaveDataQueryCommand(editor.getSnapshot(), {
-    id: QUERY_ID,
-    connectionId: CONNECTION_ID,
-    name: "Pump status",
-    path: "/devices",
-    parameters: [],
-    mapping: queryMapping(),
-    updatePolicy: { refreshIntervalMs: 60_000, maxAgeMs: 120_000 }
-  });
-  if (!query.ok) throw new Error(query.problems.map((problem) => problem.message).join("\n"));
-  if (!editor.dispatch(query.command).ok) throw new Error("Failed to save the query.");
-  const binding = buildSaveDataObjectBindingCommand(editor.getSnapshot(), {
-    objectNodeId: OBJECT_ID,
-    queryId: QUERY_ID,
-    deviceId: DEVICE_ID,
-    enabled: true,
-    details: [{ key: "temperature" }, { key: "running" }]
-  });
-  if (!binding.ok) throw new Error(binding.problems.map((problem) => problem.message).join("\n"));
-  if (!editor.dispatch(binding.command).ok) throw new Error("Failed to save the binding.");
 
-  await editor.getDataService().startPreview();
-  await waitForReady(editor);
-  const details = detailsOf(editor);
+  for (const [nodeId, deviceId] of [[OBJECT_ID, DEVICE_ID], [childNode.id, CHILD_DEVICE_ID]] as const) {
+    const built = buildSaveNodeDeviceBindingCommand(editor.getSnapshot(), {
+      nodeId,
+      connectionId: CONNECTION_ID,
+      deviceId
+    });
+    if (!built.ok) throw new Error(built.problems.map((problem) => problem.message).join("\n"));
+    if (!editor.dispatch(built.command).ok) throw new Error("Failed to save binding.");
+  }
+
+  const unsub = editor.getDataService().subscribeNodeDeviceRealtime(OBJECT_ID, () => {});
+  await waitForNodeReady(editor, OBJECT_ID);
+  const objectState = editor.getDataService().getNodeDeviceRealtime(OBJECT_ID);
+  const childState = editor.getDataService().getNodeDeviceRealtime(childNode.id);
+  unsub();
   return {
     dataSources: editor.getSnapshot().dataSources,
+    childId: childNode.id,
     url: host.urls[0]!,
-    deviceId: details.deviceId,
-    value: fieldValue(details, "temperature")!,
-    running: fieldValue(details, "running")!
-  };
-}
-
-function queryMapping(): DataQueryDefinition["mapping"] {
-  return {
-    mode: "array",
-    root: [{ kind: "key", key: "items" }],
-    identity: { kind: "path", path: [{ kind: "key", key: "deviceCode" }], valueType: "string" },
-    displayName: [{ kind: "key", key: "name" }],
-    properties: [
-      {
-        key: "temperature",
-        label: "Temperature",
-        type: "number",
-        nullable: false,
-        unit: "掳C",
-        source: [{ kind: "key", key: "tempRaw" }],
-        transform: { kind: "scale", factor: 0.1, offset: 0 },
-        range: null,
-        allowed: null
-      },
-      {
-        key: "running",
-        label: "Running",
-        type: "boolean",
-        nullable: false,
-        unit: null,
-        source: [{ kind: "key", key: "run" }],
-        transform: { kind: "map", entries: [{ from: 1, to: true }, { from: 0, to: false }] },
-        range: null,
-        allowed: null
-      }
-    ],
-    observedAt: null,
-    sourceQuality: null
+    temperature: fieldValue(objectState, "temperature") as number,
+    rpm: fieldValue(childState, "rpm") as number
   };
 }
 
 function credentialCheckingExecutor(urls: string[]): DataRequestExecutor {
   return async (request) => {
     urls.push(request.url);
-    // Every host (React, Vue, vanilla) resolves the reference the same way.
     const headers: Record<string, string> = { ...request.headers };
     if (request.auth.kind === "bearer" && request.credentialRef === "plant-token") {
       headers.Authorization = `Bearer ${SECRET}`;
@@ -370,74 +350,66 @@ function credentialCheckingExecutor(urls: string[]): DataRequestExecutor {
   };
 }
 
-/**
- * One shared response shape for every receiving host. The pump is deliberately
- * not the first row, so identity must come from the configured device id rather
- * than from row order or position.
- */
 function okResponse(requestCount = 1): DataResponseDescriptor {
   return {
     status: 200,
     contentType: "application/json",
-    body: JSON.stringify({
-      source: "cross-framework-fixture",
-      requestCount,
-      marker: `fixture-request-${requestCount}`,
-      items: [
-        { deviceCode: "valve-2", name: "Valve 2", tempRaw: 180, run: 0 },
-        { deviceCode: DEVICE_ID, name: "Plant pump", tempRaw: 415, run: 1 },
-        { deviceCode: "tank-1", name: "Tank 1", tempRaw: 205, run: 0 }
-      ]
-    })
+    body: JSON.stringify([
+      {
+        deviceId: "valve-2",
+        runningStatus: 0,
+        runningStatusEnum: [{ value: 0, desc: "Stopped" }, { value: 1, desc: "Running" }],
+        observedAt: "2026-04-01T08:00:00.000Z",
+        data: [{ key: "temperature", desc: "Temperature", valueType: "number", value: 18, unit: "°C" }]
+      },
+      {
+        deviceId: DEVICE_ID,
+        runningStatus: 1,
+        runningStatusEnum: [{ value: 0, desc: "Stopped" }, { value: 1, desc: "Running" }],
+        observedAt: "2026-04-01T08:00:00.000Z",
+        data: [
+          { key: "temperature", desc: "Temperature", valueType: "number", value: 41.5, unit: "°C" },
+          { key: "marker", desc: "Marker", valueType: "string", value: `fixture-request-${requestCount}` }
+        ]
+      },
+      {
+        deviceId: CHILD_DEVICE_ID,
+        runningStatus: 1,
+        runningStatusEnum: [{ value: 0, desc: "Stopped" }, { value: 1, desc: "Running" }],
+        observedAt: "2026-04-01T08:00:00.000Z",
+        data: [{ key: "rpm", desc: "Speed", valueType: "number", value: 1800, unit: "rpm" }]
+      }
+    ])
   };
 }
 
-function expectDetail(editor: Editor, expected: { deviceId: string; value: string; running: string }): void {
-  const details = detailsOf(editor);
-  expect(details.deviceId).toBe(expected.deviceId);
-  expect(details.queryName).toBe("Pump status");
-  expect(details.displayName).toBe("Plant pump");
-  expect(fieldValue(details, "temperature")).toBe(expected.value);
-  expect(fieldValue(details, "running")).toBe(expected.running);
+function expectNodeReadings(editor: Editor, expected: { childId: string; temperature: number; rpm: number }): void {
+  const objectState = editor.getDataService().getNodeDeviceRealtime(OBJECT_ID);
+  const childState = editor.getDataService().getNodeDeviceRealtime(expected.childId);
+  expect(objectState.status).toBe("ready");
+  expect(objectState.deviceId).toBe(DEVICE_ID);
+  expect(objectState.runningStatus).toBe(1);
+  expect(fieldValue(objectState, "temperature")).toBe(expected.temperature);
+  expect(childState.status).toBe("ready");
+  expect(childState.deviceId).toBe(CHILD_DEVICE_ID);
+  expect(fieldValue(childState, "rpm")).toBe(expected.rpm);
 }
 
-function detailsOf(editor: Editor): DataObjectDetailModel {
-  const state = editor.getDataService().getObjectDataState();
-  const details = buildDataObjectDetailModel(editor.getSnapshot(), OBJECT_ID, state.objects[OBJECT_ID]);
-  if (!details) throw new Error(`No data details for ${OBJECT_ID}.`);
-  return details;
+function fieldValue(state: DataNodeDeviceRealtimeState, key: string): string | number | boolean | null {
+  const field = state.data.find((candidate) => candidate.key === key);
+  if (!field) throw new Error(`Field ${key} is not part of realtime data for ${state.nodeId}.`);
+  return field.value;
 }
 
-function objectState(editor: Editor) {
-  const state = editor.getDataService().getObjectDataState();
-  const objectState = state.objects[OBJECT_ID];
-  if (!objectState) throw new Error(`No runtime state for ${OBJECT_ID}.`);
-  return objectState;
-}
-
-function problemsOf(state: ReturnType<typeof objectState>): string[] {
-  return state.problems.map((problem) => problem.code);
-}
-
-function previewEnabled(editor: Editor): boolean {
-  return editor.getDataService().getObjectDataState().preview.enabled;
-}
-
-function fieldValue(details: DataObjectDetailModel, key: string): string | null {
-  const field = details.fields.find((candidate) => candidate.key === key);
-  if (!field) throw new Error(`Field ${key} is not part of the detail model.`);
-  return field.displayValue;
-}
-
-async function waitForReady(editor: Editor): Promise<void> {
+async function waitForNodeReady(editor: Editor, nodeId: string): Promise<void> {
   const startedAt = Date.now();
   while (Date.now() - startedAt < 2_000) {
-    if (objectState(editor).status === "ready") {
+    if (editor.getDataService().getNodeDeviceRealtime(nodeId).status === "ready") {
       return;
     }
     await new Promise((resolve) => setTimeout(resolve, 5));
   }
-  throw new Error(`Object ${OBJECT_ID} never became ready: ${JSON.stringify(editor.getDataService().getObjectDataState())}`);
+  throw new Error(`Node ${nodeId} never became ready: ${JSON.stringify(editor.getDataService().getNodeDeviceRealtime(nodeId))}`);
 }
 
 function copyBytes(bytes: Uint8Array): Uint8Array {

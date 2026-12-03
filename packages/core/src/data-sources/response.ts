@@ -1,6 +1,4 @@
 import type { JsonValue } from "../snapshot/json";
-import { resolveDataPath } from "./path";
-import type { DataSuccessCondition } from "./types";
 
 export interface DataResponseDescriptor {
   status: number;
@@ -28,8 +26,7 @@ export type DataResponseFailureCode =
   | "response-auth"
   | "response-too-large"
   | "response-not-json"
-  | "response-json-invalid"
-  | "response-business";
+  | "response-json-invalid";
 
 export interface DataResponseFailure {
   code: DataResponseFailureCode;
@@ -48,7 +45,6 @@ export type DataResponseEvaluation =
 export interface EvaluateDataResponseOptions {
   receivedAt: number;
   maxResponseBytes: number;
-  successCondition: DataSuccessCondition | null;
 }
 
 export function evaluateDataResponse(
@@ -124,24 +120,6 @@ export function evaluateDataResponse(
         response
       }
     };
-  }
-
-  const condition = options.successCondition;
-  if (condition) {
-    const actual = resolveDataPath(response.json, condition.path);
-    if (actual === undefined || !strictScalarEqual(actual, condition.equals)) {
-      return {
-        kind: "failure",
-        failure: {
-          code: "response-business",
-          message: "The response did not satisfy the business success condition.",
-          status: response.status,
-          retryable: false,
-          receivedAt: options.receivedAt,
-          response
-        }
-      };
-    }
   }
 
   return { kind: "success", response, json: response.json };
@@ -239,16 +217,6 @@ function isExplicitNonJson(contentType: string | null): boolean {
   }
   const mediaType = contentType.split(";")[0]?.trim().toLowerCase() ?? "";
   return mediaType.length > 0 && mediaType !== "application/json" && !mediaType.endsWith("+json");
-}
-
-function strictScalarEqual(actual: JsonValue, expected: unknown): boolean {
-  if (actual === null || expected === null) {
-    return actual === expected;
-  }
-  if (typeof actual === "object") {
-    return false;
-  }
-  return typeof actual === typeof expected && actual === expected;
 }
 
 function isRetryableStatus(status: number): boolean {

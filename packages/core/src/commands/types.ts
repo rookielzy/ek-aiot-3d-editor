@@ -16,7 +16,7 @@ import type { EditorClipboardPayload } from "../clipboard/types";
 import type { NodeMotion } from "../snapshot/node-motion";
 import type { SceneTimeline } from "../snapshot/timeline";
 import type { DataDisplaySource, DataDisplayStyle, JsonValue, NodeId, SceneSnapshot, Transform } from "../snapshot/types";
-import type { DataConnectionDraft, DataConnectionId, DataConnectionInput, DataObjectBinding, DataQueryDefinition, DataQueryId, DataQueryInput } from "../data-sources/types";
+import type { DataConnectionDraft, DataConnectionId, DataConnectionInput, NodeDeviceBinding } from "../data-sources/types";
 
 export type Command =
   | BatchCommand
@@ -63,12 +63,8 @@ export type SingleCommand =
   | UpdateDataConnectionCommand
   | DuplicateDataConnectionCommand
   | DeleteDataConnectionCommand
-  | CreateDataQueryCommand
-  | UpdateDataQueryCommand
-  | DuplicateDataQueryCommand
-  | DeleteDataQueryCommand
-  | SetDataObjectBindingCommand
-  | DeleteDataObjectBindingCommand;
+  | SetNodeDeviceBindingCommand
+  | DeleteNodeDeviceBindingCommand;
 
 export interface ImportGlbCommand {
   type: "import-glb";
@@ -352,37 +348,14 @@ export interface DeleteDataConnectionCommand {
   connectionId: DataConnectionId;
 }
 
-export interface CreateDataQueryCommand {
-  type: "create-data-query";
-  query: DataQueryInput;
+export interface SetNodeDeviceBindingCommand {
+  type: "set-node-device-binding";
+  binding: NodeDeviceBinding;
 }
 
-export interface UpdateDataQueryCommand {
-  type: "update-data-query";
-  queryId: DataQueryId;
-  query: DataQueryDefinition;
-}
-
-export interface DuplicateDataQueryCommand {
-  type: "duplicate-data-query";
-  queryId: DataQueryId;
-  id?: DataQueryId;
-  name?: string;
-}
-
-export interface DeleteDataQueryCommand {
-  type: "delete-data-query";
-  queryId: DataQueryId;
-}
-
-export interface SetDataObjectBindingCommand {
-  type: "set-data-object-binding";
-  binding: DataObjectBinding;
-}
-
-export interface DeleteDataObjectBindingCommand {
-  type: "delete-data-object-binding";
-  objectNodeId: NodeId;
+export interface DeleteNodeDeviceBindingCommand {
+  type: "delete-node-device-binding";
+  nodeId: NodeId;
 }
 
 export interface BatchCommand {

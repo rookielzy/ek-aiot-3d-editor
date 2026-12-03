@@ -1,5 +1,5 @@
 import type { AuthoredCameraMap, ScenePresentationState } from "../cameras/types";
-import type { SceneDataSources } from "../data-sources/types";
+import type { LegacySceneDataSources, SceneDataSources } from "../data-sources/types";
 import type { LegacySceneEnvironment, SceneEnvironment } from "../environment/types";
 import type { ImportedGlbMaterialSlotDescriptor, ImportedGlbRemapMetadata, ImportedGlbSourceDescriptor } from "../imported-targets/types";
 import type { LegacyLightDefinition, LightDefinition } from "../lights/types";
@@ -10,7 +10,8 @@ import type { NodeMotion } from "./node-motion";
 import type { ASSET_KINDS } from "./primitives";
 import type { SceneTimeline } from "./timeline";
 
-export const SNAPSHOT_VERSION = 10;
+export const SNAPSHOT_VERSION = 11;
+export const V10_SNAPSHOT_VERSION = 10;
 export const V9_SNAPSHOT_VERSION = 9;
 export const V8_SNAPSHOT_VERSION = 8;
 export const V7_SNAPSHOT_VERSION = 7;
@@ -174,7 +175,12 @@ export interface SceneSnapshot {
   metadata?: Record<string, JsonValue>;
 }
 
-export interface V9SceneSnapshot extends Omit<SceneSnapshot, "version" | "timelines"> {
+export interface V10SceneSnapshot extends Omit<SceneSnapshot, "version" | "dataSources"> {
+  version: typeof V10_SNAPSHOT_VERSION;
+  dataSources: LegacySceneDataSources;
+}
+
+export interface V9SceneSnapshot extends Omit<V10SceneSnapshot, "version" | "timelines"> {
   version: typeof V9_SNAPSHOT_VERSION;
 }
 
@@ -277,6 +283,7 @@ export interface LegacySceneSnapshot {
 
 export type SerializedSceneSnapshot =
   | SceneSnapshot
+  | V10SceneSnapshot
   | V9SceneSnapshot
   | V8SceneSnapshot
   | V7SceneSnapshot

@@ -1,5 +1,5 @@
 import { createEmptyCameraState, createEmptyPresentationState } from "../cameras/defaults";
-import { createDefaultDataQueryUpdatePolicy, createEmptyDataSources } from "../data-sources/defaults";
+import { createEmptyDataSources } from "../data-sources/defaults";
 import { createLegacyDefaultEnvironment, migrateLegacySceneEnvironment } from "../environment/migration";
 import { createDefaultLightShadow } from "../lights/defaults";
 import type { LegacyLightDefinition, LightDefinition } from "../lights/types";
@@ -10,6 +10,7 @@ import { immutableClone } from "./immutability";
 import { isPlainRecord } from "./json";
 import {
   SNAPSHOT_VERSION,
+  V10_SNAPSHOT_VERSION,
   V9_SNAPSHOT_VERSION,
   type V6SceneSnapshot,
   type V7SceneSnapshot,
@@ -37,26 +38,33 @@ export function migrateSerializedSnapshot(
     const next = {
       ...serialized,
       version: SNAPSHOT_VERSION,
-      nodes: stripLegacyNodeMotion(serialized.nodes)
+      nodes: stripLegacyNodeMotion(serialized.nodes),
+      dataSources: migrateLegacyDataSources(serialized.dataSources)
     } as Record<string, unknown>;
     delete next.timelines;
     return migrateSerializedSnapshot(next as unknown as SceneSnapshot, options);
   }
 
+  if (serialized.version === V10_SNAPSHOT_VERSION) {
+    const next = {
+      ...serialized,
+      version: SNAPSHOT_VERSION,
+      dataSources: migrateLegacyDataSources(serialized.dataSources)
+    } as unknown as SceneSnapshot;
+    return migrateSerializedSnapshot(next, options);
+  }
+
   if (serialized.version === SNAPSHOT_VERSION) {
-    const normalized = normalizeDataObjectBindingColors(
-      normalizeDataQueryRequests(normalizeDataQueryPolicies(serialized))
-    );
     if (options.allowDanglingDataReferences) {
-      const result = validateSceneSnapshot(normalized);
+      const result = validateSceneSnapshot(serialized);
       const errors = result.errors.filter((error) => !result.danglingDataReferences.some((issue) => issue.message === error));
       if (errors.length > 0) {
         throw new Error(errors.join("\n"));
       }
     } else {
-      assertValidSceneSnapshot(normalized);
+      assertValidSceneSnapshot(serialized);
     }
-    return immutableClone(normalized);
+    return immutableClone(serialized);
   }
 
   if (serialized.version === 8) {
@@ -111,130 +119,13 @@ export function migrateSerializedSnapshot(
   throw new Error(`Unsupported snapshot version: ${String(version)}.`);
 }
 
-/**
- * Query update policies arrived while the v9 data-source contract was still
- * unreleased. Fill the documented default so snapshots saved before that
- * point remain loadable; new saves always persist the explicit policy.
- */
-function normalizeDataQueryPolicies(serialized: SceneSnapshot): SceneSnapshot {
-  type QueryRecord = SceneSnapshot["dataSources"]["queries"];
-  type LegacyQuery = Omit<QueryRecord[string], "updatePolicy"> & Partial<Pick<QueryRecord[string], "updatePolicy">>;
-  const queries = serialized.dataSources.queries as unknown as Record<string, LegacyQuery>;
-  let changed = false;
-  const normalized = Object.fromEntries(Object.entries(queries).map(([queryId, query]) => {
-    if (query.updatePolicy !== undefined) {
-      return [queryId, query];
-    }
-    changed = true;
-    return [queryId, { ...query, updatePolicy: createDefaultDataQueryUpdatePolicy() }];
-  })) as unknown as QueryRecord;
-  if (!changed) {
-    return serialized;
+function migrateLegacyDataSources(value: unknown): unknown {
+  if (!isPlainRecord(value)) {
+    return value;
   }
   return {
-    ...serialized,
-    dataSources: {
-      ...serialized.dataSources,
-      queries: normalized
-    }
-  };
-}
-
-/**
- * POST, query headers, success conditions and explicit parameter locations
- * arrived while the v9 data-source contract was still unreleased. Older GET
- * queries keep their implicit path/query placement and normalize to GET.
- */
-function normalizeDataQueryRequests(serialized: SceneSnapshot): SceneSnapshot {
-  type QueryRecord = SceneSnapshot["dataSources"]["queries"];
-  type LegacyParameter = Omit<QueryRecord[string]["parameters"][number], "location"> & {
-    location?: QueryRecord[string]["parameters"][number]["location"];
-  };
-  type LegacyQuery = Omit<
-    QueryRecord[string],
-    "method" | "readOnly" | "headers" | "successCondition" | "parameters"
-  > & {
-    method?: QueryRecord[string]["method"];
-    readOnly?: boolean;
-    headers?: Record<string, string>;
-    successCondition?: QueryRecord[string]["successCondition"];
-    parameters: readonly LegacyParameter[];
-  };
-  const queries = serialized.dataSources.queries as unknown as Record<string, LegacyQuery>;
-  let changed = false;
-  const normalized = Object.fromEntries(Object.entries(queries).map(([queryId, query]) => {
-    const method = query.method ?? "GET";
-    const placeholders = typeof query.path === "string"
-      ? new Set([...query.path.matchAll(/\{([A-Za-z0-9_.-]+)\}/g)].map((match) => match[1]))
-      : new Set<string>();
-    let queryChanged = query.method === undefined ||
-      query.readOnly === undefined ||
-      query.headers === undefined ||
-      query.successCondition === undefined;
-    const parameters = Array.isArray(query.parameters)
-      ? query.parameters.map((parameter) => {
-          if (parameter.location !== undefined) {
-            return parameter;
-          }
-          queryChanged = true;
-          return {
-            ...parameter,
-            location: placeholders.has(parameter.name.trim())
-              ? "path" as const
-              : method === "POST" ? "body" as const : "query" as const
-          };
-        })
-      : query.parameters;
-    if (!queryChanged) {
-      return [queryId, query];
-    }
-    changed = true;
-    return [queryId, {
-      ...query,
-      method,
-      readOnly: query.readOnly ?? true,
-      headers: query.headers ?? {},
-      parameters,
-      successCondition: query.successCondition ?? null
-    }];
-  })) as unknown as QueryRecord;
-  if (!changed) {
-    return serialized;
-  }
-  return {
-    ...serialized,
-    dataSources: {
-      ...serialized.dataSources,
-      queries: normalized
-    }
-  };
-}
-
-/**
- * Status colors arrived while the v9 data-source contract was still
- * unreleased. Treat stored bindings without the field as having no color.
- */
-function normalizeDataObjectBindingColors(serialized: SceneSnapshot): SceneSnapshot {
-  type BindingRecord = SceneSnapshot["dataSources"]["bindings"];
-  type LegacyBinding = Omit<BindingRecord[string], "color"> & Partial<Pick<BindingRecord[string], "color">>;
-  const bindings = serialized.dataSources.bindings as unknown as Record<string, LegacyBinding>;
-  let changed = false;
-  const normalized = Object.fromEntries(Object.entries(bindings).map(([objectNodeId, binding]) => {
-    if (binding.color !== undefined) {
-      return [objectNodeId, binding];
-    }
-    changed = true;
-    return [objectNodeId, { ...binding, color: null }];
-  })) as unknown as BindingRecord;
-  if (!changed) {
-    return serialized;
-  }
-  return {
-    ...serialized,
-    dataSources: {
-      ...serialized.dataSources,
-      bindings: normalized
-    }
+    connections: value.connections,
+    bindings: {}
   };
 }
 

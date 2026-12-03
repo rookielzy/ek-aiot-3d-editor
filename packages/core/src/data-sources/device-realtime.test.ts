@@ -1,16 +1,20 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
+  attachGlbImportManifestMetadata,
   createEditor,
   createEmptySnapshot,
+  createGlbImportManifest,
   hasStandardDeviceEndpoints,
   type DataConnection,
   type DataCredentialDescriptor,
   type DataDeviceRealtimeDeviceState,
   type DataDeviceRealtimeItem,
   type DataDeviceRealtimeState,
+  type DataNodeDeviceRealtimeState,
   type DataRequestDescriptor,
   type DataRequestExecutor,
-  type DataResponseDescriptor
+  type DataResponseDescriptor,
+  type SceneImportedGlbNode
 } from "../index";
 
 describe("Core unified deviceRealtime service", () => {
@@ -763,6 +767,204 @@ describe("Core unified deviceRealtime service", () => {
     unsubGet();
     getEditor.dispose();
   });
+
+  it("reads and subscribes bound object and imported nodes over the shared deviceRealtime channel and tracks dynamic binding changes", async () => {
+    let connACalls = 0;
+    let connBCalls = 0;
+    const executor = vi.fn<DataRequestExecutor>(async (request) => {
+      if (request.url.startsWith("https://api-b.example.test")) {
+        connBCalls += 1;
+        return jsonResponse([
+          {
+            deviceId: "chiller-01",
+            runningStatus: 2,
+            runningStatusEnum: [{ value: 2, desc: "Alarm" }],
+            observedAt: "2026-04-01T08:05:00.000Z",
+            data: [{ key: "pressure", desc: "Pressure", valueType: "number", value: 9.4, unit: "bar" }]
+          }
+        ]);
+      }
+      connACalls += 1;
+      return jsonResponse([
+        ...sampleRealtimePayload(25.5),
+        {
+          deviceId: "impeller-02",
+          runningStatus: 0,
+          runningStatusEnum: [
+            { value: 0, desc: "Stopped" },
+            { value: 1, desc: "Running" }
+          ],
+          observedAt: "2026-04-01T08:01:00.000Z",
+          data: [{ key: "rpm", desc: "Speed", valueType: "number", value: 1450, unit: "rpm" }]
+        }
+      ]);
+    });
+    const editor = createRealtimeEditor({
+      executor,
+      connections: {
+        "connection-a": {
+          id: "connection-a",
+          name: "Plant API A",
+          baseUrl: "https://api-a.example.test/v1",
+          auth: { kind: "none" },
+          headers: {},
+          timeoutMs: 5_000,
+          deviceEndpoints: {
+            deviceList: { method: "GET", readOnly: true, path: "/devices", parameters: [] },
+            deviceRealtime: { method: "GET", readOnly: true, path: "/devices/realtime", parameters: [] }
+          }
+        },
+        "connection-b": {
+          id: "connection-b",
+          name: "Plant API B",
+          baseUrl: "https://api-b.example.test/v1",
+          auth: { kind: "none" },
+          headers: {},
+          timeoutMs: 5_000,
+          deviceEndpoints: {
+            deviceList: { method: "GET", readOnly: true, path: "/devices", parameters: [] },
+            deviceRealtime: { method: "GET", readOnly: true, path: "/devices/realtime", parameters: [] }
+          }
+        }
+      }
+    });
+    const manifest = createGlbImportManifest({
+      gltf: {
+        parser: {
+          json: {
+            nodes: [{ name: "Impeller A", mesh: 0 }],
+            meshes: [{ primitives: [{ attributes: { POSITION: 0 }, material: 0 }] }],
+            materials: [{ name: "Metal" }]
+          }
+        }
+      }
+    });
+    expect(editor.dispatch({
+      type: "import-glb",
+      objectId: "object-a",
+      name: "Pump A",
+      asset: { id: "asset-a", metadata: attachGlbImportManifestMetadata(undefined, manifest) },
+      expandImportedTargets: true
+    }).ok).toBe(true);
+    const importedChild = Object.values(editor.getSnapshot().nodes).find((node): node is SceneImportedGlbNode =>
+      node.kind === "imported" && node.ownerObjectId === "object-a" && node.importKey.includes("/node:nodes/")
+    );
+    if (!importedChild) throw new Error("Expected imported child node.");
+
+    const service = editor.getDataService();
+
+    // Unbound node read + subscribe emit "unbound" without firing network requests.
+    expect(service.getNodeDeviceRealtime("object-a")).toMatchObject({
+      nodeId: "object-a",
+      connectionId: null,
+      deviceId: null,
+      status: "unbound",
+      device: null,
+      data: []
+    });
+    const objectEvents: DataNodeDeviceRealtimeState[] = [];
+    const childEvents: DataNodeDeviceRealtimeState[] = [];
+    const unsubObject = service.subscribeNodeDeviceRealtime("object-a", (state) => objectEvents.push(state));
+    const unsubChild = service.subscribeNodeDeviceRealtime(importedChild.id, (state) => childEvents.push(state));
+    expect(objectEvents.at(-1)?.status).toBe("unbound");
+    expect(childEvents.at(-1)?.status).toBe("unbound");
+    expect(executor).toHaveBeenCalledTimes(0);
+
+    // Binding the object node AND the imported child node AND a data-display card subscriber
+    // on the same connection shares ONE deviceRealtime request.
+    const unsubCard = service.subscribeDeviceRealtimeDevice("connection-a", "pump-01", () => {});
+    expect(editor.dispatch({
+      type: "set-node-device-binding",
+      binding: { nodeId: "object-a", connectionId: "connection-a", deviceId: "pump-01" }
+    }).ok).toBe(true);
+    expect(editor.dispatch({
+      type: "set-node-device-binding",
+      binding: { nodeId: importedChild.id, connectionId: "connection-a", deviceId: "impeller-02" }
+    }).ok).toBe(true);
+    await flushPromises();
+
+    expect(connACalls).toBe(1);
+    expect(executor).toHaveBeenCalledTimes(1);
+    expect(service.getNodeDeviceRealtime("object-a")).toMatchObject({
+      nodeId: "object-a",
+      connectionId: "connection-a",
+      deviceId: "pump-01",
+      status: "ready",
+      runningStatus: 1,
+      data: [{ key: "temperature", desc: "Temperature", valueType: "number", value: 25.5, unit: "°C" }]
+    });
+    expect(objectEvents.at(-1)).toEqual(service.getNodeDeviceRealtime("object-a"));
+    expect(service.getNodeDeviceRealtime(importedChild.id)).toMatchObject({
+      nodeId: importedChild.id,
+      connectionId: "connection-a",
+      deviceId: "impeller-02",
+      status: "ready",
+      runningStatus: 0,
+      data: [{ key: "rpm", desc: "Speed", valueType: "number", value: 1450, unit: "rpm" }]
+    });
+    expect(childEvents.at(-1)).toEqual(service.getNodeDeviceRealtime(importedChild.id));
+
+    // Rebinding object-a to another device on the SAME connection emits immediately with ZERO extra requests.
+    expect(editor.dispatch({
+      type: "set-node-device-binding",
+      binding: { nodeId: "object-a", connectionId: "connection-a", deviceId: "impeller-02" }
+    }).ok).toBe(true);
+    expect(connACalls).toBe(1);
+    expect(objectEvents.at(-1)).toMatchObject({
+      nodeId: "object-a",
+      connectionId: "connection-a",
+      deviceId: "impeller-02",
+      status: "ready",
+      data: [{ key: "rpm", value: 1450 }]
+    });
+
+    // Rebinding object-a to a DIFFERENT connection switches channels cleanly.
+    unsubCard();
+    unsubChild();
+    expect(editor.dispatch({
+      type: "set-node-device-binding",
+      binding: { nodeId: "object-a", connectionId: "connection-b", deviceId: "chiller-01" }
+    }).ok).toBe(true);
+    await flushPromises();
+
+    expect(connBCalls).toBe(1);
+    expect(service.getDeviceRealtimeState("connection-a").subscriberCount).toBe(0);
+    expect(objectEvents.at(-1)).toMatchObject({
+      nodeId: "object-a",
+      connectionId: "connection-b",
+      deviceId: "chiller-01",
+      status: "ready",
+      runningStatus: 2,
+      data: [{ key: "pressure", value: 9.4, unit: "bar" }]
+    });
+
+    // Unbinding transitions to "unbound" and stops polling on connection-b.
+    expect(editor.dispatch({ type: "delete-node-device-binding", nodeId: "object-a" }).ok).toBe(true);
+    expect(objectEvents.at(-1)).toMatchObject({
+      nodeId: "object-a",
+      connectionId: null,
+      deviceId: null,
+      status: "unbound"
+    });
+    expect(service.getDeviceRealtimeState("connection-b").subscriberCount).toBe(0);
+    await vi.advanceTimersByTimeAsync(30_000);
+    expect(connACalls).toBe(1);
+    expect(connBCalls).toBe(1);
+
+    // Deleting a bound model node also transitions active subscribers to "unbound".
+    expect(editor.dispatch({
+      type: "set-node-device-binding",
+      binding: { nodeId: "object-a", connectionId: "connection-a", deviceId: "pump-01" }
+    }).ok).toBe(true);
+    await flushPromises();
+    expect(objectEvents.at(-1)?.status).toBe("ready");
+    expect(editor.dispatch({ type: "delete-nodes", nodeIds: ["object-a"] }).ok).toBe(true);
+    expect(objectEvents.at(-1)?.status).toBe("unbound");
+    expect(service.getDeviceRealtimeState("connection-a").subscriberCount).toBe(0);
+
+    unsubObject();
+    editor.dispose();
+  });
 });
 
 function sampleRealtimePayload(temperature: number): DataDeviceRealtimeItem[] {
@@ -820,7 +1022,6 @@ function createRealtimeEditor(options: {
       ...createEmptySnapshot("scene-a"),
       dataSources: {
         connections,
-        queries: {},
         bindings: {}
       }
     }
