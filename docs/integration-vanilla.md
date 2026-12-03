@@ -236,10 +236,18 @@ if (exported.packageBytes instanceof Uint8Array) {
 
 ## 数据源（无框架宿主）
 
-数据源不需要 React 或 Vue。宿主提供请求执行器与凭证，其余配置、请求构造、映射求值和响应判定都在 core：
+数据源与设备绑定不需要 React 或 Vue。宿主提供请求执行器与凭证，其余配置校验、标准双接口请求构造、响应校验与统一 `deviceRealtime` 实时调度都在 core：
 
 ```ts
-import { buildSaveDataObjectBindingCommand, buildSaveDataQueryCommand, createEditor, type DataRequestExecutor } from "@ek-aiot/3d-editor-core";
+import {
+  buildSaveDataDeviceEndpointCommand,
+  buildSaveNodeDeviceBindingCommand,
+  createEditor,
+  findBoundNodeIdsByDevice,
+  getNodeDeviceBinding,
+  listNodeDeviceBindings,
+  type DataRequestExecutor
+} from "@ek-aiot/3d-editor-core";
 
 const executor: DataRequestExecutor = async (request) => {
   // 请求描述是冻结的：复制头再注入秘密，不要修改原对象。
@@ -265,29 +273,38 @@ const editor = createEditor({
   credentials: [{ ref: "plant-token", label: "Plant token", available: true }]
 });
 
-// 配置通过 core 的 builder 生成命令，再用 dispatch 提交，因此同样进入 undo/redo。
-const query = buildSaveDataQueryCommand(editor.getSnapshot(), {
-  id: "pump-status",
-  connectionId: "plant-api",
-  name: "Pump status",
-  path: "/devices",
-  parameters: [],
-  mapping: { /* mode, root, identity, properties ... */ },
-  updatePolicy: { refreshIntervalMs: 60_000, maxAgeMs: 120_000 }
+// 配置标准设备列表与设备实时数据双接口，并通过 dispatch 进入 undo/redo。
+const listEndpoint = buildSaveDataDeviceEndpointCommand(editor.getSnapshot(), "plant-api", "deviceList", {
+  method: "GET",
+  readOnly: true,
+  path: "/api/devices",
+  parameters: []
 });
-if (query.ok) editor.dispatch(query.command);
+if (listEndpoint.ok) editor.dispatch(listEndpoint.command);
 
-const binding = buildSaveDataObjectBindingCommand(editor.getSnapshot(), {
-  objectNodeId: "plant-pump",
-  queryId: "pump-status",
-  deviceId: "plant-pump",
-  enabled: true,
-  details: [{ key: "temperature" }, { key: "running" }]
+const realtimeEndpoint = buildSaveDataDeviceEndpointCommand(editor.getSnapshot(), "plant-api", "deviceRealtime", {
+  method: "GET",
+  readOnly: true,
+  path: "/api/devices/realtime",
+  parameters: []
+});
+if (realtimeEndpoint.ok) editor.dispatch(realtimeEndpoint.command);
+
+// 为 GLB 顶层对象或内部子节点保存纯关联设备绑定 { nodeId, connectionId, deviceId }。
+const binding = buildSaveNodeDeviceBindingCommand(editor.getSnapshot(), {
+  nodeId: "plant-pump",
+  connectionId: "plant-api",
+  deviceId: "pump-01"
 });
 if (binding.ok) editor.dispatch(binding.command);
+
+// 宿主辅助查询：查单节点绑定、列全部绑定、按数据源与设备 ID 反查所有绑定节点。
+const nodeBinding = getNodeDeviceBinding(editor.getSnapshot(), "plant-pump");
+const allBindings = listNodeDeviceBindings(editor.getSnapshot());
+const boundNodes = findBoundNodeIdsByDevice(editor.getSnapshot(), "plant-api", "pump-01");
 ```
 
-`editor.getDataService()` 暴露 `startPreview()`、`stopPreview()`、`refreshPreview()` 和 `getObjectDataState()`。配置阶段不会产生任何网络请求；只有显式调用 `startPreview()` 或 `refreshPreview()` 才会执行。宿主能力可以随时补齐：
+`editor.getDataService()` 暴露统一的实时数据读取与订阅接口：`getDeviceRealtimeState(connectionId)`、`subscribeDeviceRealtime(connectionId, listener)`、`refreshDeviceRealtime(connectionId)`、`getDeviceRealtime(connectionId, deviceId)`、`subscribeDeviceRealtimeDevice(connectionId, deviceId, listener)`、`getNodeDeviceRealtime(nodeId)` 和 `subscribeNodeDeviceRealtime(nodeId, listener)`。仅保存配置不会产生任何网络请求；只有存在活跃订阅方（例如 **数据展示卡片**、进入 **展示模式** 的 **节点动效** 或宿主显式订阅）或调用 `refreshDeviceRealtime()` 时才会发起请求，且同一数据源下所有消费方共享同一次 `deviceRealtime` 请求与缓存。宿主能力可以随时补齐：
 
 ```ts
 editor.getDataService().setHostCapabilities({
@@ -295,9 +312,15 @@ editor.getDataService().setHostCapabilities({
   credentials: [{ ref: "plant-token", label: "Plant token", available: true }],
   authRevision: editor.getDataService().getAuthRevision() + 1
 });
+
+const unsubscribe = editor.getDataService().subscribeNodeDeviceRealtime("plant-pump", (state) => {
+  if (state.status === "ready") {
+    console.log(state.runningStatus, state.data);
+  }
+});
 ```
 
-缺少执行器时对象状态是 `error` 且带 `executor-unavailable`；缺少凭证时是 `error` 且带 `credential-unavailable`，两种情况都不会发出请求。响应正文、`receivedAt`、新鲜度和诊断只存在于 `getObjectDataState()`，不进入 Snapshot、history 或 `.ek3d`。同一个 `.ek3d` 或 `editor.serialize()` 可以在 React、Vue 与无框架宿主间传递。
+缺少执行器时通道状态为 `error` 且带 `executor-unavailable`；缺少凭证时为 `error` 且带 `credential-unavailable`，两种情况都不会发出请求。响应正文、设备显示名与属性元数据、`receivedAt`、退避/认证暂停和诊断只存在于 `editor.getDataService()` 的运行态状态，不进入 Snapshot、history 或 `.ek3d`。同一个 `.ek3d` 或 `editor.serialize()` 可以在 React、Vue 与无框架宿主间无损传递。
 
 ## 生命周期建议
 

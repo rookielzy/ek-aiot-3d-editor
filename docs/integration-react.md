@@ -68,7 +68,7 @@ export function EditorPage() {
 
 ## 数据源连接
 
-默认 Data 工作区从 Snapshot 的 `dataSources` 读取连接，并通过 `credentials` 接收宿主凭证描述。凭证描述只包含 `ref`、`label`、`available`，不会进入 Snapshot、项目包或 command history。认证支持 none、Bearer 和 API key；API key 只保存 `credentialRef` 与非秘密 `headerName`（默认 `X-API-Key`），公共与查询头不能使用认证保留头名：
+默认 Data 工作区从 v11 Snapshot 的 `dataSources` 读取 **数据源**（`connections`）与 **设备绑定**（`bindings`），并通过 `credentials` 接收宿主凭证描述。凭证描述只包含 `ref`、`label`、`available`，不会进入 Snapshot、项目包或 command history。认证支持 none、Bearer 和 API key；API key 只保存 `credentialRef` 与非秘密 `headerName`（默认 `X-API-Key`），公共头不能使用认证保留头名：
 
 ```tsx
 <EditorWorkbench
@@ -78,13 +78,13 @@ export function EditorPage() {
 />
 ```
 
-连接保存、复制、删除都通过 core 的 data connection command 进入 history；缺失或不可用的凭证只影响列表和表单提示，不阻止保存合法配置。默认 editor 与 Data 工作区不会自动发起网络请求，也不提供把密钥写入场景的输入框。
+连接保存、复制、删除都通过 core 的 data connection command 进入 history；缺失或不可用的凭证只影响列表和表单提示，不阻止保存合法配置。正在被 **设备绑定** 或 **数据展示卡片** 引用的数据源不允许删除，工作区会展示引用数量与提示。默认 editor 与 Data 工作区不会自动发起网络请求，也不提供把密钥写入场景的输入框。
 
 `credentials` 是 editor 的初始化选项。`useEditor`、`useWorkbench` 和 `EditorWorkbench` 使用首次传入的凭证描述；后续重渲染即使传入新的数组或描述，也不会替换 editor、场景或 history。传入外部 `editor` 时，以该 editor 的凭证描述为准。
 
-### 手动 GET/POST 请求
+### 标准设备接口配置与执行器
 
-Data 工作区的 “Test request” 可以在未保存查询的情况下运行一次受控 GET 或只读 POST。宿主通过 `executor` 注入真实网络能力；core 只构建请求、校验参数、管理超时/取消与运行态，不会调用 global `fetch`：
+Data 工作区为每个 **数据源** 提供标准的 **设备列表**（`deviceList`）与 **设备实时数据**（`deviceRealtime`）两项只读接口配置与独立测试入口（不再包含旧手动查询列表、响应映射或通用请求测试按钮）。宿主通过 `executor` 注入真实网络能力；core 只构建冻结的请求描述、校验参数与标准 JSON 响应、管理超时/取消与统一实时调度，不会调用 global `fetch`：
 
 ```tsx
 import type { DataRequestExecutor } from "@ek-aiot/3d-editor-core";
@@ -117,23 +117,21 @@ const executor: DataRequestExecutor = async (request) => {
 />
 ```
 
-executor 收到 `credentialRef`、认证类型和 API key header name，而不是秘密；认证头、来源校验、重定向和网络边界由宿主负责。`executor` 与 `credentials` 一样是 editor 初始化选项：`useEditor`/`EditorWorkbench` 不会因后续重渲染替换它们；传入外部 `editor` 时以该 editor 的能力为准。宿主可通过 `createEditor({ maxResponseBytes })` 设置响应硬上限（默认 1 MiB）；超限的整次执行以 `response-too-large` 失败，不会把截断内容当作完整设备集合。运行中可通过 `editor.getDataService().setHostCapabilities()` 替换 executor、凭证描述、认证 revision 或响应上限；只有 executor 与凭证上下文变化才提升认证 revision 并清除旧运行态，响应上限变化只影响后续判定。
+executor 收到冻结的 `credentialRef`、认证类型和 API key header name，而不是秘密；认证头、来源校验、重定向和网络边界由宿主负责。`executor` 与 `credentials` 一样是 editor 初始化选项：`useEditor`/`EditorWorkbench` 不会因后续重渲染替换它们；传入外部 `editor` 时以该 editor 的能力为准。宿主可通过 `createEditor({ maxResponseBytes })` 设置响应硬上限（默认 1 MiB）；超限的整次执行以 `response-too-large` 失败，不会把截断内容当作完整设备集合。运行中可通过 `editor.getDataService().setHostCapabilities()` 原地替换 executor、凭证描述、认证 revision 或响应上限；只有 executor 与凭证上下文变化才提升认证 revision 并重置通道运行态，响应上限变化只影响后续判定。
 
-请求草稿只存在于当前窗口会话。core 的参数解析区分未提供、空字符串、`0` 和 `false`，缺少必填值或类型错误时不会调用 executor；参数可放在 path、query 或 POST body，body 是显式 body 参数组成的扁平 typed JSON 对象，POST 必须显式确认只读后才能执行。路径只允许相对服务前缀，路径参数和 query 参数分别编码；公共头与查询头按大小写不敏感合并，查询头覆盖同名连接头，认证保留头在保存和执行时都会被拒绝。可选的业务成功条件按字段路径与 JSON scalar 严格比较；HTTP 失败、认证失败、业务失败、204/空响应、非 JSON、解析失败和超过宿主响应上限会得到不同 problem。运行结果包含请求摘要（方法、只读确认、最终地址、合并后的头、body、超时、凭证引用、解析后的参数、成功条件）、执行时的 `dataSources` 配置修订、HTTP 状态、原始文本、解析后的 JSON、耗时和诊断。响应、测试参数覆盖、取消状态和 timer 都不进入 `Snapshot`、`.ek3d`、command history 或 clipboard；修改草稿、连接配置、undo/redo 或销毁 editor 后，晚到响应不会成为当前结果。没有配置 executor 时，Data 工作区保留连接和查询编辑能力并显示可定位问题，而不是静默请求。
+两项标准接口支持 `GET` 或显式确认只读的 `POST`、相对路径与类型化参数（`path`/`query`/`body`/`auto`）。端点测试草稿、临时参数覆盖、原始响应、解析结果、耗时、取消状态和 generation 都仅停留在当前会话，不进入 `Snapshot`、`.ek3d`、command history 或 clipboard。
 
-只读 POST 不会自动轮询或重试，只在手动测试、首次预览或显式刷新时执行；工作区用 “Read-only POST · manual refresh” 标记区别于 GET 的周期刷新。
+### 模型节点设备绑定与统一实时数据
 
-查询编辑器把导入的响应或示例 JSON 按保存的字段映射预览为标准设备属性。查询名称、路径、参数和映射作为一次 command 提交；示例 JSON、临时参数覆盖和预览样本只存在会话内。结构合法但尚未测试的查询可以在离线状态保存，字段错误显示在对应结果上。
+选中任意单一 GLB 顶层对象（`object`）或 GLB 内部子节点（`imported`）后，Object inspector 的 “Device data / 设备数据” 区块提供轻量的 **设备绑定** 界面：
 
-### 对象绑定与详情预览
+- 仅列出已在数据源管理同时配置 `deviceList` 与 `deviceRealtime` 双标准接口的 **数据源**；尚无可用数据源时提供一键跳转至 Data 工作区的引导按钮。
+- 选择数据源后自动拉取设备列表，提供可按设备名称或设备 ID 过滤的虚拟化搜索下拉选择器与手动刷新按钮。
+- 切换本地数据源选项但尚未选定新设备前保留原已保存的绑定不被破坏；选定设备后立即提交 `set-node-device-binding` 命令生效并进入撤销栈，一键“解除绑定”提交 `delete-node-device-binding` 且可撤销重做。
+- 允许将同一台设备绑定到多个模型节点；选中 `group`、`light`、`camera`、`data-display` 或多选节点时展示明确提示；设备列表拉取失败或已保存设备不在当前列表中时宽容保留原配置并提供重试按钮。
+- 持久快照仅保存 `{ nodeId, connectionId, deviceId }`，绝不写入设备名称、属性元数据、运行态响应或认证凭据。
 
-选中单一 object node 后，Object inspector 的 “Device data” 区块可以保存该对象的绑定：查询、手动设备 ID 或当前结果里的设备候选、每个参数的绑定覆盖、启停状态，以及有序的详情字段（展开标签、数字小数位）。Data 工作区每个查询的 “Bindings” 对话框复用同一个表单，并固定查询。绑定保存/解除各对应一次可撤销 command；一个 object 只有一个查询上下文，`details` 至少一个字段。imported target 只显示原因和 “Select owner …” 显式动作，不会静默改绑 owner；group/light/camera 和多选也显示对应原因。
-
-设备候选通过 core data service 执行当前已保存查询，并使用此 binding 的参数覆盖；测试覆盖、默认值和绑定覆盖互不串用。候选为空时仍可手填设备 ID 并等待后续数据。每次预览请求只由视口工具条上的 “Start data preview”/“Refresh data” 触发，打开预览不会自动持续轮询；“Stop data preview” 清空运行态并关闭详情卡，但保留 durable binding。修改连接/查询/binding 会取消并清除受影响对象的运行态，其他对象保留当前结果；受影响对象需要下一次显式刷新，旧数据不会作为当前值继续显示。停用的 binding 不显示详情卡。
-
-详情卡随 NodeId 选择显示，内容来自 core 的 `buildDataObjectDetailModel()`：对象、查询、设备、字段顺序、标签覆盖、单位、精度、接收/采样时间、source quality，以及缺失字段、缺失设备、HTTP/映射失败等明确问题。运行态字段、设备匹配和格式化不在 React 组件内实现；React 只订阅 `editor.getDataService()` 暴露的对象数据状态并渲染。每次预览结果更新都不写 `Snapshot`、`.ek3d` 或 command history。
-
-状态颜色通过 `editor.getDataColorService()` 暴露。`WorkbenchContext.dataColorState` 包含规则求值后的颜色、未生效原因、材质能力诊断和草稿试用状态；React 只渲染这些状态，并调用 `startTrial()`/`endTrial()` 或提交 binding 的 `color` 配置，不直接访问 Three.js 材质。颜色覆盖、恢复、克隆释放和异步重投影都在 core runtime 内完成。全局预览期间变换与基础材质控件禁用，core 对绕过 UI 的受限命令返回 `data-preview-locked`。
+底层实时读取由 `editor.getDataService()` 按 **数据源** 统一调度并缓存标准 `deviceRealtime` 读数（`GET` 默认每 5 秒轮询、`POST` 按需执行并支持显式刷新，统一管理并发上限、超时、401/403 认证暂停与指数退避重试）：同一数据源下的 **数据展示卡片**、**展示模式** 中的数据驱动 **节点动效** 以及宿主应用订阅方共享同一次请求与结果。编辑器不再内置悬浮详情卡、顶部数据预览条或内置状态着色；宿主应用可通过 core 公开的 `getNodeDeviceBinding()`、`listNodeDeviceBindings()`、`findBoundNodeIdsByDevice()` 以及 `editor.getDataService().getNodeDeviceRealtime()` / `subscribeNodeDeviceRealtime()` / `subscribeDeviceRealtime()` 自由扩展业务详情弹窗与告警着色。
 
 ## 双语 Workbench UI
 
@@ -282,8 +280,6 @@ interface WorkbenchContext {
   snap: SnapSettings;
   viewportHelperState: ViewportHelperStateSnapshot;
   transformMode: TransformMode;
-  dataState: DataObjectDataState;
-  dataColorState: DataColorState;
   setActiveLightId(value: string | null): void;
   setActiveCameraViewId(value: string | null): void;
   setTransformMode(mode: TransformMode): void;
@@ -338,7 +334,7 @@ pnpm test:browser
 
 浏览器测试会覆盖空画布启动、资产导入、英文/中文 UI、桌面宽度和窄屏宽度下的 command bar、左侧工作区、inspector 和 status bar，确保默认 shell 不产生横向页面溢出，控件文字不会明显越界。
 
-跨框架数据闭环也有专门证据：`packages/react/test/cross-framework-data.browser.test.tsx` 使用真实同源 HTTP 夹具和真实 WebGL 渲染，验证 React 配置并导出 → Vue 恢复后显式连接 → 无框架宿主读取与执行，三处得到相同的设备 identity 与映射值；同一文件还在 1440×900、1920×1080、1100×800 三种布局和中英双语下检查数据面板、连接行与操作按钮不被横向遮挡，并用 100 个对象共享一条列表查询、每轮轮询只发一次请求的场景验证没有重复或堆积请求。`packages/react/test/workbench-cross-framework.test.tsx` 覆盖打开别处导出的项目、显示重新连接提示、以及宿主补齐 `executor`/`credentials` 后原地修复。
+跨框架数据闭环也有专门证据：`packages/react/test/cross-framework-data.browser.test.tsx` 使用真实同源 HTTP 夹具（标准 `deviceList` / `deviceRealtime` 接口）和真实 WebGL 渲染，验证 React 配置并导出 → Vue 恢复后原地补齐能力 → 无框架宿主读取与执行，三处得到相同的 v11 设备绑定（含顶层对象与内部子节点）与实时读数；同一文件还在 1440×900、1920×1080、1100×800 三种布局和中英双语下检查数据面板、连接行与设备绑定检查器不被横向遮挡，并用 100 个绑定对象共享同一数据源、每轮刷新只发一次 `deviceRealtime` 请求的场景验证没有重复或堆积请求。`packages/react/test/workbench-cross-framework.test.tsx` 覆盖跨宿主 `.ek3d` 往返、v11 快照序列化恢复、跨编辑器剪贴板复制粘贴（含 GLB 内部子节点绑定）、缺失/未配齐接口的数据源非致命告警，以及宿主补齐 `executor`/`credentials` 后原地修复。
 
 该命令使用 headless Chromium 验证 React starter 的默认 workbench 区域、selection、transform/history、material inspector smoke、project export/open、problem status 和 canvas 非空渲染状态。它不是端到端托管发布测试，也不承诺完整资产库、外部 paste 或事件编排能力。
 

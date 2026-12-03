@@ -10,6 +10,7 @@ The core contract now stores a versioned scene snapshot. Version 4 introduced a 
 - scene background/environment intent, including image and HDR asset references
 - editable light definitions for ambient, directional, hemisphere, point, and spot lights, including shadow settings for directional, point, and spot lights
 - authored perspective camera views and the default presentation view pointer
+- v11 `dataSources` (`{ connections, bindings }`): reusable HTTP data sources with standard `deviceList`/`deviceRealtime` endpoints, pure `{ nodeId, connectionId, deviceId }` device bindings for top-level GLB objects and internal child nodes, independent `data-display` billboard cards, and data-driven node motions sharing core's unified `deviceRealtime` service
 - richer framework-neutral problem metadata for validation, resolver, and runtime diagnostics
 
 The proof loop remains intentionally narrow, but the local React and Vue demos now expose the same authored Toy Car/HDR/light/default-camera showcase as an interactive workbench. The showcase belongs to the demo hosts; package-created editors remain empty:

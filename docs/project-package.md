@@ -30,12 +30,12 @@ assets/
 固定路径：
 
 - `project.json`：项目包 manifest。
-- `scene.json`：普通 `SceneSnapshot`。当前导出是 v9 scene schema；导入旧 v1/v2/v3/v4/v5/v6/v7/v8 scene 会先迁移到当前 schema。
+- `scene.json`：普通 `SceneSnapshot`。当前导出是 v11 scene schema；导入旧 v1–v10 scene 会先迁移到当前 v11 schema（v1–v8 补齐空 `dataSources`；v9–v10 保留已配置的数据源连接与标准 `deviceEndpoints`，清理已退役的旧查询与旧格式绑定）。
 - `assets/*`：资产 payload bytes。
 
 GLB import analysis 产生的 `glbImportManifest` 属于 `scene.json` 中 asset metadata 的 JSON-compatible authoring data。Imported GLB target node、source descriptor、slot key、authored transform override 和 remap metadata 也保存在 `scene.json`。Authored camera views 保存在 `scene.json.cameras`，默认展示视角保存在 `scene.json.presentation.defaultCameraId`；light shadow authoring fields 保存在 shadow-capable light payload 中；它们不需要额外 `assets/*` payload。GLB reimport 会更新同一稳定 asset ID 的 manifest metadata，并保留 matched imported node identity；unresolved target/slot 只保存 JSON-compatible remap marker，不保存 replacement loader result。它们不改变 ZIP 布局，也不在 `assets/*` 下创建额外记录。Runtime imported target links、base transform caches、viewport grid/floor/axes/light/shadow camera helpers、selection/hover/snap guide helpers、helper visibility、hover target、snap feedback state、marquee overlay/drag rectangle/candidate IDs、editor camera navigation、OrbitControls state、controls target object、renderer shadowMap state、Three.js LightShadow/shadow maps、loader results、resolver output 和 runtime problems 不会进入 `scene.json` 或 `project.json`。
 
-数据源配置同样只以作者态进入 `scene.json.dataSources`，形如 `{ connections, queries, bindings }`：连接保存名称、baseUrl、超时、非秘密公共头以及认证**类型**和 `credentialRef`，查询保存方法、路径、参数位置、映射和更新策略，绑定保存查询/设备/参数覆盖/详情字段/状态颜色规则。以下内容永远不会写入 `.ek3d`：认证秘密本身的取值、宿主 `DataRequestExecutor`、请求描述与发送时的头、响应正文与样本、`receivedAt`/耗时/新鲜度、预览开关与暂停状态、试运行结果、以及由 runtime 持有的颜色覆盖。因此同一个 `.ek3d` 可以在 React、Vue 或无框架宿主之间传递：接收方拿到的是完整的作者态配置，凭证由它自己的宿主在执行时补齐。
+数据源配置同样只以作者态进入 `scene.json.dataSources`，形如 `{ connections, bindings }`：连接保存名称、`baseUrl`、超时、非秘密公共头、认证**类型**与 `credentialRef`，以及标准 `deviceEndpoints`（`deviceList`、`deviceRealtime`）；**设备绑定**以节点 ID 为键，仅保存 `{ nodeId, connectionId, deviceId }` 三个稳定字段（同时支持 GLB 顶层对象与内部子节点）。以下内容永远不会写入 `.ek3d`：认证秘密本身的取值、宿主 `DataRequestExecutor`、设备列表返回的设备名称或属性元数据、请求描述与发送时的头、实时响应正文与缓存读数、`receivedAt`/耗时/退避与暂停状态、端点测试草稿。因此同一个 `.ek3d` 可以在 React、Vue 或无框架宿主之间传递：接收方拿到的是完整的作者态配置，凭证由它自己的宿主在执行时补齐。
 
 ## project.json
 
@@ -103,7 +103,7 @@ switch (result.outcome.kind) {
 - ZIP 结构。
 - entry path 是否安全。
 - manifest version 和字段。
-- `scene.json` Snapshot，并通过 snapshot migration 归一化为当前 v9 schema。
+- `scene.json` Snapshot，并通过 snapshot migration 归一化为当前 v11 schema。
 - asset record 与 payload 引用。
 - size limits。
 
@@ -112,11 +112,11 @@ switch (result.outcome.kind) {
 `result.outcome` 说明恢复后的数据配置相对当前宿主的状态：
 
 - `package-error`：字节或 manifest 不可用（`project-archive-invalid`、`project-scene-invalid` 等），需要重新获取项目文件。
-- `config-error`：scene 可解析但数据引用无法解析（绑定的查询不存在、查询的连接不存在、绑定目标不是对象节点），报为 `project-data-config-invalid`。这类问题可在编辑器内修复，不当成损坏的包。
-- `reconnect`：配置合法，但其中有 `missingCredentialCount` 个连接缺少宿主凭证。场景照常打开、可编辑，预览保持关闭，宿主补齐凭证后再显式启动即可。
+- `config-error`：scene 可解析但数据引用存在悬空或失效（例如绑定或数据展示卡片指向缺失的数据源、绑定目标不是模型节点），报为 `project-data-config-invalid`。若连接存在但尚未配齐 `deviceList`/`deviceRealtime` 双标准接口，项目同样以非致命配置告警打开供在编辑器内补齐，不当成损坏的包。
+- `reconnect`：配置合法，但其中有 `missingCredentialCount` 个连接缺少宿主凭证。场景照常打开、可编辑，宿主补齐凭证与执行器后即可原地恢复实时读取。
 - `none`：配置合法且凭证齐备。
 
-打开项目时会先结束数据试用/预览、撤掉颜色覆盖并取消在途请求；恢复后预览关闭，不会自动校验或联网，晚到的旧响应不会写入新场景。
+打开项目时会先重置实时数据通道并取消在途请求；晚到的旧响应不会写入新场景，未订阅消费方（或缺少宿主执行器/凭证）时不会静默联网。
 
 ## 本地资产 workspace
 
@@ -179,5 +179,5 @@ Decoder-aware GLB runtime 使用 host 提供的 loader adapter。Draco、KTX2、
 - 不要信任外部 `.ek3d` 文件；导入前必须走 core validator。
 - 不要允许 ZIP entry path 跳出项目包范围。
 - 不要把 secret、tenant token、用户会话等运行时变量写入 manifest metadata。
-- project manifest 当前仍是 version 1；引入 v5 imported GLB target schema、v6 authored camera views、v7 source-based environment、v8 light shadow authoring 和 v9 data source connections 只改变 `scene.json` 的 snapshot schema，不改变 `.ek3d` 包布局。
+- project manifest 当前仍是 version 1；引入 v5 imported GLB target schema、v6 authored camera views、v7 source-based environment、v8 light shadow authoring、v9–v10 节点动效/数据展示卡片，以及 v11 纯关联设备绑定只改变 `scene.json` 的 snapshot schema，不改变 `.ek3d` 包布局。
 - `.ek3d` 仍是实验性格式；在 `0.x` 阶段不保证长期兼容。

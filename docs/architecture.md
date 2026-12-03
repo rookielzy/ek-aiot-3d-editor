@@ -81,7 +81,7 @@ Snapshot 保存：
 - material overrides
 - environment/background authoring intent
 - light definitions and their light node targets
-- `dataSources` 中的已保存连接、查询配置与设备属性映射、对象绑定的查询/设备/参数覆盖/详情字段配置；host credentials、请求草稿、示例 JSON、执行器、原始响应、有效参数、预览状态和测试参数都留在 runtime
+- `dataSources` 中的已保存 **数据源**（含标准 `deviceList` / `deviceRealtime` 接口配置）与纯关联 **设备绑定**（`{ nodeId, connectionId, deviceId }`，支持 GLB 顶层对象与内部子节点）；host credentials、端点测试草稿、执行器、设备名称与属性元数据、原始响应与实时读数缓存全部留在 runtime
 - presentation state, including authored camera views and the default presentation view pointer
 - imported GLB target identity, owner hierarchy constraints, source descriptors, optional transform overrides, imported material slot descriptors, and JSON-compatible reimport remap metadata
 - authored problem metadata
@@ -96,8 +96,8 @@ Runtime 保存或派生：
 - PMREM render target
 - renderer / camera / scene
 - editor camera navigation, OrbitControls state, camera helper output, and controls target object
-- data service run state: request descriptors, raw response text/JSON, elapsed timing, generations, cancellation, and recoverable request diagnostics
-- object data runtime: effective binding parameters, per-object runtime status/fields/timestamps/quality, preview enabled/refreshing/last-refresh flags, and derived detail models
+- data service run state: standard endpoint test descriptors, raw response text/JSON, elapsed timing, generations, cancellation, and recoverable request diagnostics
+- unified `deviceRealtime` channel cache: per-connection subscription registry, latest validated device records, polling/backoff timers, 401/403 auth pause state, and runtime request diagnostics
 - resolver output
 - recoverable runtime problem
 - imported target match records linking durable imported nodes to loaded GLB descendants
@@ -110,9 +110,9 @@ Authored camera view 是 presentation resource，不是 runtime camera。Runtime
 
 Material projection 只消费 durable material assignment、imported slot descriptor 和 runtime target map。Object-level assignment 是 broad pass；material-slot assignment 是 narrower pass，只覆盖匹配 primitive mesh 或 material array index 的 projection-owned clone。Texture loader result、shared texture resource owner、slot resolver result、cloned material 和 projection problem 都属于 runtime projection，不能写回 Snapshot 或 `.ek3d`。
 
-Data service 与 viewport 独立：`editor.getDataService()` 在无 DOM/WebGL 环境也能读取运行态、订阅、执行草稿查询、取消和销毁。请求执行器由宿主通过 `createEditor({ executor })` 注入；core 只产生带 `credentialRef` 的请求描述，不读取或保存秘密，也不使用 global `fetch` 作为回退。请求描述包含方法、只读确认、已合并的公共/查询头、typed JSON body、认证引用、超时和宿主响应上限；认证头名由 core 保留，不能被公共/查询头覆盖。GET 与已确认只读的 POST 共用同一构建、执行和响应判定路径：HTTP 失败、认证失败、业务成功条件失败、204/空响应、非 JSON、解析失败和响应超限分别产生可区分结果；POST 只在手动测试、首次预览或显式刷新时执行，不自动轮询或重试。运行结果、取消标记、timer 和 generation 都是 runtime-only；草稿修改、连接配置变化、undo/redo 或 dispose 会失效旧 generation，即使宿主执行器忽略 abort，晚到响应也不会提交为当前结果。已保存的 query 与 mapping 属于 durable `dataSources.queries`；只有经 command/history 的保存会写入 Snapshot，窗口内请求草稿、示例 JSON、测试覆盖和预览样本不会进入 Snapshot。
+Data service 与 viewport 独立（遵循 [ADR-0004](./adr/0004-device-binding-model-and-runtime-boundary.md) 的纯关联与统一调度边界）：`editor.getDataService()` 在无 DOM/WebGL 环境也能读取运行态、测试标准端点草稿、取消请求、订阅统一实时数据并销毁。请求执行器由宿主通过 `createEditor({ executor })` 注入；core 只产生带 `credentialRef` 的冻结请求描述，不读取或保存秘密，也不使用 global `fetch` 作为回退。请求描述包含方法、只读确认、非秘密连接头、typed JSON body、认证引用、超时和宿主响应上限（默认 1 MiB）；认证保留头不能被公共头覆盖。GET 与已确认只读的 POST 共用同一构建、执行和标准 JSON 响应校验路径。
 
-对象数据预览也由同一个 core service 驱动：`startPreview()` 开启预览并立即刷新一次，`refreshPreview()` 只在预览开启时按当前 durable 绑定重试/刷新上下文，`stopPreview()` 清空全部对象运行态并中止在途请求，但保留 binding 配置。每个启用的 binding 用自己的 `parameterOverrides` 解析有效参数；query、有效参数、连接/查询配置、查询头与宿主认证 revision 相同的 binding 共用一个读取上下文，GET 每周期只发一次请求，POST 只在首次预览或显式刷新时执行。首期每个 editor 最多 4 个并发上下文，其余去重排队；下一次轮询只在前次完成后调度，刷新在途上下文不产生平行请求。响应按 query mapping 映射后以 `entityId` 精确匹配 binding 的 `deviceId`，不会在 React 侧另做匹配或取数。`buildDataObjectDetailModel()` 只消费 Snapshot 配置与传入的 runtime state，生成有序详情字段、标签覆盖、单位、精度、接收/采样时间、独立新鲜度、历史值和历史接收时间；缺失字段、缺失设备、空结果、过期、认证暂停及 HTTP/映射失败都保留明确 problem，不填充假值。任何影响 binding、其查询或其连接配置的 `dataSources` 事务、auth revision 变化、executor 替换、停止与 dispose 都会取消对应 generation；晚到响应不得提交，相关上下文按新配置重启。结果更新不写 Snapshot/history。
+标准 `deviceRealtime` 的请求去重、结果缓存、默认轮询与错误处理全部收口在 core 数据服务：同一 **数据源** 在任意活跃消费者（**数据展示卡片**、**节点动效** 在 **展示模式** 下的运行控制器，以及宿主应用订阅方）共同订阅期间只维护一个通道、共享同一次 `deviceRealtime` 请求与缓存结果。默认策略为 `GET` 每 5 秒在前次完成后轮询一次、`POST` 按需执行一次并由显式 `refreshDeviceRealtime()` 刷新；core 统一管理最多 4 个并发通道队列、请求超时、401/403 认证暂停与指数退避重试，并在连接配置变更、认证上下文变化、快照恢复或销毁时取消在途请求并使旧 generation 失效。React 与 Vue 适配器仅作为薄订阅层消费该服务，不再各自维护轮询定时器，也不在编辑器内内置通用详情弹窗或状态着色服务——定制业务详情与告警展示交由宿主应用通过 core 公开的 `getNodeDeviceBinding()`、`listNodeDeviceBindings()`、`findBoundNodeIdsByDevice()` 与 `getDeviceRealtime()` / `subscribeDeviceRealtime()` / `getNodeDeviceRealtime()` / `subscribeNodeDeviceRealtime()` 自由扩展。运行态实时读数与诊断永不写回 Snapshot 或 history。
 
 ## Asset 解析边界
 
