@@ -65,6 +65,11 @@ const CONFIG_PROBLEM_CODES = {
     detail: "Motion on node {nodeId} requires a device binding on node {sourceNodeId}.",
     severity: "error"
   },
+  "config-motion-source-unresolved": {
+    title: "Motion references an unresolved imported node",
+    detail: "Motion on node {nodeId} references unresolved imported node {sourceNodeId}, which requires repair after GLB replacement.",
+    severity: "warning"
+  },
   "config-motion-path-missing": {
     title: "Motion references a missing path",
     detail: "Path progress mapping on node {nodeId} requires a configured path motion ({pathMotionId}).",
@@ -147,6 +152,12 @@ export type NodeMotionDataConfigInspection =
     sourceNodeId: string | null;
   }
   | {
+    status: "source-unresolved";
+    sourceNodeId: string;
+    connectionId: string | null;
+    deviceId: string | null;
+  }
+  | {
     status: "connection-missing";
     sourceNodeId: string;
     connectionId: string;
@@ -165,8 +176,20 @@ export function inspectNodeMotionDataConfig(
   const ref = getNodeMotionDataBindingRef(motion);
   if (!ref) return null;
   const sourceNodeId = resolveNodeMotionDataSourceNodeId(snapshot, nodeId, ref.sourceNodeId);
+  const sourceNode = sourceNodeId ? snapshot.nodes[sourceNodeId] : undefined;
   const binding = sourceNodeId ? snapshot.dataSources.bindings[sourceNodeId] : undefined;
-  if (!sourceNodeId || !binding) {
+  if (!sourceNodeId || !sourceNode || !isBindableDeviceNode(sourceNode)) {
+    return { status: "binding-missing", sourceNodeId };
+  }
+  if (sourceNode.kind === "imported" && sourceNode.remap?.status === "unresolved" && (binding || ref.sourceNodeId !== undefined)) {
+    return {
+      status: "source-unresolved",
+      sourceNodeId,
+      connectionId: binding?.connectionId ?? null,
+      deviceId: binding?.deviceId ?? null
+    };
+  }
+  if (!binding) {
     return { status: "binding-missing", sourceNodeId };
   }
   const connection = snapshot.dataSources.connections[binding.connectionId];
@@ -346,20 +369,34 @@ export function buildDataConfigProblems(
         ));
       }
       const inspection = inspectNodeMotionDataConfig(snapshot, node.id, motion);
-      if (!inspection || inspection.status !== "binding-missing") {
+      if (!inspection) {
         continue;
       }
-      const target = motionConfigTarget(node);
-      problems.push(createConfigProblem(
-        "config-motion-binding-missing",
-        target,
-        {
-          nodeId: node.id,
-          sourceNodeId: inspection.sourceNodeId ?? node.id,
-          motionIndex
-        },
-        `data:config:motion:${node.id}:${motionIndex}:config-motion-binding-missing`
-      ));
+      if (inspection.status === "binding-missing") {
+        const target = motionConfigTarget(node);
+        problems.push(createConfigProblem(
+          "config-motion-binding-missing",
+          target,
+          {
+            nodeId: node.id,
+            sourceNodeId: inspection.sourceNodeId ?? node.id,
+            motionIndex
+          },
+          `data:config:motion:${node.id}:${motionIndex}:config-motion-binding-missing`
+        ));
+      } else if (inspection.status === "source-unresolved") {
+        const target = motionConfigTarget(node);
+        problems.push(createConfigProblem(
+          "config-motion-source-unresolved",
+          target,
+          {
+            nodeId: node.id,
+            sourceNodeId: inspection.sourceNodeId,
+            motionIndex
+          },
+          `data:config:motion:${node.id}:${motionIndex}:config-motion-source-unresolved`
+        ));
+      }
     }
   }
 

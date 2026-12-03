@@ -3,6 +3,8 @@ import type { DataDisplayStyle } from "../snapshot/types";
 import { parseDataIsoDateTime } from "./response";
 import type { DataDeviceEndpointKind, DataParameterValue } from "./types";
 
+export const DATA_DEVICE_RUNNING_STATUS_KEY = "runningStatus" as const;
+
 export interface DataDeviceListItem {
   deviceId: string;
   deviceName: string;

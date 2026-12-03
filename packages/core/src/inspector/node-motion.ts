@@ -1,11 +1,49 @@
-import { inspectNodeMotionDataConfig } from "../data-sources/config-problems";
+import { isBindableDeviceNode } from "../data-sources/bindings";
+import { inspectNodeMotionDataConfig, type NodeMotionDataConfigInspection } from "../data-sources/config-problems";
+import type { DataDeviceRealtimeDeviceStatus } from "../data-sources/device-realtime";
+import { DATA_DEVICE_RUNNING_STATUS_KEY, type DataDeviceRealtimeItem } from "../data-sources/device-response";
+import { listNodeDeviceBindings } from "../data-sources/references";
+import type { EditorDataService } from "../data-sources/service";
 import type { DataParameterType, DataParameterValue } from "../data-sources/types";
+import type { MessageDescriptor } from "../i18n/messages";
 
-interface NodeMotionBoundProperty {
-  key: string;
-  label: string;
-  type: DataParameterType;
-  unit: string | null;
+export interface NodeMotionBoundPropertyEnumEntry {
+  readonly value: DataParameterValue;
+  readonly desc: string;
+}
+
+export interface NodeMotionBoundProperty {
+  readonly key: string;
+  readonly label: string;
+  readonly labelDescriptor?: MessageDescriptor;
+  readonly source: "runningStatus" | "data";
+  readonly type: DataParameterType;
+  readonly unit: string | null;
+  readonly enumEntries: readonly NodeMotionBoundPropertyEnumEntry[];
+}
+
+export type NodeMotionDataHintKey =
+  | "inspector.motion.data-fields-loading"
+  | "inspector.motion.data-fields-unavailable"
+  | "inspector.motion.data-fields-offline"
+  | "inspector.motion.data-device-missing"
+  | "inspector.motion.data-field-omitted";
+
+export interface NodeMotionDataInspectorState {
+  readonly sourceNodeId: string | null;
+  readonly connectionId: string | null;
+  readonly deviceId: string | null;
+  readonly numericOnly: boolean;
+  readonly configStatus: NodeMotionDataConfigInspection["status"];
+  readonly realtimeStatus: DataDeviceRealtimeDeviceStatus | "unbound";
+  readonly refreshing: boolean;
+  readonly availableProperties: readonly NodeMotionBoundProperty[];
+  readonly selectedProperty: NodeMotionBoundProperty | null;
+  readonly savedPropertyKey: string;
+  readonly savedPropertyUnavailable: boolean;
+  readonly enumHints: readonly NodeMotionBoundPropertyEnumEntry[];
+  readonly canRefresh: boolean;
+  readonly hintKey: NodeMotionDataHintKey | null;
 }
 import { createDisplayMessageDescriptor } from "../i18n/display-messages";
 import type { EditorRuntime, NodeMotionExplodePartStatus, NodeMotionPreviewState } from "../runtime/editor-runtime";
@@ -20,6 +58,7 @@ import {
   getCompatibleLookAtForwardAxes,
   getGlbAnimationClipsFromSnapshot,
   getNodeAvailableMaterialSlots,
+  getNodeMotionDataBindingRef,
   getNodeMotions,
   hasGlbImportManifestInSnapshot,
   isCompatibleLookAtForwardAxis,
@@ -269,6 +308,7 @@ export interface BuildNodeMotionFieldsOptions {
   nodeId?: string;
   runtime?: EditorRuntime | null;
   glbClips?: readonly GlbAnimationClipInfo[];
+  dataService?: EditorDataService | null;
 }
 
 export const NODE_MOTION_KIND_ACTIONS = [
@@ -397,7 +437,7 @@ export function createNodeMotionForNode(
   kind: NodeMotionKind,
   snapshot?: SceneSnapshot,
   nodeId?: string,
-  options?: { runtime?: EditorRuntime | null; glbClips?: readonly GlbAnimationClipInfo[] }
+  options?: { runtime?: EditorRuntime | null; glbClips?: readonly GlbAnimationClipInfo[]; dataService?: EditorDataService | null }
 ): NodeMotion {
   const base = createDefaultNodeMotion(kind);
   if (kind === "glb-clip") {
@@ -493,7 +533,7 @@ export function createNodeMotionForNode(
   if (kind !== "data-mapping" || !snapshot || !nodeId) {
     return base;
   }
-  const picked = pickDefaultDataSourceAndProperty(snapshot, nodeId, true);
+  const picked = pickDefaultDataSourceAndProperty(snapshot, nodeId, true, options?.dataService);
   return {
     ...(base as DataMappingMotion),
     ...(picked.sourceNodeId !== undefined ? { sourceNodeId: picked.sourceNodeId } : {}),
@@ -1220,7 +1260,7 @@ export function updateNodeMotionField(
     }
     if (input === "data-condition") {
       if (current.kind === "data-condition" && motion.trigger?.kind === "data-condition") return motion;
-      const trigger = createDefaultDataConditionTrigger(options?.snapshot, options?.nodeId);
+      const trigger = createDefaultDataConditionTrigger(options?.snapshot, options?.nodeId, options?.dataService);
       return { ...motion, trigger };
     }
     return current.kind === "click"
@@ -1879,9 +1919,10 @@ function cloneFlowColorRules(rules: readonly NodeMotionColorRule[] | undefined):
 export function getFlowColorRuleOperators(
   snapshot?: SceneSnapshot,
   nodeId?: string,
-  motion?: FlowColorDataMappingMotion
+  motion?: FlowColorDataMappingMotion,
+  options?: { dataService?: EditorDataService | null }
 ): readonly NodeMotionDataOperator[] {
-  const property = motion ? resolveBoundProperty(snapshot, nodeId, motion.sourceNodeId, motion.propertyKey) : null;
+  const property = motion ? resolveBoundProperty(snapshot, nodeId, motion.sourceNodeId, motion.propertyKey, options?.dataService) : null;
   return property && property.type !== "number" ? (["eq", "ne"] as const) : NODE_MOTION_DATA_OPERATORS;
 }
 
@@ -1889,9 +1930,10 @@ export function getFlowColorRuleValueKind(
   rule: NodeMotionColorRule,
   snapshot?: SceneSnapshot,
   nodeId?: string,
-  motion?: FlowColorDataMappingMotion
+  motion?: FlowColorDataMappingMotion,
+  options?: { dataService?: EditorDataService | null }
 ): "number" | "boolean" | "string" {
-  const property = motion ? resolveBoundProperty(snapshot, nodeId, motion.sourceNodeId, motion.propertyKey) : null;
+  const property = motion ? resolveBoundProperty(snapshot, nodeId, motion.sourceNodeId, motion.propertyKey, options?.dataService) : null;
   if (property?.type === "boolean" || (property === null && typeof rule.value === "boolean")) {
     return "boolean";
   }
@@ -1901,17 +1943,34 @@ export function getFlowColorRuleValueKind(
   return "string";
 }
 
+export function getFlowColorRuleValueOptions(
+  rule: NodeMotionColorRule,
+  snapshot?: SceneSnapshot,
+  nodeId?: string,
+  motion?: FlowColorDataMappingMotion,
+  options?: { dataService?: EditorDataService | null }
+): { value: string; label: string }[] | null {
+  const property = motion ? resolveBoundProperty(snapshot, nodeId, motion.sourceNodeId, motion.propertyKey, options?.dataService) : null;
+  if (!property || property.enumEntries.length === 0) return null;
+  if (rule.operator !== "eq" && rule.operator !== "ne") return null;
+  return buildEnumValueOptions(property.enumEntries, String(rule.value));
+}
+
 export function addFlowColorMappingRule(
   motion: FlowColorDataMappingMotion,
   snapshot?: SceneSnapshot,
-  nodeId?: string
+  nodeId?: string,
+  options?: { dataService?: EditorDataService | null }
 ): FlowColorDataMappingMotion {
-  const property = resolveBoundProperty(snapshot, nodeId, motion.sourceNodeId, motion.propertyKey);
-  const defaultRule: NodeMotionColorRule = property?.type === "boolean"
-    ? { operator: "eq", value: true, color: "#ef4444" }
-    : property?.type === "string"
-      ? { operator: "eq", value: "", color: "#ef4444" }
-      : { operator: "gte", value: 50, color: "#ef4444" };
+  const property = resolveBoundProperty(snapshot, nodeId, motion.sourceNodeId, motion.propertyKey, options?.dataService);
+  const firstEnum = property?.enumEntries[0];
+  const defaultRule: NodeMotionColorRule = firstEnum !== undefined
+    ? { operator: "eq", value: firstEnum.value, color: "#ef4444" }
+    : property?.type === "boolean"
+      ? { operator: "eq", value: true, color: "#ef4444" }
+      : property?.type === "string"
+        ? { operator: "eq", value: "", color: "#ef4444" }
+        : { operator: "gte", value: 50, color: "#ef4444" };
   return {
     ...motion,
     colorRules: [...cloneFlowColorRules(motion.colorRules), defaultRule]
@@ -1923,7 +1982,7 @@ export function updateFlowColorMappingRuleField(
   ruleIndex: number,
   field: "operator" | "value" | "max" | "color",
   input: string,
-  options?: { snapshot?: SceneSnapshot; nodeId?: string }
+  options?: { snapshot?: SceneSnapshot; nodeId?: string; dataService?: EditorDataService | null }
 ): FlowColorDataMappingMotion | null {
   const rules = cloneFlowColorRules(motion.colorRules);
   const current = rules[ruleIndex];
@@ -1960,7 +2019,7 @@ export function updateFlowColorMappingRuleField(
     rules[ruleIndex] = { ...current, max };
     return { ...motion, colorRules: rules };
   }
-  const valueKind = getFlowColorRuleValueKind(current, options?.snapshot, options?.nodeId, motion);
+  const valueKind = getFlowColorRuleValueKind(current, options?.snapshot, options?.nodeId, motion, options);
   let parsed: DataParameterValue;
   if (valueKind === "boolean") {
     if (input === "true") parsed = true;
@@ -2146,7 +2205,9 @@ export function getNodeMotionDataProblemKey(
   const inspection = inspectNodeMotionDataConfig(snapshot, nodeId, motion);
   if (!inspection || inspection.status === "ok") return null;
   if (inspection.status === "binding-missing") return "inspector.motion.data-binding-missing" as const;
-  return "inspector.motion.data-query-missing" as const;
+  if (inspection.status === "source-unresolved") return "inspector.motion.data-source-unresolved" as const;
+  if (inspection.status === "connection-endpoints-incomplete") return "inspector.motion.data-endpoints-incomplete" as const;
+  return "inspector.motion.data-connection-missing" as const;
 }
 
 export function getNodeMotionPreviewStatusKey(
@@ -2350,7 +2411,7 @@ function buildTriggerFields(motion: NodeMotion, locked: boolean, options?: Build
     return [triggerField];
   }
   if (trigger.kind === "data-condition") {
-    const property = resolveBoundProperty(options?.snapshot, options?.nodeId, trigger.sourceNodeId, trigger.propertyKey);
+    const property = resolveBoundProperty(options?.snapshot, options?.nodeId, trigger.sourceNodeId, trigger.propertyKey, options?.dataService);
     const allowedOperators = property && property.type !== "number"
       ? (["eq", "ne"] as const)
       : NODE_MOTION_DATA_OPERATORS;
@@ -2358,23 +2419,31 @@ function buildTriggerFields(motion: NodeMotion, locked: boolean, options?: Build
       ? allowedOperators
       : [...allowedOperators, trigger.operator];
     const valueKind = resolveDataConditionValueKind(trigger, property);
-    const valueField = valueKind === "boolean"
+    const enumOptions = property && property.enumEntries.length > 0 && (trigger.operator === "eq" || trigger.operator === "ne")
+      ? buildEnumValueOptions(property.enumEntries, String(trigger.value))
+      : null;
+    const valueField = enumOptions
       ? {
-        ...selectField("motion.dataValue", "Threshold", String(Boolean(trigger.value)), [
-          motionDescriptorOption("boolean", "true", "True", "value"),
-          motionDescriptorOption("boolean", "false", "False", "value")
-        ], locked),
+        ...selectField("motion.dataValue", "Threshold", String(trigger.value), enumOptions, locked),
         id: "motion.dataValue" as const
       }
-      : valueKind === "number"
+      : valueKind === "boolean"
         ? {
-          ...numberField("motion.dataValue", "Threshold", typeof trigger.value === "number" ? trigger.value : 0, { disabled: locked, step: 1 }),
+          ...selectField("motion.dataValue", "Threshold", String(Boolean(trigger.value)), [
+            motionDescriptorOption("boolean", "true", "True", "value"),
+            motionDescriptorOption("boolean", "false", "False", "value")
+          ], locked),
           id: "motion.dataValue" as const
         }
-        : {
-          ...textField("motion.dataValue", "Threshold", String(trigger.value), locked),
-          id: "motion.dataValue" as const
-        };
+        : valueKind === "number"
+          ? {
+            ...numberField("motion.dataValue", "Threshold", typeof trigger.value === "number" ? trigger.value : 0, { disabled: locked, step: 1 }),
+            id: "motion.dataValue" as const
+          }
+          : {
+            ...textField("motion.dataValue", "Threshold", String(trigger.value), locked),
+            id: "motion.dataValue" as const
+          };
     return [
       triggerField,
       ...buildDataSourceAndPropertyFields(trigger.sourceNodeId, trigger.propertyKey, locked, options, false),
@@ -2414,10 +2483,12 @@ function buildDataSourceAndPropertyFields(
     : null;
   const currentSourceValue = sourceNodeId && sourceNodeId !== defaultSourceId ? sourceNodeId : "";
   const sourceOptions = buildDataSourceNodeOptions(options?.snapshot, defaultSourceId, currentSourceValue);
-  const properties = resolveBoundQueryProperties(options?.snapshot, options?.nodeId, sourceNodeId);
-  const filteredProperties = numericOnly
-    ? properties.filter((property) => property.type === "number")
-    : properties;
+  const filteredProperties = getNodeMotionBoundProperties(
+    options?.snapshot,
+    options?.nodeId,
+    sourceNodeId,
+    { dataService: options?.dataService, numericOnly }
+  );
   const propertyField = filteredProperties.length > 0
     ? {
       ...selectField(
@@ -2442,6 +2513,34 @@ function buildDataSourceAndPropertyFields(
   ];
 }
 
+export interface NodeMotionDataSourceCandidate {
+  readonly nodeId: string;
+  readonly label: string;
+  readonly nodeKind: "object" | "imported";
+  readonly connectionId: string;
+  readonly deviceId: string;
+}
+
+export function getNodeMotionDataSourceCandidates(
+  snapshot: Pick<SceneSnapshot, "nodes" | "dataSources"> | undefined
+): NodeMotionDataSourceCandidate[] {
+  if (!snapshot) return [];
+  const candidates: NodeMotionDataSourceCandidate[] = [];
+  for (const binding of listNodeDeviceBindings(snapshot)) {
+    const node = snapshot.nodes[binding.nodeId];
+    if (!isBindableDeviceNode(node)) continue;
+    if (node.kind === "imported" && node.remap?.status === "unresolved") continue;
+    candidates.push({
+      nodeId: binding.nodeId,
+      label: formatNodePath(snapshot, binding.nodeId),
+      nodeKind: node.kind,
+      connectionId: binding.connectionId,
+      deviceId: binding.deviceId
+    });
+  }
+  return candidates;
+}
+
 function buildDataSourceNodeOptions(
   snapshot: SceneSnapshot | undefined,
   defaultSourceId: string | null,
@@ -2464,21 +2563,43 @@ function buildDataSourceNodeOptions(
     }
   ];
   if (snapshot) {
-    for (const objectNodeId of Object.keys(snapshot.dataSources.bindings)) {
-      if (objectNodeId === defaultSourceId) continue;
-      options.push({ value: objectNodeId, label: formatNodePath(snapshot, objectNodeId) });
+    for (const candidate of getNodeMotionDataSourceCandidates(snapshot)) {
+      if (candidate.nodeId === defaultSourceId) continue;
+      options.push({ value: candidate.nodeId, label: candidate.label });
     }
   }
   if (currentSourceValue && !options.some((option) => option.value === currentSourceValue)) {
-    options.push({ value: currentSourceValue, label: currentSourceValue });
+    const label = snapshot?.nodes[currentSourceValue]
+      ? formatNodePath(snapshot, currentSourceValue)
+      : currentSourceValue;
+    options.push({ value: currentSourceValue, label });
+  }
+  return options;
+}
+
+function buildEnumValueOptions(
+  enumEntries: readonly NodeMotionBoundPropertyEnumEntry[],
+  currentValue: string
+): { value: string; label: string }[] {
+  const options = enumEntries.map((entry) => ({
+    value: String(entry.value),
+    label: `${entry.desc} (${String(entry.value)})`
+  }));
+  if (currentValue !== "" && !options.some((option) => option.value === currentValue)) {
+    options.unshift({ value: currentValue, label: currentValue });
   }
   return options;
 }
 
 function buildDataPropertyOptions(properties: readonly NodeMotionBoundProperty[], currentKey: string) {
-  const options = properties.map((property) => ({
+  const options: {
+    value: string;
+    label: string;
+    labelDescriptor?: MessageDescriptor;
+  }[] = properties.map((property) => ({
     value: property.key,
-    label: property.unit ? `${property.label} (${property.unit})` : property.label
+    label: property.unit ? `${property.label} (${property.unit})` : property.label,
+    ...(property.labelDescriptor ? { labelDescriptor: property.labelDescriptor } : {})
   }));
   if (currentKey && !options.some((option) => option.value === currentKey)) {
     options.unshift({ value: currentKey, label: currentKey });
@@ -2486,41 +2607,231 @@ function buildDataPropertyOptions(properties: readonly NodeMotionBoundProperty[]
   return options;
 }
 
-function resolveBoundQueryProperties(
-  _snapshot: SceneSnapshot | undefined,
-  _nodeId: string | undefined,
-  _sourceNodeId?: string
+function discoverDeviceRealtimeProperties(
+  device: DataDeviceRealtimeItem
 ): readonly NodeMotionBoundProperty[] {
-  return [];
+  const properties: NodeMotionBoundProperty[] = [
+    {
+      key: DATA_DEVICE_RUNNING_STATUS_KEY,
+      label: "Running status",
+      labelDescriptor: createDisplayMessageDescriptor({
+        namespace: "inspector",
+        path: "option.motion.dataProperty.runningStatus",
+        field: "label",
+        fallback: "Running status"
+      }),
+      source: "runningStatus",
+      type: "number",
+      unit: null,
+      enumEntries: device.runningStatusEnum.map((entry) => ({ value: entry.value, desc: entry.desc }))
+    }
+  ];
+  for (const field of device.data) {
+    if (field.key === DATA_DEVICE_RUNNING_STATUS_KEY) continue;
+    properties.push({
+      key: field.key,
+      label: field.desc,
+      source: "data",
+      type: field.valueType,
+      unit: field.unit ?? null,
+      enumEntries: field.valueEnum
+        ? field.valueEnum.map((entry) => ({ value: entry.value, desc: entry.desc }))
+        : []
+    });
+  }
+  return properties;
+}
+
+function filterBoundProperties(
+  properties: readonly NodeMotionBoundProperty[],
+  numericOnly: boolean
+): readonly NodeMotionBoundProperty[] {
+  if (!numericOnly) return properties;
+  return properties.filter((property) => property.source === "data" && property.type === "number");
+}
+
+export function getNodeMotionBoundProperties(
+  snapshot: Pick<SceneSnapshot, "nodes" | "dataSources"> | undefined,
+  nodeId: string | undefined,
+  sourceNodeId?: string,
+  options?: { dataService?: EditorDataService | null; numericOnly?: boolean }
+): readonly NodeMotionBoundProperty[] {
+  if (!snapshot || !nodeId || !options?.dataService) return [];
+  const resolvedSourceId = resolveNodeMotionDataSourceNodeId(snapshot, nodeId, sourceNodeId);
+  const binding = resolvedSourceId ? snapshot.dataSources.bindings[resolvedSourceId] : undefined;
+  if (!binding) return [];
+  const deviceState = options.dataService.getDeviceRealtime(binding.connectionId, binding.deviceId);
+  if (deviceState.status !== "ready" || !deviceState.device) return [];
+  return filterBoundProperties(
+    discoverDeviceRealtimeProperties(deviceState.device),
+    Boolean(options.numericOnly)
+  );
+}
+
+export function collectNodeMotionDataConnectionIds(
+  snapshot: Pick<SceneSnapshot, "nodes" | "dataSources">,
+  nodeId?: string
+): string[] {
+  const connectionIds = new Set<string>();
+  const addForSourceNode = (sourceNodeId: string | null) => {
+    if (!sourceNodeId) return;
+    const sourceNode = snapshot.nodes[sourceNodeId];
+    if (!isBindableDeviceNode(sourceNode)) return;
+    if (sourceNode.kind === "imported" && sourceNode.remap?.status === "unresolved") return;
+    const binding = snapshot.dataSources.bindings[sourceNodeId];
+    if (!binding) return;
+    const connection = snapshot.dataSources.connections[binding.connectionId];
+    if (!connection?.deviceEndpoints?.deviceRealtime) return;
+    connectionIds.add(binding.connectionId);
+  };
+
+  if (nodeId !== undefined) {
+    const node = snapshot.nodes[nodeId];
+    addForSourceNode(resolveNodeMotionDataSourceNodeId(snapshot, nodeId));
+    if (supportsNodeMotion(node)) {
+      for (const motion of getNodeMotions(node)) {
+        const ref = getNodeMotionDataBindingRef(motion);
+        if (!ref) continue;
+        addForSourceNode(resolveNodeMotionDataSourceNodeId(snapshot, nodeId, ref.sourceNodeId));
+      }
+    }
+    return [...connectionIds].sort((left, right) => left.localeCompare(right));
+  }
+
+  for (const node of Object.values(snapshot.nodes)) {
+    if (!supportsNodeMotion(node)) continue;
+    for (const motion of getNodeMotions(node)) {
+      const ref = getNodeMotionDataBindingRef(motion);
+      if (!ref) continue;
+      addForSourceNode(resolveNodeMotionDataSourceNodeId(snapshot, node.id, ref.sourceNodeId));
+    }
+  }
+  return [...connectionIds].sort((left, right) => left.localeCompare(right));
+}
+
+export function resolveNodeMotionDataInspectorState(
+  snapshot: Pick<SceneSnapshot, "nodes" | "dataSources">,
+  nodeId: string,
+  motion: NodeMotion | undefined,
+  options?: { dataService?: EditorDataService | null }
+): NodeMotionDataInspectorState | null {
+  if (!motion) return null;
+  const ref = getNodeMotionDataBindingRef(motion);
+  if (!ref) return null;
+  const numericOnly = ref.kind === "mapping" && ref.motion.property !== "flow-color";
+  const inspection = inspectNodeMotionDataConfig(snapshot, nodeId, motion);
+  if (!inspection) return null;
+
+  const sourceNodeId = inspection.sourceNodeId;
+  const binding = sourceNodeId ? snapshot.dataSources.bindings[sourceNodeId] ?? null : null;
+  const connectionId = binding?.connectionId ?? null;
+  const deviceId = binding?.deviceId ?? null;
+  const connection = connectionId ? snapshot.dataSources.connections[connectionId] ?? null : null;
+  const canRefresh = Boolean(connectionId && connection?.deviceEndpoints?.deviceRealtime);
+  const deviceState = connectionId && deviceId && options?.dataService
+    ? options.dataService.getDeviceRealtime(connectionId, deviceId)
+    : null;
+  const realtimeStatus: DataDeviceRealtimeDeviceStatus | "unbound" = !connectionId || !deviceId
+    ? "unbound"
+    : (deviceState?.status ?? "idle");
+  const refreshing = Boolean(deviceState?.refreshing);
+  const availableProperties = deviceState?.status === "ready" && deviceState.device
+    ? filterBoundProperties(discoverDeviceRealtimeProperties(deviceState.device), numericOnly)
+    : [];
+  const savedPropertyKey = ref.propertyKey;
+  const selectedProperty = savedPropertyKey
+    ? (availableProperties.find((candidate) => candidate.key === savedPropertyKey) ?? null)
+    : null;
+  const savedPropertyUnavailable = savedPropertyKey.length > 0 && selectedProperty === null;
+  const enumHints = selectedProperty?.enumEntries ?? [];
+
+  let hintKey: NodeMotionDataHintKey | null = null;
+  if (inspection.status === "ok") {
+    if (realtimeStatus === "loading") {
+      hintKey = "inspector.motion.data-fields-loading";
+    } else if (realtimeStatus === "idle") {
+      hintKey = "inspector.motion.data-fields-unavailable";
+    } else if (realtimeStatus === "error" || realtimeStatus === "paused") {
+      hintKey = "inspector.motion.data-fields-offline";
+    } else if (realtimeStatus === "missing-device") {
+      hintKey = "inspector.motion.data-device-missing";
+    } else if (savedPropertyUnavailable) {
+      hintKey = "inspector.motion.data-field-omitted";
+    }
+  }
+
+  return {
+    sourceNodeId,
+    connectionId,
+    deviceId,
+    numericOnly,
+    configStatus: inspection.status,
+    realtimeStatus,
+    refreshing,
+    availableProperties,
+    selectedProperty,
+    savedPropertyKey,
+    savedPropertyUnavailable,
+    enumHints,
+    canRefresh,
+    hintKey
+  };
 }
 
 function resolveBoundProperty(
   snapshot: SceneSnapshot | undefined,
   nodeId: string | undefined,
   sourceNodeId: string | undefined,
-  propertyKey: string
+  propertyKey: string,
+  dataService?: EditorDataService | null
 ): NodeMotionBoundProperty | null {
   if (!propertyKey) return null;
-  return resolveBoundQueryProperties(snapshot, nodeId, sourceNodeId).find((candidate) => candidate.key === propertyKey) ?? null;
+  return getNodeMotionBoundProperties(snapshot, nodeId, sourceNodeId, { dataService, numericOnly: false })
+    .find((candidate) => candidate.key === propertyKey) ?? null;
 }
 
 function pickDefaultDataSourceAndProperty(
-  _snapshot: SceneSnapshot | undefined,
-  _nodeId: string | undefined,
-  _numericOnly: boolean
+  snapshot: SceneSnapshot | undefined,
+  nodeId: string | undefined,
+  numericOnly: boolean,
+  dataService?: EditorDataService | null
 ): { sourceNodeId?: string; property: NodeMotionBoundProperty | null } {
+  if (!snapshot || !nodeId) return { property: null };
+  const defaultProperties = getNodeMotionBoundProperties(snapshot, nodeId, undefined, { dataService, numericOnly });
+  if (defaultProperties.length > 0) {
+    const preferred = numericOnly
+      ? defaultProperties[0]!
+      : (defaultProperties.find((candidate) => candidate.source === "data") ?? defaultProperties[0]!);
+    return { property: preferred };
+  }
+  const defaultSourceId = resolveNodeMotionDataSourceNodeId(snapshot, nodeId);
+  for (const candidate of getNodeMotionDataSourceCandidates(snapshot)) {
+    if (candidate.nodeId === defaultSourceId) continue;
+    const properties = getNodeMotionBoundProperties(snapshot, nodeId, candidate.nodeId, { dataService, numericOnly });
+    if (properties.length > 0) {
+      const preferred = numericOnly
+        ? properties[0]!
+        : (properties.find((entry) => entry.source === "data") ?? properties[0]!);
+      return { sourceNodeId: candidate.nodeId, property: preferred };
+    }
+  }
   return { property: null };
 }
 
 function createDefaultDataConditionTrigger(
   snapshot: SceneSnapshot | undefined,
-  nodeId: string | undefined
+  nodeId: string | undefined,
+  dataService?: EditorDataService | null
 ): NodeMotionDataConditionTrigger {
-  const picked = pickDefaultDataSourceAndProperty(snapshot, nodeId, false);
+  const picked = pickDefaultDataSourceAndProperty(snapshot, nodeId, false, dataService);
   if (!picked.property) {
     return { ...DEFAULT_NODE_MOTION_DATA_TRIGGER };
   }
   const source = picked.sourceNodeId !== undefined ? { sourceNodeId: picked.sourceNodeId } : {};
+  const firstEnum = picked.property.enumEntries[0];
+  if (firstEnum !== undefined) {
+    return { kind: "data-condition", ...source, propertyKey: picked.property.key, operator: "eq", value: firstEnum.value };
+  }
   if (picked.property.type === "number") {
     return { kind: "data-condition", ...source, propertyKey: picked.property.key, operator: "gt", value: 0 };
   }
@@ -2549,17 +2860,20 @@ function normalizeFlowColorRulesForProperty(
   property: NodeMotionBoundProperty | null
 ): NodeMotionColorRule[] | undefined {
   if (!property || !rules || rules.length === 0) return rules ? cloneFlowColorRules(rules) : undefined;
+  const firstEnum = property.enumEntries[0];
   return rules.map((rule) => {
     if (property.type === "number") {
-      const numericValue = typeof rule.value === "number" && Number.isFinite(rule.value) ? rule.value : 0;
+      const numericValue = typeof rule.value === "number" && Number.isFinite(rule.value)
+        ? rule.value
+        : (typeof firstEnum?.value === "number" ? firstEnum.value : 0);
       return rule.operator === "between"
         ? { operator: "between", value: numericValue, max: Math.max(numericValue, rule.max ?? numericValue + 10), color: rule.color }
         : { operator: rule.operator, value: numericValue, color: rule.color };
     }
     const operator: NodeMotionDataOperator = rule.operator === "ne" ? "ne" : "eq";
     const value: DataParameterValue = property.type === "boolean"
-      ? (typeof rule.value === "boolean" ? rule.value : true)
-      : (typeof rule.value === "string" ? rule.value : "");
+      ? (typeof rule.value === "boolean" ? rule.value : (typeof firstEnum?.value === "boolean" ? firstEnum.value : true))
+      : (typeof rule.value === "string" ? rule.value : (typeof firstEnum?.value === "string" ? firstEnum.value : ""));
     return { operator, value, color: rule.color };
   });
 }
@@ -2568,15 +2882,17 @@ function updateDataMappingField(
   motion: DataMappingMotion,
   field: NodeMotionFieldId,
   input: string,
-  options?: { nodeId?: string; snapshot?: SceneSnapshot }
+  options?: BuildNodeMotionFieldsOptions
 ): DataMappingMotion | null {
   if (field === "motion.dataSourceNode") {
     const resolved = resolveUpdatedDataSourceNodeId(input, options);
     if (!resolved.ok) return null;
-    const allProperties = resolveBoundQueryProperties(options?.snapshot, options?.nodeId, resolved.sourceNodeId);
-    const nextProperties = motion.property === "flow-color"
-      ? allProperties
-      : allProperties.filter((property) => property.type === "number");
+    const nextProperties = getNodeMotionBoundProperties(
+      options?.snapshot,
+      options?.nodeId,
+      resolved.sourceNodeId,
+      { dataService: options?.dataService, numericOnly: motion.property !== "flow-color" }
+    );
     const matchedProp = nextProperties.find((property) => property.key === motion.propertyKey) ?? nextProperties[0] ?? null;
     const nextPropertyKey = matchedProp?.key ?? motion.propertyKey;
     if (motion.property === "flow-color") {
@@ -2599,7 +2915,7 @@ function updateDataMappingField(
     const trimmed = input.trim();
     if (!isValidNodeMotionDataPropertyKey(trimmed)) return null;
     if (motion.property === "flow-color") {
-      const property = resolveBoundProperty(options?.snapshot, options?.nodeId, motion.sourceNodeId, trimmed);
+      const property = resolveBoundProperty(options?.snapshot, options?.nodeId, motion.sourceNodeId, trimmed, options?.dataService);
       const normalizedRules = normalizeFlowColorRulesForProperty(motion.colorRules, property);
       return {
         ...motion,
@@ -2613,12 +2929,15 @@ function updateDataMappingField(
     if (!isNodeMotionDataMappingProperty(input)) return null;
     if (input === motion.property) return motion;
     if (input === "flow-color") {
-      const boundProp = resolveBoundProperty(options?.snapshot, options?.nodeId, motion.sourceNodeId, motion.propertyKey);
-      const seededRules: NodeMotionColorRule[] | undefined = boundProp?.type === "boolean"
-        ? [{ operator: "eq", value: true, color: "#ef4444" }]
-        : boundProp?.type === "string"
-          ? undefined
-          : [{ operator: "gte", value: 50, color: "#ef4444" }];
+      const boundProp = resolveBoundProperty(options?.snapshot, options?.nodeId, motion.sourceNodeId, motion.propertyKey, options?.dataService);
+      const firstEnum = boundProp?.enumEntries[0];
+      const seededRules: NodeMotionColorRule[] | undefined = firstEnum !== undefined
+        ? [{ operator: "eq", value: firstEnum.value, color: "#ef4444" }]
+        : boundProp?.type === "boolean"
+          ? [{ operator: "eq", value: true, color: "#ef4444" }]
+          : boundProp?.type === "string"
+            ? undefined
+            : [{ operator: "gte", value: 50, color: "#ef4444" }];
       const next: FlowColorDataMappingMotion = {
         ...(motion.id !== undefined ? { id: motion.id } : {}),
         kind: "data-mapping",
@@ -2725,13 +3044,19 @@ function updateDataConditionTriggerField(
   trigger: NodeMotionDataConditionTrigger,
   field: "motion.dataSourceNode" | "motion.dataProperty" | "motion.dataOperator" | "motion.dataValue" | "motion.dataMax",
   input: string,
-  options?: { nodeId?: string; snapshot?: SceneSnapshot }
+  options?: BuildNodeMotionFieldsOptions
 ): NodeMotionDataConditionTrigger | null {
   if (field === "motion.dataSourceNode") {
     const resolved = resolveUpdatedDataSourceNodeId(input, options);
     if (!resolved.ok) return null;
-    const properties = resolveBoundQueryProperties(options?.snapshot, options?.nodeId, resolved.sourceNodeId);
-    const matching = properties.find((property) => property.key === trigger.propertyKey) ?? properties[0] ?? null;
+    const properties = getNodeMotionBoundProperties(options?.snapshot, options?.nodeId, resolved.sourceNodeId, {
+      dataService: options?.dataService,
+      numericOnly: false
+    });
+    const matching = properties.find((property) => property.key === trigger.propertyKey)
+      ?? properties.find((property) => property.source === "data")
+      ?? properties[0]
+      ?? null;
     const next: NodeMotionDataConditionTrigger = normalizeTriggerForProperty(
       { ...trigger, propertyKey: matching?.key ?? trigger.propertyKey },
       matching
@@ -2743,7 +3068,7 @@ function updateDataConditionTriggerField(
   if (field === "motion.dataProperty") {
     const trimmed = input.trim();
     if (!isValidNodeMotionDataPropertyKey(trimmed)) return null;
-    const property = resolveBoundProperty(options?.snapshot, options?.nodeId, trigger.sourceNodeId, trimmed);
+    const property = resolveBoundProperty(options?.snapshot, options?.nodeId, trigger.sourceNodeId, trimmed, options?.dataService);
     return normalizeTriggerForProperty({ ...trigger, propertyKey: trimmed }, property);
   }
   if (field === "motion.dataOperator") {
@@ -2768,7 +3093,7 @@ function updateDataConditionTriggerField(
       ? { ...trigger, max }
       : null;
   }
-  const property = resolveBoundProperty(options?.snapshot, options?.nodeId, trigger.sourceNodeId, trigger.propertyKey);
+  const property = resolveBoundProperty(options?.snapshot, options?.nodeId, trigger.sourceNodeId, trigger.propertyKey, options?.dataService);
   const parsed = parseDataConditionValueInput(input, trigger, property);
   if (parsed === null) return null;
   if (trigger.operator === "between") {
@@ -2797,8 +3122,11 @@ function normalizeTriggerForProperty(
   property: NodeMotionBoundProperty | null
 ): NodeMotionDataConditionTrigger {
   if (!property) return trigger;
+  const firstEnum = property.enumEntries[0];
   if (property.type === "number") {
-    const numericValue = typeof trigger.value === "number" && Number.isFinite(trigger.value) ? trigger.value : 0;
+    const numericValue = typeof trigger.value === "number" && Number.isFinite(trigger.value)
+      ? trigger.value
+      : (typeof firstEnum?.value === "number" ? firstEnum.value : 0);
     return trigger.operator === "between"
       ? { ...trigger, value: numericValue, max: Math.max(numericValue, trigger.max ?? numericValue + 10) }
       : { ...trigger, value: numericValue };
@@ -2808,8 +3136,8 @@ function normalizeTriggerForProperty(
     ...trigger,
     operator,
     value: property.type === "boolean"
-      ? (typeof trigger.value === "boolean" ? trigger.value : true)
-      : (typeof trigger.value === "string" ? trigger.value : "")
+      ? (typeof trigger.value === "boolean" ? trigger.value : (typeof firstEnum?.value === "boolean" ? firstEnum.value : true))
+      : (typeof trigger.value === "string" ? trigger.value : (typeof firstEnum?.value === "string" ? firstEnum.value : ""))
   };
   delete next.max;
   return next;
@@ -2931,7 +3259,7 @@ function buildFollowTargetOptions(
   return options;
 }
 
-function formatNodePath(snapshot: SceneSnapshot, nodeId: string): string {
+function formatNodePath(snapshot: Pick<SceneSnapshot, "nodes">, nodeId: string): string {
   const node = snapshot.nodes[nodeId];
   if (!node) return nodeId;
   const path = [node.name];
@@ -3397,10 +3725,16 @@ export const NODE_MOTION_INSPECTOR_MESSAGES = {
     "inspector.motion.part-missing": "One or more explode parts are currently unavailable or cannot be transformed independently. Restore or replace them.",
     "inspector.motion.camera-missing": "The referenced camera view is missing. Restore it or choose another saved camera view.",
     "inspector.motion.trigger-target-missing": "The configured trigger object is missing. Choose another object or restore it.",
-    "inspector.motion.data-binding-missing": "The referenced device data binding is missing. Bind the object or choose another data source.",
-    "inspector.motion.data-query-missing": "The data query for this device binding is missing.",
-    "inspector.motion.data-field-missing": "The configured device field is missing from the data query. Choose another field or restore it.",
-    "inspector.motion.data-field-type-mismatch": "The selected device field type is not compatible with this condition or mapping.",
+    "inspector.motion.data-binding-missing": "The referenced device binding is missing. Bind the model node or choose another data source.",
+    "inspector.motion.data-connection-missing": "The data source for this device binding is missing. Restore the data source or rebind the node.",
+    "inspector.motion.data-endpoints-incomplete": "The bound data source must configure both device list and real-time device endpoints.",
+    "inspector.motion.data-source-unresolved": "The referenced imported child node is unresolved after GLB replacement. Repair the asset or choose another data source.",
+    "inspector.motion.data-fields-loading": "Loading real-time device fields...",
+    "inspector.motion.data-fields-unavailable": "Real-time device fields have not loaded yet. Saved field keys remain editable; refresh to discover available fields.",
+    "inspector.motion.data-fields-offline": "Device real-time endpoint is currently unavailable. Saved field keys are preserved and remain editable.",
+    "inspector.motion.data-device-missing": "The bound device was not returned in the latest real-time response. Saved field keys remain editable.",
+    "inspector.motion.data-field-omitted": "This saved field is not present in the latest device response. Refresh or select another field.",
+    "inspector.motion.data-fields-refresh": "Refresh fields",
     "inspector.motion.invalidSpeed": "Enter a finite, nonzero speed. Use a negative value to reverse direction.",
     "inspector.motion.invalidDegrees": "Enter a finite target angle. Use 0 to return to the edit pose or a negative value to rotate in the opposite direction.",
     "inspector.motion.invalidDistance": "Enter a finite, nonzero distance. Use a negative value to move in the opposite direction.",
@@ -3605,6 +3939,7 @@ export const NODE_MOTION_INSPECTOR_MESSAGES = {
     "inspector.option.motion.dataOperator.eq.label": "Equals (=)",
     "inspector.option.motion.dataOperator.ne.label": "Not equals (≠)",
     "inspector.option.motion.dataOperator.between.label": "Between",
+    "inspector.option.motion.dataProperty.runningStatus.label": "Running status",
     "inspector.option.motion.boolean.true.label": "True",
     "inspector.option.motion.boolean.false.label": "False",
     "inspector.option.motion.materialProperty.color.label": "Color",
@@ -3629,9 +3964,8 @@ export const NODE_MOTION_INSPECTOR_MESSAGES = {
     "inspector.option.motion.trigger.scene-load.label": "On presentation enter",
     "inspector.option.motion.trigger.data-condition.label": "Device data condition",
     "inspector.option.motion.triggerTarget.self.label": "Current object",
-    "problem.dataConfigProblem.configMotionBindingMissing.detail": "Motion on node {nodeId} requires a device data binding on object {sourceNodeId}.",
-    "problem.dataConfigProblem.configMotionFieldMissing.detail": "Motion on node {nodeId} references field {propertyKey}, which is not mapped by query {queryId}.",
-    "problem.dataConfigProblem.configMotionFieldTypeMismatch.detail": "Motion on node {nodeId} cannot use field {propertyKey} ({actualType}) as {expectedType}.",
+    "problem.dataConfigProblem.configMotionBindingMissing.detail": "Motion on node {nodeId} requires a device binding on node {sourceNodeId}.",
+    "problem.dataConfigProblem.configMotionSourceUnresolved.detail": "Motion on node {nodeId} references unresolved imported node {sourceNodeId}, which requires repair after GLB replacement.",
     "problem.dataConfigProblem.configMotionPathMissing.detail": "Path progress mapping on node {nodeId} requires a configured path motion ({pathMotionId}).",
     "problem.dataConfigProblem.configMotionTargetMissing.detail": "Motion on node {nodeId} references target {targetNodeId}, which is currently unavailable.",
     "problem.dataConfigProblem.configMotionClipMissing.detail": "Motion on node {nodeId} references GLB animation clip {clipRef}, which is not available in the current asset.",
@@ -3734,10 +4068,16 @@ export const NODE_MOTION_INSPECTOR_MESSAGES = {
     "inspector.motion.part-missing": "有一个或多个展开部件暂时无法解析或无法独立变换，请恢复或重新选择部件。",
     "inspector.motion.camera-missing": "引用的相机视角暂时缺失，请恢复该视角或重新选择已保存的相机视角。",
     "inspector.motion.trigger-target-missing": "已配置的触发对象暂时缺失，请恢复该对象或重新选择触发对象。",
-    "inspector.motion.data-binding-missing": "引用的设备数据绑定缺失，请先为对象绑定数据或选择其他数据来源。",
-    "inspector.motion.data-query-missing": "该设备绑定指向的数据查询已缺失。",
-    "inspector.motion.data-field-missing": "已配置的设备字段在数据查询中缺失，请恢复该字段或重新选择。",
-    "inspector.motion.data-field-type-mismatch": "所选设备字段的类型与当前比较条件或映射不兼容。",
+    "inspector.motion.data-binding-missing": "引用的设备绑定缺失，请先为模型节点绑定设备或选择其他数据来源。",
+    "inspector.motion.data-connection-missing": "该设备绑定指向的数据源已缺失，请恢复数据源或重新绑定。",
+    "inspector.motion.data-endpoints-incomplete": "绑定数据源尚未配齐设备列表和设备实时数据两项标准接口。",
+    "inspector.motion.data-source-unresolved": "引用的 GLB 内部子节点在替换资源后未能解析，请修复资源或重新选择数据来源。",
+    "inspector.motion.data-fields-loading": "正在加载设备实时字段...",
+    "inspector.motion.data-fields-unavailable": "尚未加载设备实时字段。已保存的字段键可继续编辑，点击刷新可发现可用字段。",
+    "inspector.motion.data-fields-offline": "设备实时数据接口暂不可用。已保存的字段键已宽容保留并可继续编辑。",
+    "inspector.motion.data-device-missing": "最新实时响应中未返回已绑定设备，已保存的字段键已保留并可继续编辑。",
+    "inspector.motion.data-field-omitted": "当前设备实时响应暂缺该已保存字段，可刷新重试或切换为其他字段。",
+    "inspector.motion.data-fields-refresh": "刷新字段",
     "inspector.motion.invalidSpeed": "请输入有限的非零转速。负值表示反向旋转。",
     "inspector.motion.invalidDegrees": "请输入有限的目标角度。0 表示回到编辑姿态，负值表示反方向旋转。",
     "inspector.motion.invalidDistance": "请输入有限的非零位移。负值表示沿该轴反方向移动。",
@@ -3942,6 +4282,7 @@ export const NODE_MOTION_INSPECTOR_MESSAGES = {
     "inspector.option.motion.dataOperator.eq.label": "等于 (=)",
     "inspector.option.motion.dataOperator.ne.label": "不等于 (≠)",
     "inspector.option.motion.dataOperator.between.label": "区间内",
+    "inspector.option.motion.dataProperty.runningStatus.label": "运行状态",
     "inspector.option.motion.boolean.true.label": "是 (true)",
     "inspector.option.motion.boolean.false.label": "否 (false)",
     "inspector.option.motion.materialProperty.color.label": "颜色",
@@ -3966,9 +4307,8 @@ export const NODE_MOTION_INSPECTOR_MESSAGES = {
     "inspector.option.motion.trigger.scene-load.label": "进入展示模式",
     "inspector.option.motion.trigger.data-condition.label": "设备数据条件",
     "inspector.option.motion.triggerTarget.self.label": "当前对象",
-    "problem.dataConfigProblem.configMotionBindingMissing.detail": "节点 {nodeId} 的动效需要对象 {sourceNodeId} 配置设备数据绑定。",
-    "problem.dataConfigProblem.configMotionFieldMissing.detail": "节点 {nodeId} 的动效引用了字段 {propertyKey}，但查询 {queryId} 未映射该字段。",
-    "problem.dataConfigProblem.configMotionFieldTypeMismatch.detail": "节点 {nodeId} 的动效无法将字段 {propertyKey} ({actualType}) 用作 {expectedType}。",
+    "problem.dataConfigProblem.configMotionBindingMissing.detail": "节点 {nodeId} 的动效需要节点 {sourceNodeId} 配置设备绑定。",
+    "problem.dataConfigProblem.configMotionSourceUnresolved.detail": "节点 {nodeId} 的动效引用了替换资源后未解析的内部子节点 {sourceNodeId}。",
     "problem.dataConfigProblem.configMotionPathMissing.detail": "节点 {nodeId} 的路径进度映射缺少可用的路径动效 ({pathMotionId})。",
     "problem.dataConfigProblem.configMotionTargetMissing.detail": "节点 {nodeId} 的动效引用了暂时不可用的目标对象 {targetNodeId}。",
     "problem.dataConfigProblem.configMotionClipMissing.detail": "节点 {nodeId} 的动效引用了 GLB 动画片段 {clipRef}，但当前资源中不存在该片段。",

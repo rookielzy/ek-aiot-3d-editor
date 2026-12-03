@@ -57,6 +57,7 @@ import {
   validateNodeDeviceBindingInput,
   classifyDataConfigProblems,
   DATA_CONFIG_PROBLEM_CODES,
+  DATA_DEVICE_RUNNING_STATUS_KEY,
   isDataConfigProblemCode,
   createImportedGlbBindingDescriptor,
   createDisplayMessageDescriptor,
@@ -82,14 +83,18 @@ import {
   DEFAULT_ONE_WAY_TRANSLATION_MOTION,
   DEFAULT_SCALE_MOTION,
   DEFAULT_UV_MOTION,
+  collectNodeMotionDataConnectionIds,
   createDefaultUvMotion,
   createNodeMotionForNode,
   doNodeMotionPropertyChannelsOverlap,
   evaluateNodeMotionDataCondition,
   evaluateNodeMotionDataMapping,
   evaluateUvMotionPhaseDelta,
+  getFlowColorRuleValueOptions,
   getNodeAvailableMaterialSlots,
+  getNodeMotionBoundProperties,
   getNodeMotionDataProblemKey,
+  getNodeMotionDataSourceCandidates,
   getNodeMotionPropertyChannel,
   getNodeMotions,
   inspectNodeMotionDataConfig,
@@ -113,6 +118,7 @@ import {
   NODE_MOTION_UV_PRESETS,
   NODE_MOTION_UV_SOURCES,
   NODE_MOTION_UV_TEXTURE_SLOTS,
+  resolveNodeMotionDataInspectorState,
   resolveNodeMotionUvAction,
   resolveNodeMotionUvTextureSlot,
   resolveNodeUvMaterialSlot,
@@ -124,9 +130,12 @@ import {
   type DataMappingMotion,
   type FixedRotationMotion,
   type MaterialTransitionMotion,
+  type NodeMotionBoundProperty,
   type NodeMotionDataConditionTrigger,
   type NodeMotionDataConfigInspection,
+  type NodeMotionDataInspectorState,
   type NodeMotionDataMappingAssignment,
+  type NodeMotionDataSourceCandidate,
   type NodeMotionEasing,
   type NodeMotionPlayback,
   type NodeMotionScaleOrigin,
@@ -1044,8 +1053,11 @@ describe("core public API", () => {
     expect(DATA_CONFIG_PROBLEM_CODES).toContain("config-connection-endpoints-incomplete");
     expect(DATA_CONFIG_PROBLEM_CODES).toContain("config-binding-target-unresolved");
     expect(DATA_CONFIG_PROBLEM_CODES).toContain("config-motion-binding-missing");
+    expect(DATA_CONFIG_PROBLEM_CODES).toContain("config-motion-source-unresolved");
+    expect(DATA_DEVICE_RUNNING_STATUS_KEY).toBe("runningStatus");
     expect(isDataConfigProblemCode("config-connection-missing")).toBe(true);
     expect(isDataConfigProblemCode("config-motion-binding-missing")).toBe(true);
+    expect(isDataConfigProblemCode("config-motion-source-unresolved")).toBe(true);
     expect(isDataConfigProblemCode("query-missing")).toBe(false);
     expect(restoreOutcome.kind).toBe("none");
 
@@ -1053,6 +1065,14 @@ describe("core public API", () => {
     const mappingAssignment: NodeMotionDataMappingAssignment = { nodeId: "missing-node", motionIndex: 0, property: "rotation", axis: "y", value: 37.8 };
     const trigger: NodeMotionDataConditionTrigger = { ...DEFAULT_NODE_MOTION_DATA_TRIGGER, propertyKey: "temperature", value: 80 };
     const inspection: NodeMotionDataConfigInspection | null = inspectNodeMotionDataConfig(snapshot, "missing-node", mapping);
+    const candidates: NodeMotionDataSourceCandidate[] = getNodeMotionDataSourceCandidates(snapshot);
+    const boundProps: readonly NodeMotionBoundProperty[] = getNodeMotionBoundProperties(snapshot, "missing-node");
+    const inspectorState: NodeMotionDataInspectorState | null = resolveNodeMotionDataInspectorState(snapshot, "missing-node", mapping);
+    expect(candidates).toEqual([]);
+    expect(boundProps).toEqual([]);
+    expect(collectNodeMotionDataConnectionIds(snapshot)).toEqual([]);
+    expect(getFlowColorRuleValueOptions({ operator: "eq", value: 1, color: "#ef4444" }, snapshot, "missing-node")).toBeNull();
+    expect(inspectorState?.configStatus).toBe("binding-missing");
     expect(mappingAssignment.value).toBe(37.8);
     expect(NODE_MOTION_DATA_OPERATORS).toContain("gt");
     expect(NODE_MOTION_DATA_MAPPING_PROPERTIES).toEqual(["rotation", "position", "path-progress", "flow-speed", "flow-color"]);

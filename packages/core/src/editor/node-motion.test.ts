@@ -1,14 +1,42 @@
 import { describe, expect, it } from "vitest";
 import { BoxGeometry, ClampToEdgeWrapping, Color, Group, Mesh, MeshBasicMaterial, MeshStandardMaterial, Points, RepeatWrapping, Texture, Vector3 } from "three";
 import { GLTFLoader } from "three/examples/jsm/loaders/GLTFLoader.js";
-import { AssetResolverBridge, attachGlbImportManifestMetadata, buildDataConfigProblems, buildNodeMotionFields, buildSaveDataConnectionCommand, buildSaveDataObjectBindingCommand, buildSaveDataQueryCommand, buildWorkbenchModel, computeExplodePartOffset, computePathMotionLength, createDefaultDataQueryUpdatePolicy, createDefaultParticleMotion, createDefaultUvMotion, createEditor, createGlbImportManifest, createNodeClipboardPayload, createNodeMotionForNode, DEFAULT_CAMERA_TRANSITION_MOTION, DEFAULT_DATA_MAPPING_MOTION, DEFAULT_EXPLODE_MOTION, DEFAULT_FLOW_INDICATOR_MOTION, DEFAULT_FOLLOW_MOTION, DEFAULT_GLB_CLIP_MOTION, DEFAULT_LOOK_AT_MOTION, DEFAULT_PARTICLE_MOTION, DEFAULT_PATH_MOTION, DEFAULT_SCALE_MOTION, DEFAULT_SCAN_LIGHT_MOTION, DEFAULT_UV_MOTION, doNodeMotionPropertyChannelsOverlap, evaluateExplodeFrame, evaluateFlowIndicatorPhaseDelta, evaluateGlbClipFrame, evaluateNodeMotionDataCondition, evaluateNodeMotionDataMapping, evaluateNodeMotionFlowColorMapping, evaluatePathMotionSample, evaluateScanLightBandCenter, evaluateUvMotionPhaseDelta, getGlbAnimationClipsFromSnapshot, getNodeAvailableMaterialSlots, getNodeMotionPropertyChannel, getNodeMotionPropertyChannels, getNodeMotions, getNodeMotionPreviewStatusKey, getTimelineActionNodeMotionCandidates, isCameraTransitionMotion, isNodeMotionCameraViewResolved, isNodeMotionClipMissing, isNodeMotionClipResolvedInSnapshot, isNodeMotionExplodePartResolved, isNodeMotionFlowColorTargetTextureOnly, isNodeMotionFlowMissing, isNodeMotionFollowTargetResolved, isNodeMotionTargetMissing, isNodeMotionTriggerTargetMissing, isNodeMotionUvMaterialSlotMissing, isNodeMotionUvMaterialSlotResolvedInSnapshot, isUvMotion, NODE_MOTION_DATA_MAPPING_PROPERTIES, NODE_MOTION_DATA_OPERATORS, NODE_MOTION_EASINGS, NODE_MOTION_EXPLODE_ACTIONS, NODE_MOTION_FLOW_DIRECTIONS, NODE_MOTION_FLOW_SHAPES, NODE_MOTION_FOLLOW_AXES, NODE_MOTION_KINDS, NODE_MOTION_LOOK_AT_AXES, NODE_MOTION_PARTICLE_ACTIONS, NODE_MOTION_PARTICLE_MAX_COUNT, NODE_MOTION_PARTICLE_PRESETS, NODE_MOTION_PATH_FORWARD_AXES, NODE_MOTION_PATH_TIMING_MODES, NODE_MOTION_SCALE_ORIGINS, NODE_MOTION_SCAN_DIRECTIONS, NODE_MOTION_TRIGGER_KINDS, NODE_MOTION_UV_ACTIONS, NODE_MOTION_UV_AXES, NODE_MOTION_UV_DIRECTIONS, NODE_MOTION_UV_PRESETS, NODE_MOTION_UV_SOURCES, NODE_MOTION_UV_TEXTURE_SLOTS, planGlbImportRemap, resolveGlbAnimationClip, resolveNodeMotionCameraView, resolveNodeMotionFlowTarget, resolveNodeMotionParticleAction, resolveNodeMotionPathTarget, resolveNodeMotionTrigger, resolveNodeMotionUvAction, resolveNodeMotionUvTextureSlot, resolvePathMotionDurationSeconds, resolveTimelineNodeMotionAction, supportsNodeExplodeMotion, supportsNodeFlowIndicatorMotion, supportsNodeGlbClipMotion, supportsNodeParticleMotion, supportsNodeScaleMotion, supportsNodeScanLightMotion, supportsNodeUvMotion, updateNodeMotionField, validateSceneSnapshot, wrapUvMotionPhase, type CameraTransitionMotion, type DataMappingMotion, type DataRequestExecutor, type DataResponseDescriptor, type Editor, type ExplodeMotion, type FlowColorDataMappingMotion, type FlowIndicatorMotion, type FollowMotion, type GlbClipMotion, type LookAtMotion, type NodeMotion, type NodeMotionDataConditionTrigger, type NodeMotionUvTextureSlot, type ParticleMotion, type PathMotion, type ScaleMotion, type ScanLightMotion, type SceneImportedGlbNode, type UvMotion } from "../index";
+import { AssetResolverBridge, attachGlbImportManifestMetadata, buildDataConfigProblems, buildNodeMotionFields, buildSaveDataConnectionCommand, buildSaveNodeDeviceBindingCommand, buildWorkbenchModel, computeExplodePartOffset, computePathMotionLength, createDefaultParticleMotion, createDefaultUvMotion, createEditor, createGlbImportManifest, createNodeClipboardPayload, createNodeMotionForNode, DEFAULT_CAMERA_TRANSITION_MOTION, DEFAULT_DATA_MAPPING_MOTION, DEFAULT_EXPLODE_MOTION, DEFAULT_FLOW_INDICATOR_MOTION, DEFAULT_FOLLOW_MOTION, DEFAULT_GLB_CLIP_MOTION, DEFAULT_LOOK_AT_MOTION, DEFAULT_PARTICLE_MOTION, DEFAULT_PATH_MOTION, DEFAULT_SCALE_MOTION, DEFAULT_SCAN_LIGHT_MOTION, DEFAULT_UV_MOTION, doNodeMotionPropertyChannelsOverlap, evaluateExplodeFrame, evaluateFlowIndicatorPhaseDelta, evaluateGlbClipFrame, evaluateNodeMotionDataCondition, evaluateNodeMotionDataMapping, evaluateNodeMotionFlowColorMapping, evaluatePathMotionSample, evaluateScanLightBandCenter, evaluateUvMotionPhaseDelta, getGlbAnimationClipsFromSnapshot, getNodeAvailableMaterialSlots, getNodeMotionPropertyChannel, getNodeMotionPropertyChannels, getNodeMotions, getNodeMotionPreviewStatusKey, getTimelineActionNodeMotionCandidates, isCameraTransitionMotion, isNodeMotionCameraViewResolved, isNodeMotionClipMissing, isNodeMotionClipResolvedInSnapshot, isNodeMotionExplodePartResolved, isNodeMotionFlowColorTargetTextureOnly, isNodeMotionFlowMissing, isNodeMotionFollowTargetResolved, isNodeMotionTargetMissing, isNodeMotionTriggerTargetMissing, isNodeMotionUvMaterialSlotMissing, isNodeMotionUvMaterialSlotResolvedInSnapshot, isUvMotion, NODE_MOTION_DATA_MAPPING_PROPERTIES, NODE_MOTION_DATA_OPERATORS, NODE_MOTION_EASINGS, NODE_MOTION_EXPLODE_ACTIONS, NODE_MOTION_FLOW_DIRECTIONS, NODE_MOTION_FLOW_SHAPES, NODE_MOTION_FOLLOW_AXES, NODE_MOTION_KINDS, NODE_MOTION_LOOK_AT_AXES, NODE_MOTION_PARTICLE_ACTIONS, NODE_MOTION_PARTICLE_MAX_COUNT, NODE_MOTION_PARTICLE_PRESETS, NODE_MOTION_PATH_FORWARD_AXES, NODE_MOTION_PATH_TIMING_MODES, NODE_MOTION_SCALE_ORIGINS, NODE_MOTION_SCAN_DIRECTIONS, NODE_MOTION_TRIGGER_KINDS, NODE_MOTION_UV_ACTIONS, NODE_MOTION_UV_AXES, NODE_MOTION_UV_DIRECTIONS, NODE_MOTION_UV_PRESETS, NODE_MOTION_UV_SOURCES, NODE_MOTION_UV_TEXTURE_SLOTS, planGlbImportRemap, resolveGlbAnimationClip, resolveNodeMotionCameraView, resolveNodeMotionFlowTarget, resolveNodeMotionParticleAction, resolveNodeMotionPathTarget, resolveNodeMotionTrigger, resolveNodeMotionUvAction, resolveNodeMotionUvTextureSlot, resolvePathMotionDurationSeconds, resolveTimelineNodeMotionAction, supportsNodeExplodeMotion, supportsNodeFlowIndicatorMotion, supportsNodeGlbClipMotion, supportsNodeParticleMotion, supportsNodeScaleMotion, supportsNodeScanLightMotion, supportsNodeUvMotion, updateNodeMotionField, validateSceneSnapshot, wrapUvMotionPhase, type CameraTransitionMotion, type DataDeviceEndpointRequest, type DataDeviceRealtimeField, type DataDeviceRealtimeItem, type DataMappingMotion, type DataRequestExecutor, type DataResponseDescriptor, type Editor, type ExplodeMotion, type FlowColorDataMappingMotion, type FlowIndicatorMotion, type FollowMotion, type GlbClipMotion, type LookAtMotion, type NodeMotion, type NodeMotionDataConditionTrigger, type NodeMotionUvTextureSlot, type ParticleMotion, type PathMotion, type ScaleMotion, type ScanLightMotion, type SceneImportedGlbNode, type UvMotion } from "../index";
+
+const TEST_STANDARD_DEVICE_ENDPOINTS: Record<"deviceList" | "deviceRealtime", DataDeviceEndpointRequest> = {
+  deviceList: { method: "GET", readOnly: true, path: "/api/devices", parameters: [] },
+  deviceRealtime: { method: "GET", readOnly: true, path: "/api/devices/realtime", parameters: [] }
+};
+
+function makeRealtimeDevice(
+  deviceId: string,
+  values: Record<string, number | string | boolean | null>,
+  runningStatus = 1
+): DataDeviceRealtimeItem {
+  const data: DataDeviceRealtimeField[] = Object.entries(values).map(([key, value]) => ({
+    key,
+    desc: key,
+    valueType: typeof value === "boolean" ? "boolean" : typeof value === "string" ? "string" : "number",
+    value
+  }));
+  return {
+    deviceId,
+    runningStatus,
+    runningStatusEnum: [
+      { value: 0, desc: "Stopped" },
+      { value: 1, desc: "Running" },
+      { value: 2, desc: "Fault" }
+    ],
+    data
+  };
+}
 
 describe("node motion authoring", () => {
   it("commits, validates, copies, removes, and restores motion through Editor", () => {
     const editor = createEditor();
     editor.dispatch({ type: "import-glb", objectId: "fan", asset: { id: "fan-asset" } });
     const legacy = createEditor({ snapshot: { ...editor.getSnapshot(), version: 9 } });
-    expect(legacy.getSnapshot().version).toBe(10);
+    expect(legacy.getSnapshot().version).toBe(11);
     expect(legacy.getSnapshot().nodes.fan).not.toHaveProperty("motion");
 
     const initial: NodeMotion = { kind: "continuous-spin", axis: "y", degreesPerSecond: 90 };
@@ -1735,14 +1763,12 @@ describe("node motion authoring", () => {
       frame(5000); // End of return leg: back to base 0°
       expect(angleDeg()).toBeCloseTo(0, 2);
 
-      // Real-time data color holds control over material.color (ADR 0002) and cleans up cleanly.
-      runtime.setDataColors?.([{ objectNodeId: "unit", color: "#00ff00" }]);
+      // Material color transition plays in parallel and cleans up cleanly on exit.
+      expect(runtime.triggerPresentationNode?.(panelId, "alert")).toBe(true);
       frame(5100);
-      expect((panelMesh.material as MeshStandardMaterial).color.getHex()).toBe(0x00ff00);
-      expect(runtime.triggerPresentationNode?.(panelId, "alert")).toBe(false);
-      expect((panelMesh.material as MeshStandardMaterial).color.getHex()).toBe(0x00ff00);
+      frame(6100);
+      expect((panelMesh.material as MeshStandardMaterial).color.getHex()).toBe(0xef4444);
 
-      runtime.setDataColors?.([]);
       runtime.setPresentationMode?.(false);
       expect(panelMesh.material).toBe(panelMat);
       expect(panel.quaternion.equals(baseQuat)).toBe(true);
@@ -2462,13 +2488,12 @@ describe("device data motion authoring, evaluation, and diagnostics", () => {
       pending!(time);
     };
 
-    let currentPayload: Record<string, unknown> = {
-      items: [{ id: "valve-01", temp: 45, opening: 42, stroke: 25 }]
-    };
+    let currentTelemetry = { temperature: 45, opening: 42, stroke: 25 };
     let responseStatus = 200;
     const executor: DataRequestExecutor = async (): Promise<DataResponseDescriptor> => ({
       status: responseStatus,
-      body: JSON.stringify(currentPayload)
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify([makeRealtimeDevice("valve-01", currentTelemetry)])
     });
 
     const editor = createEditor({ executor });
@@ -2483,78 +2508,23 @@ describe("device data motion authoring, evaluation, and diagnostics", () => {
       expect(imported.ok).toBe(true);
       const handleId = Object.values(editor.getSnapshot().nodes).find((node) => node.name === "ValveHandle")!.id;
 
-      // Configure data connection, query, and binding on owner object "valve"
+      // Configure data connection with standard endpoints and binding on owner object "valve"
       const connCmd = buildSaveDataConnectionCommand(editor.getSnapshot(), {
         id: "conn-plant",
         name: "Plant API",
         baseUrl: "https://plant.example.test",
         auth: { kind: "none" },
         headers: {},
-        timeoutMs: 5_000
+        timeoutMs: 5_000,
+        deviceEndpoints: TEST_STANDARD_DEVICE_ENDPOINTS
       });
       expect(connCmd.ok).toBe(true);
       expect(editor.dispatch(connCmd.ok ? connCmd.command : { type: "select-node", nodeId: null }).ok).toBe(true);
 
-      const queryCmd = buildSaveDataQueryCommand(editor.getSnapshot(), {
-        id: "query-valve",
+      const bindingCmd = buildSaveNodeDeviceBindingCommand(editor.getSnapshot(), {
+        nodeId: "valve",
         connectionId: "conn-plant",
-        name: "Valve Telemetry",
-        path: "/api/valves",
-        parameters: [],
-        updatePolicy: createDefaultDataQueryUpdatePolicy(),
-        mapping: {
-          mode: "array",
-          root: [{ kind: "key", key: "items" }],
-          identity: { kind: "path", path: [{ kind: "key", key: "id" }], valueType: "string" },
-          displayName: null,
-          observedAt: null,
-          sourceQuality: null,
-          properties: [
-            {
-              key: "temperature",
-              label: "Temperature",
-              type: "number",
-              nullable: false,
-              unit: "°C",
-              source: [{ kind: "key", key: "temp" }],
-              transform: { kind: "raw" },
-              range: null,
-              allowed: null
-            },
-            {
-              key: "opening",
-              label: "Opening",
-              type: "number",
-              nullable: false,
-              unit: "%",
-              source: [{ kind: "key", key: "opening" }],
-              transform: { kind: "raw" },
-              range: null,
-              allowed: null
-            },
-            {
-              key: "stroke",
-              label: "Stroke",
-              type: "number",
-              nullable: false,
-              unit: "%",
-              source: [{ kind: "key", key: "stroke" }],
-              transform: { kind: "raw" },
-              range: null,
-              allowed: null
-            }
-          ]
-        }
-      });
-      expect(queryCmd.ok).toBe(true);
-      expect(editor.dispatch(queryCmd.ok ? queryCmd.command : { type: "select-node", nodeId: null }).ok).toBe(true);
-
-      const bindingCmd = buildSaveDataObjectBindingCommand(editor.getSnapshot(), {
-        objectNodeId: "valve",
-        queryId: "query-valve",
-        deviceId: "valve-01",
-        enabled: true,
-        details: [{ key: "temperature" }, { key: "opening" }]
+        deviceId: "valve-01"
       });
       expect(bindingCmd.ok).toBe(true);
       expect(editor.dispatch(bindingCmd.ok ? bindingCmd.command : { type: "select-node", nodeId: null }).ok).toBe(true);
@@ -2658,9 +2628,9 @@ describe("device data motion authoring, evaluation, and diagnostics", () => {
       runtime.stopNodeMotionPreview?.();
       expect(angleDegrees()).toBeCloseTo(0, 4);
 
-      // Enter presentation mode -> auto-starts data preview and applies initial reading (temp=45, opening=42)
+      // Enter presentation mode -> subscribes to deviceRealtime and applies initial reading (temp=45, opening=42)
       runtime.setPresentationMode?.(true);
-      await editor.getDataService!().refreshPreview();
+      await editor.getDataService!().refreshDeviceRealtime("conn-plant");
 
       // Valve opening 42% maps to 37.8°; temperature 45 <= 80 so alarm has NOT started
       expect(angleDegrees()).toBeCloseTo(37.8, 2);
@@ -2677,8 +2647,8 @@ describe("device data motion authoring, evaluation, and diagnostics", () => {
       expect(valveHandle.position.y).toBeCloseTo(basePosY + 1, 3);
 
       // New reading arrives: opening changes 42% -> 80% (72°), temperature rises 45 -> 85 (> 80 triggers alarm!)
-      currentPayload = { items: [{ id: "valve-01", temp: 85, opening: 80, stroke: 75 }] };
-      await editor.getDataService!().refreshPreview();
+      currentTelemetry = { temperature: 85, opening: 80, stroke: 75 };
+      await editor.getDataService!().refreshDeviceRealtime("conn-plant");
       expect(angleDegrees()).toBeCloseTo(72, 2);
       expect(valveHandle.position.y).toBeCloseTo(basePosY + 1, 3);
       frame(3000);
@@ -2688,27 +2658,27 @@ describe("device data motion authoring, evaluation, and diagnostics", () => {
       expect(alarmMaterial.emissiveIntensity).toBeCloseTo(1.5, 3);
 
       // Staying above threshold (temp=92) does not re-trigger / reset the held alarm
-      currentPayload = { items: [{ id: "valve-01", temp: 92, opening: 10, stroke: 75 }] };
-      await editor.getDataService!().refreshPreview();
+      currentTelemetry = { temperature: 92, opening: 10, stroke: 75 };
+      await editor.getDataService!().refreshDeviceRealtime("conn-plant");
       expect(angleDegrees()).toBeCloseTo(9, 2);
       expect((valveHandle.material as MeshStandardMaterial).emissiveIntensity).toBeCloseTo(1.5, 3);
 
       // Transport error restores mapped angle to base pose; recovery re-applies live reading
       responseStatus = 500;
-      await editor.getDataService!().refreshPreview();
+      await editor.getDataService!().refreshDeviceRealtime("conn-plant");
       expect(angleDegrees()).toBeCloseTo(0, 2);
 
       responseStatus = 200;
-      currentPayload = { items: [{ id: "valve-01", temp: 50, opening: 50, stroke: 50 }] };
-      await editor.getDataService!().refreshPreview();
+      currentTelemetry = { temperature: 50, opening: 50, stroke: 50 };
+      await editor.getDataService!().refreshDeviceRealtime("conn-plant");
       expect(angleDegrees()).toBeCloseTo(45, 2);
 
-      // Exit presentation mode restores edit pose, authored material, and stops auto-started preview
+      // Exit presentation mode restores edit pose, authored material, and releases realtime subscription
       runtime.setPresentationMode?.(false);
       expect(angleDegrees()).toBeCloseTo(0, 4);
       expect(valveHandle.position.y).toBeCloseTo(basePosY, 4);
       expect(valveHandle.material).toBe(authoredMaterial);
-      expect(editor.getDataService!().getObjectDataState().preview.enabled).toBe(false);
+      expect(editor.getDataService!().getDeviceRealtimeState("conn-plant").subscriberCount).toBe(0);
     } finally {
       editor.dispose();
     }
@@ -2740,49 +2710,16 @@ describe("device data motion authoring, evaluation, and diagnostics", () => {
       baseUrl: "https://plant.example.test",
       auth: { kind: "bearer", credentialRef: "plant-token" },
       headers: {},
-      timeoutMs: 5_000
+      timeoutMs: 5_000,
+      deviceEndpoints: TEST_STANDARD_DEVICE_ENDPOINTS
     });
     expect(connCmd.ok).toBe(true);
     expect(author.dispatch(connCmd.ok ? connCmd.command : { type: "select-node", nodeId: null }).ok).toBe(true);
 
-    const queryCmd = buildSaveDataQueryCommand(author.getSnapshot(), {
-      id: "query-valve",
+    const bindingCmd = buildSaveNodeDeviceBindingCommand(author.getSnapshot(), {
+      nodeId: "valve",
       connectionId: "conn-plant",
-      name: "Valve Telemetry",
-      path: "/api/valves",
-      parameters: [],
-      updatePolicy: createDefaultDataQueryUpdatePolicy(),
-      mapping: {
-        mode: "array",
-        root: [{ kind: "key", key: "items" }],
-        identity: { kind: "path", path: [{ kind: "key", key: "id" }], valueType: "string" },
-        displayName: null,
-        observedAt: null,
-        sourceQuality: null,
-        properties: [
-          {
-            key: "opening",
-            label: "Opening",
-            type: "number",
-            nullable: false,
-            unit: "%",
-            source: [{ kind: "key", key: "opening" }],
-            transform: { kind: "raw" },
-            range: null,
-            allowed: null
-          }
-        ]
-      }
-    });
-    expect(queryCmd.ok).toBe(true);
-    expect(author.dispatch(queryCmd.ok ? queryCmd.command : { type: "select-node", nodeId: null }).ok).toBe(true);
-
-    const bindingCmd = buildSaveDataObjectBindingCommand(author.getSnapshot(), {
-      objectNodeId: "valve",
-      queryId: "query-valve",
-      deviceId: "valve-01",
-      enabled: true,
-      details: [{ key: "opening" }]
+      deviceId: "valve-01"
     });
     expect(bindingCmd.ok).toBe(true);
     expect(author.dispatch(bindingCmd.ok ? bindingCmd.command : { type: "select-node", nodeId: null }).ok).toBe(true);
@@ -2832,7 +2769,8 @@ describe("device data motion authoring, evaluation, and diagnostics", () => {
       reopened.getDataService!().setHostCapabilities({
         executor: async () => ({
           status: 200,
-          body: JSON.stringify({ items: [{ id: "valve-01", opening: 42 }] })
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify([makeRealtimeDevice("valve-01", { opening: 42 })])
         }),
         credentials: [{ ref: "plant-token", label: "Plant Token", available: true }],
         authRevision: 1
@@ -2845,7 +2783,7 @@ describe("device data motion authoring, evaluation, and diagnostics", () => {
       const baseQuat = valveHandle.quaternion.clone();
 
       runtime.setPresentationMode?.(true);
-      await reopened.getDataService!().refreshPreview();
+      await reopened.getDataService!().refreshDeviceRealtime("conn-plant");
       expect(valveHandle.quaternion.angleTo(baseQuat) * (180 / Math.PI)).toBeCloseTo(37.8, 2);
       runtime.setPresentationMode?.(false);
     } finally {
@@ -2864,7 +2802,8 @@ describe("device data motion authoring, evaluation, and diagnostics", () => {
     let loadGate: Promise<void> = Promise.resolve();
     const executor: DataRequestExecutor = async () => ({
       status: 200,
-      body: JSON.stringify({ items: [{ id: "sensor-1", temp: 95 }] })
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify([makeRealtimeDevice("sensor-1", { temperature: 95 })])
     });
 
     const editor = createEditor({ executor });
@@ -2885,47 +2824,18 @@ describe("device data motion authoring, evaluation, and diagnostics", () => {
         baseUrl: "https://plant.example.test",
         auth: { kind: "none" },
         headers: {},
-        timeoutMs: 5_000
+        timeoutMs: 5_000,
+        deviceEndpoints: TEST_STANDARD_DEVICE_ENDPOINTS
       });
       expect(connCmd.ok && editor.dispatch(connCmd.command).ok).toBe(true);
-      const queryCmd = buildSaveDataQueryCommand(editor.getSnapshot(), {
-        id: "query-1",
+      const bindingCmd = buildSaveNodeDeviceBindingCommand(editor.getSnapshot(), {
+        nodeId: "sensor",
         connectionId: "conn-1",
-        name: "Telemetry",
-        path: "/api/telemetry",
-        parameters: [],
-        updatePolicy: createDefaultDataQueryUpdatePolicy(),
-        mapping: {
-          mode: "array",
-          root: [{ kind: "key", key: "items" }],
-          identity: { kind: "path", path: [{ kind: "key", key: "id" }], valueType: "string" },
-          displayName: null,
-          observedAt: null,
-          sourceQuality: null,
-          properties: [{
-            key: "temperature",
-            label: "Temperature",
-            type: "number",
-            nullable: false,
-            unit: "°C",
-            source: [{ kind: "key", key: "temp" }],
-            transform: { kind: "raw" },
-            range: null,
-            allowed: null
-          }]
-        }
-      });
-      expect(queryCmd.ok && editor.dispatch(queryCmd.command).ok).toBe(true);
-      const bindingCmd = buildSaveDataObjectBindingCommand(editor.getSnapshot(), {
-        objectNodeId: "sensor",
-        queryId: "query-1",
-        deviceId: "sensor-1",
-        enabled: true,
-        details: [{ key: "temperature" }]
+        deviceId: "sensor-1"
       });
       expect(bindingCmd.ok && editor.dispatch(bindingCmd.command).ok).toBe(true);
 
-      // 1. Without any data-linked motions, entering presentation mode must NOT auto-start data preview
+      // 1. Without any data-linked motions, entering presentation mode must NOT subscribe to deviceRealtime
       const frames = new Map<number, FrameRequestCallback>();
       let handle = 0;
       const mount = () => editor.mountRuntime({
@@ -2954,7 +2864,7 @@ describe("device data motion authoring, evaluation, and diagnostics", () => {
       const runtime1 = mount();
       await runtime1.project();
       runtime1.setPresentationMode?.(true);
-      expect(editor.getDataService!().getObjectDataState().preview.enabled).toBe(false);
+      expect(editor.getDataService!().getDeviceRealtimeState("conn-1").subscriberCount).toBe(0);
       runtime1.setPresentationMode?.(false);
 
       // 2. With a data-condition motion, if a high reading arrives while projection is still pending,
@@ -2976,8 +2886,8 @@ describe("device data motion authoring, evaluation, and diagnostics", () => {
       const runtime2 = mount();
       const pendingProject = runtime2.project();
       runtime2.setPresentationMode?.(true);
-      await editor.getDataService!().refreshPreview(); // temp=95 arrives while projection is still pending!
-      expect(editor.getDataService!().getObjectDataState().preview.enabled).toBe(true);
+      await editor.getDataService!().refreshDeviceRealtime("conn-1"); // temp=95 arrives while projection is still pending!
+      expect(editor.getDataService!().getDeviceRealtimeState("conn-1").subscriberCount).toBe(1);
 
       resolveLoad();
       await pendingProject;
@@ -2993,10 +2903,10 @@ describe("device data motion authoring, evaluation, and diagnostics", () => {
       step(300);
       expect(head.quaternion.angleTo(baseQuat) * (180 / Math.PI)).toBeCloseTo(90, 1);
 
-      // 3. Remounting / unmounting runtime during presentation stops auto-started preview cleanly
+      // 3. Remounting / unmounting runtime during presentation releases realtime subscription cleanly
       loadGate = Promise.resolve();
       const runtime3 = mount();
-      expect(editor.getDataService!().getObjectDataState().preview.enabled).toBe(false);
+      expect(editor.getDataService!().getDeviceRealtimeState("conn-1").subscriberCount).toBe(0);
       await runtime3.project();
     } finally {
       editor.dispose();
@@ -3293,9 +3203,8 @@ describe("device data motion authoring, evaluation, and diagnostics", () => {
     let progressReading = 42;
     const executor: DataRequestExecutor = async () => ({
       status: 200,
-      body: JSON.stringify({
-        items: [{ id: "agv-01", progress: progressReading }]
-      })
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify([makeRealtimeDevice("agv-01", { progress: progressReading })])
     });
 
     const author = createEditor({ executor });
@@ -3319,43 +3228,14 @@ describe("device data motion authoring, evaluation, and diagnostics", () => {
         baseUrl: "https://fleet.example.test",
         auth: { kind: "none" },
         headers: {},
-        timeoutMs: 5_000
+        timeoutMs: 5_000,
+        deviceEndpoints: TEST_STANDARD_DEVICE_ENDPOINTS
       });
       expect(connCmd.ok && author.dispatch(connCmd.command).ok).toBe(true);
-      const queryCmd = buildSaveDataQueryCommand(author.getSnapshot(), {
-        id: "query-agv",
+      const bindingCmd = buildSaveNodeDeviceBindingCommand(author.getSnapshot(), {
+        nodeId: "agv",
         connectionId: "conn-agv",
-        name: "AGV Telemetry",
-        path: "/api/agv",
-        parameters: [],
-        updatePolicy: createDefaultDataQueryUpdatePolicy(),
-        mapping: {
-          mode: "array",
-          root: [{ kind: "key", key: "items" }],
-          identity: { kind: "path", path: [{ kind: "key", key: "id" }], valueType: "string" },
-          displayName: null,
-          observedAt: null,
-          sourceQuality: null,
-          properties: [{
-            key: "progress",
-            label: "Route progress",
-            type: "number",
-            nullable: false,
-            unit: "%",
-            source: [{ kind: "key", key: "progress" }],
-            transform: { kind: "raw" },
-            range: null,
-            allowed: null
-          }]
-        }
-      });
-      expect(queryCmd.ok && author.dispatch(queryCmd.command).ok).toBe(true);
-      const bindingCmd = buildSaveDataObjectBindingCommand(author.getSnapshot(), {
-        objectNodeId: "agv",
-        queryId: "query-agv",
-        deviceId: "agv-01",
-        enabled: true,
-        details: [{ key: "progress" }]
+        deviceId: "agv-01"
       });
       expect(bindingCmd.ok && author.dispatch(bindingCmd.command).ok).toBe(true);
 
@@ -3463,7 +3343,7 @@ describe("device data motion authoring, evaluation, and diagnostics", () => {
 
         // Presentation mode: live progress 42% -> (3.36, 0, 0) facing +X
         runtime.setPresentationMode?.(true);
-        await reopened.getDataService!().refreshPreview();
+        await reopened.getDataService!().refreshDeviceRealtime("conn-agv");
         expect(agv.position.x).toBeCloseTo(3.36, 3);
         expect(agv.position.y).toBeCloseTo(0, 3);
         expect(agv.position.z).toBeCloseTo(0, 3);
@@ -3481,7 +3361,7 @@ describe("device data motion authoring, evaluation, and diagnostics", () => {
 
         // Live progress moves past the turn to 75% -> (4, 0, 2) facing +Z!
         progressReading = 75;
-        await reopened.getDataService!().refreshPreview();
+        await reopened.getDataService!().refreshDeviceRealtime("conn-agv");
         expect(agv.position.x).toBeCloseTo(4, 3);
         expect(agv.position.z).toBeCloseTo(2, 3);
         expect(forwardDir().x).toBeCloseTo(0, 3);
@@ -3524,7 +3404,8 @@ describe("device data motion authoring, evaluation, and diagnostics", () => {
     });
     const executor: DataRequestExecutor = async () => ({
       status: 200,
-      body: JSON.stringify({ items: [{ id: "agv-01", progress: 25 }] })
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify([makeRealtimeDevice("agv-01", { progress: 25 })])
     });
     const editor = createEditor({ executor });
     try {
@@ -3628,50 +3509,21 @@ describe("device data motion authoring, evaluation, and diagnostics", () => {
       expect(forwardDir().z).toBeCloseTo(-1, 2);
       runtime.setPresentationMode?.(false);
 
-      // 4. Toggling orientToPath true -> false during live data preview restores base rotation cleanly
+      // 4. Toggling orientToPath true -> false during live presentation mapping restores base rotation cleanly
       const connCmd = buildSaveDataConnectionCommand(editor.getSnapshot(), {
         id: "conn-1",
         name: "Fleet",
         baseUrl: "https://fleet.example.test",
         auth: { kind: "none" },
         headers: {},
-        timeoutMs: 5_000
+        timeoutMs: 5_000,
+        deviceEndpoints: TEST_STANDARD_DEVICE_ENDPOINTS
       });
       expect(connCmd.ok && editor.dispatch(connCmd.command).ok).toBe(true);
-      const queryCmd = buildSaveDataQueryCommand(editor.getSnapshot(), {
-        id: "query-1",
+      const bindingCmd = buildSaveNodeDeviceBindingCommand(editor.getSnapshot(), {
+        nodeId: "agv",
         connectionId: "conn-1",
-        name: "AGV",
-        path: "/agv",
-        parameters: [],
-        updatePolicy: createDefaultDataQueryUpdatePolicy(),
-        mapping: {
-          mode: "array",
-          root: [{ kind: "key", key: "items" }],
-          identity: { kind: "path", path: [{ kind: "key", key: "id" }], valueType: "string" },
-          displayName: null,
-          observedAt: null,
-          sourceQuality: null,
-          properties: [{
-            key: "progress",
-            label: "Progress",
-            type: "number",
-            nullable: false,
-            unit: "%",
-            source: [{ kind: "key", key: "progress" }],
-            transform: { kind: "raw" },
-            range: null,
-            allowed: null
-          }]
-        }
-      });
-      expect(queryCmd.ok && editor.dispatch(queryCmd.command).ok).toBe(true);
-      const bindingCmd = buildSaveDataObjectBindingCommand(editor.getSnapshot(), {
-        objectNodeId: "agv",
-        queryId: "query-1",
-        deviceId: "agv-01",
-        enabled: true,
-        details: [{ key: "progress" }]
+        deviceId: "agv-01"
       });
       expect(bindingCmd.ok && editor.dispatch(bindingCmd.command).ok).toBe(true);
       expect(editor.dispatch({
@@ -3682,7 +3534,8 @@ describe("device data motion authoring, evaluation, and diagnostics", () => {
       await runtime.project();
       harness.frame(6000);
 
-      await editor.getDataService!().startPreview();
+      runtime.setPresentationMode?.(true);
+      await editor.getDataService!().refreshDeviceRealtime("conn-1");
       expect(agv.position.x).toBeCloseTo(2, 2);
       expect(forwardDir().x).toBeCloseTo(1, 2); // turned to +X
 
@@ -3708,7 +3561,7 @@ describe("device data motion authoring, evaluation, and diagnostics", () => {
       expect(agv.position.x).toBeCloseTo(2, 2);
       expect(forwardDir().x).toBeCloseTo(0, 2);
       expect(forwardDir().z).toBeCloseTo(1, 2);
-      editor.getDataService!().stopPreview();
+      runtime.setPresentationMode?.(false);
     } finally {
       editor.dispose();
     }
@@ -4059,11 +3912,10 @@ describe("device data motion authoring, evaluation, and diagnostics", () => {
       scenes: [{ nodes: [0] }],
       nodes: [{ name: "Unit" }]
     });
-    const payload = { items: [{ id: "mapped-01", value: 40 }] };
     const executor: DataRequestExecutor = async (): Promise<DataResponseDescriptor> => ({
-      ok: true,
       status: 200,
-      body: JSON.stringify(payload)
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify([makeRealtimeDevice("mapped-01", { value: 40 })])
     });
     const editor = createEditor({ executor });
     try {
@@ -4129,45 +3981,15 @@ describe("device data motion authoring, evaluation, and diagnostics", () => {
         baseUrl: "https://api.example.test",
         auth: { kind: "none" },
         headers: {},
-        timeoutMs: 5000
+        timeoutMs: 5000,
+        deviceEndpoints: TEST_STANDARD_DEVICE_ENDPOINTS
       });
       expect(connCmd.ok).toBe(true);
       expect(editor.dispatch(connCmd.ok ? connCmd.command : { type: "select-node", nodeId: null }).ok).toBe(true);
-      const queryCmd = buildSaveDataQueryCommand(editor.getSnapshot(), {
-        id: "query-1",
-        name: "Live",
+      const bindingCmd = buildSaveNodeDeviceBindingCommand(editor.getSnapshot(), {
+        nodeId: "mapped",
         connectionId: "conn-1",
-        path: "/live",
-        parameters: [],
-        mapping: {
-          mode: "array",
-          root: [{ kind: "key", key: "items" }],
-          identity: { kind: "path", path: [{ kind: "key", key: "id" }], valueType: "string" },
-          displayName: null,
-          observedAt: null,
-          sourceQuality: null,
-          properties: [{
-            key: "value",
-            label: "Value",
-            type: "number",
-            nullable: false,
-            unit: "",
-            source: [{ kind: "key", key: "value" }],
-            transform: { kind: "raw" },
-            range: null,
-            allowed: null
-          }]
-        },
-        updatePolicy: createDefaultDataQueryUpdatePolicy()
-      });
-      expect(queryCmd.ok).toBe(true);
-      expect(editor.dispatch(queryCmd.ok ? queryCmd.command : { type: "select-node", nodeId: null }).ok).toBe(true);
-      const bindingCmd = buildSaveDataObjectBindingCommand(editor.getSnapshot(), {
-        objectNodeId: "mapped",
-        queryId: "query-1",
-        deviceId: "mapped-01",
-        enabled: true,
-        details: [{ key: "value" }]
+        deviceId: "mapped-01"
       });
       expect(bindingCmd.ok).toBe(true);
       expect(editor.dispatch(bindingCmd.ok ? bindingCmd.command : { type: "select-node", nodeId: null }).ok).toBe(true);
@@ -4202,7 +4024,7 @@ describe("device data motion authoring, evaluation, and diagnostics", () => {
       harness.frame(0);
 
       runtime.setPresentationMode!(true);
-      await editor.getDataService!().refreshPreview();
+      await editor.getDataService!().refreshDeviceRealtime("conn-1");
       harness.frame(10);
 
       // Parallel follow + look-at on tracker: moves to (5, 2, 0)
@@ -4225,7 +4047,6 @@ describe("device data motion authoring, evaluation, and diagnostics", () => {
       expect(overriddenForward.z).toBeCloseTo(-1, 2);
 
       runtime.setPresentationMode!(false);
-      editor.getDataService!().stopPreview();
 
       // Missing target runtime state -> reports target-missing, blocks preview, and recovers when target is restored
       expect(editor.dispatch({ type: "select-node", nodeId: "tracker" }).ok).toBe(true);
@@ -5998,11 +5819,10 @@ describe("scan light and flow indicator motions", () => {
     const pipeGlb = createMeshBoxGlb("PipeBody", [6, 1, 1]);
     let telemetry = { flowRate: 25, temperature: 30 };
     const executor: DataRequestExecutor = async () => ({
-      ok: true,
       status: 200,
-      contentType: "application/json",
-      body: JSON.stringify({ deviceId: "pipe-01", flowRate: telemetry.flowRate, temperature: telemetry.temperature })
-    } as DataResponseDescriptor);
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify([makeRealtimeDevice("pipe-01", { flowRate: telemetry.flowRate, temperature: telemetry.temperature })])
+    });
 
     const editor = createEditor({
       executor,
@@ -6018,51 +5838,22 @@ describe("scan light and flow indicator motions", () => {
       }).ok).toBe(true);
       expect(editor.dispatch({ type: "select-node", nodeId: "pipe" }).ok).toBe(true);
 
-      // Wire device data connection, query, and binding
+      // Wire device data connection and binding
       const connCmd = buildSaveDataConnectionCommand(editor.getSnapshot(), {
         id: "conn-1",
         name: "Telemetry",
         baseUrl: "https://telemetry.example.com",
         auth: { kind: "none" },
         headers: {},
-        timeoutMs: 5000
+        timeoutMs: 5000,
+        deviceEndpoints: TEST_STANDARD_DEVICE_ENDPOINTS
       });
       expect(connCmd.ok && editor.dispatch(connCmd.command).ok).toBe(true);
 
-      const queryCmd = buildSaveDataQueryCommand(editor.getSnapshot(), {
-        id: "query-pipe",
+      const bindCmd = buildSaveNodeDeviceBindingCommand(editor.getSnapshot(), {
+        nodeId: "pipe",
         connectionId: "conn-1",
-        name: "Pipe Telemetry",
-        method: "GET",
-        readOnly: true,
-        path: "/pipes/pipe-01",
-        headers: {},
-        parameters: [],
-        successCondition: null,
-        mapping: {
-          mode: "single",
-          root: [],
-          identity: { kind: "path", path: [{ kind: "key", key: "deviceId" }], valueType: "string" },
-          displayName: null,
-          properties: [
-            { key: "flowRate", label: "Flow rate", type: "number", nullable: false, unit: "L/min", source: [{ kind: "key", key: "flowRate" }], transform: { kind: "number" }, range: null, allowed: null },
-            { key: "temperature", label: "Temperature", type: "number", nullable: false, unit: "°C", source: [{ kind: "key", key: "temperature" }], transform: { kind: "number" }, range: null, allowed: null }
-          ],
-          observedAt: null,
-          sourceQuality: null
-        },
-        updatePolicy: createDefaultDataQueryUpdatePolicy()
-      });
-      expect(queryCmd.ok && editor.dispatch(queryCmd.command).ok).toBe(true);
-
-      const bindCmd = buildSaveDataObjectBindingCommand(editor.getSnapshot(), {
-        objectNodeId: "pipe",
-        queryId: "query-pipe",
-        deviceId: "pipe-01",
-        enabled: true,
-        parameterOverrides: {},
-        details: [{ key: "flowRate" }, { key: "temperature" }],
-        color: null
+        deviceId: "pipe-01"
       });
       expect(bindCmd.ok && editor.dispatch(bindCmd.command).ok).toBe(true);
 
@@ -6200,7 +5991,7 @@ describe("scan light and flow indicator motions", () => {
 
         // Update device speed ONLY: flowRate = 75 -> speed = 3 cycles/s, temp stays 30 -> color stays #22c55e
         telemetry = { flowRate: 75, temperature: 30 };
-        await reopened.getDataService!().refreshPreview();
+        await reopened.getDataService!().refreshDeviceRealtime("conn-1");
         harness2.frame(1000); // dt = 0.5s at speed = 3 -> +1.5 from phaseB (smooth continuation!)
         const phaseC = presMat.uniforms.uPhase!.value as number;
         expect(phaseC - phaseB).toBeCloseTo(1.5, 3);
@@ -6208,14 +5999,14 @@ describe("scan light and flow indicator motions", () => {
 
         // Update device speed to 0 -> pauses phase progression
         telemetry = { flowRate: 0, temperature: 30 };
-        await reopened.getDataService!().refreshPreview();
+        await reopened.getDataService!().refreshDeviceRealtime("conn-1");
         harness2.frame(1500);
         const phaseD = presMat.uniforms.uPhase!.value as number;
         expect(phaseD).toBeCloseTo(phaseC, 4);
 
         // Update device color to alarm (>= 80 -> #ef4444) and restore speed (flowRate = 50 -> speed = 2)
         telemetry = { flowRate: 50, temperature: 85 };
-        await reopened.getDataService!().refreshPreview();
+        await reopened.getDataService!().refreshDeviceRealtime("conn-1");
         expect((presMat.uniforms.uColor!.value as Color).getHexString()).toBe("ef4444");
         harness2.frame(2000); // dt = 0.5s at speed = 2 -> +1.0
         const phaseE = presMat.uniforms.uPhase!.value as number;
@@ -6223,11 +6014,11 @@ describe("scan light and flow indicator motions", () => {
 
         // Update device color to warning (>= 50 -> #f59e0b) then back to normal (< 50 -> base #22c55e)
         telemetry = { flowRate: 50, temperature: 60 };
-        await reopened.getDataService!().refreshPreview();
+        await reopened.getDataService!().refreshDeviceRealtime("conn-1");
         expect((presMat.uniforms.uColor!.value as Color).getHexString()).toBe("f59e0b");
 
         telemetry = { flowRate: 50, temperature: 25 };
-        await reopened.getDataService!().refreshPreview();
+        await reopened.getDataService!().refreshDeviceRealtime("conn-1");
         expect((presMat.uniforms.uColor!.value as Color).getHexString()).toBe("22c55e");
 
         // Exit presentation mode -> cleans up all temporary flow indicator overlays
@@ -6246,11 +6037,10 @@ describe("scan light and flow indicator motions", () => {
     const emptyGlb = encodeGlb({ asset: { version: "2.0" }, scenes: [{ nodes: [0] }], nodes: [{ name: "EmptyNode" }] });
     let statusColor = "#a855f7";
     const executor: DataRequestExecutor = async () => ({
-      ok: true,
       status: 200,
-      contentType: "application/json",
-      body: JSON.stringify({ deviceId: "drum-01", indicatorColor: statusColor })
-    } as DataResponseDescriptor);
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify([makeRealtimeDevice("drum-01", { indicatorColor: statusColor, temperature: 40 })])
+    });
 
     const editor = createEditor({ executor });
     const harness = createMotionRuntimeHarness(drumGlb, "/drum.glb");
@@ -6269,40 +6059,14 @@ describe("scan light and flow indicator motions", () => {
         baseUrl: "https://drum.example.com",
         auth: { kind: "none" },
         headers: {},
-        timeoutMs: 5000
+        timeoutMs: 5000,
+        deviceEndpoints: TEST_STANDARD_DEVICE_ENDPOINTS
       });
       expect(connCmd.ok && editor.dispatch(connCmd.command).ok).toBe(true);
-      const queryCmd = buildSaveDataQueryCommand(editor.getSnapshot(), {
-        id: "query-d",
+      const bindCmd = buildSaveNodeDeviceBindingCommand(editor.getSnapshot(), {
+        nodeId: "drum",
         connectionId: "conn-d",
-        name: "Drum Color",
-        method: "GET",
-        readOnly: true,
-        path: "/drum",
-        headers: {},
-        parameters: [],
-        successCondition: null,
-        mapping: {
-          mode: "single",
-          root: [],
-          identity: { kind: "path", path: [{ kind: "key", key: "deviceId" }], valueType: "string" },
-          displayName: null,
-          properties: [
-            { key: "indicatorColor", label: "Indicator color", type: "string", nullable: false, unit: null, source: [{ kind: "key", key: "indicatorColor" }], transform: { kind: "raw" }, range: null, allowed: null },
-            { key: "temperature", label: "Temperature", type: "number", nullable: false, unit: null, source: [{ kind: "key", key: "temperature" }], transform: { kind: "raw" }, range: null, allowed: null }
-          ],
-          observedAt: null,
-          sourceQuality: null
-        },
-        updatePolicy: createDefaultDataQueryUpdatePolicy()
-      });
-      expect(queryCmd.ok && editor.dispatch(queryCmd.command).ok).toBe(true);
-      const bindCmd = buildSaveDataObjectBindingCommand(editor.getSnapshot(), {
-        objectNodeId: "drum",
-        queryId: "query-d",
-        deviceId: "drum-01",
-        enabled: true,
-        details: [{ key: "indicatorColor" }, { key: "temperature" }]
+        deviceId: "drum-01"
       });
       expect(bindCmd.ok && editor.dispatch(bindCmd.command).ok).toBe(true);
 
@@ -6371,6 +6135,7 @@ describe("scan light and flow indicator motions", () => {
       expect(findFlowOverlays()).toHaveLength(0);
 
       // Switching flow-color dataProperty from a numeric field to a string field normalizes numeric rules
+      await editor.getDataService!().refreshDeviceRealtime("conn-d");
       const numericColorRuleMotion: FlowColorDataMappingMotion = {
         id: "rule-color",
         kind: "data-mapping",
@@ -6383,7 +6148,7 @@ describe("scan light and flow indicator motions", () => {
         numericColorRuleMotion,
         "motion.dataProperty",
         "indicatorColor",
-        { snapshot: editor.getSnapshot(), nodeId: "drum" }
+        { snapshot: editor.getSnapshot(), nodeId: "drum", dataService: editor.getDataService() }
       );
       expect(normalizedAfterPropertySwitch).toMatchObject({
         kind: "data-mapping",
@@ -6402,14 +6167,14 @@ describe("scan light and flow indicator motions", () => {
 
       // Direct hex string color drives flow color in presentation mode
       runtime.setPresentationMode?.(true);
-      await new Promise((resolve) => setTimeout(resolve, 20));
+      await editor.getDataService!().refreshDeviceRealtime("conn-d");
       harness.frame(0);
       const presOverlays = findFlowOverlays();
       expect(presOverlays).toHaveLength(1);
       const presMat = presOverlays[0]!.material as { uniforms: Record<string, { value: unknown }> };
       expect((presMat.uniforms.uColor!.value as Color).getHexString()).toBe("a855f7");
       statusColor = "#0ea5e9";
-      await editor.getDataService!().refreshPreview();
+      await editor.getDataService!().refreshDeviceRealtime("conn-d");
       expect((presMat.uniforms.uColor!.value as Color).getHexString()).toBe("0ea5e9");
       runtime.setPresentationMode?.(false);
       expect(findFlowOverlays()).toHaveLength(0);
@@ -6787,9 +6552,9 @@ describe("particle motions", () => {
     let temp = 40;
     const dataEditor = createEditor({
       executor: async (): Promise<DataResponseDescriptor> => ({
-        ok: true,
         status: 200,
-        body: JSON.stringify({ items: [{ id: "boiler-01", temperature: temp }] })
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify([makeRealtimeDevice("boiler-01", { temperature: temp })])
       })
     });
     try {
@@ -6805,43 +6570,14 @@ describe("particle motions", () => {
         baseUrl: "https://boiler.example.test",
         auth: { kind: "none" },
         headers: {},
-        timeoutMs: 5000
+        timeoutMs: 5000,
+        deviceEndpoints: TEST_STANDARD_DEVICE_ENDPOINTS
       });
       expect(conn.ok && dataEditor.dispatch(conn.command).ok).toBe(true);
-      const query = buildSaveDataQueryCommand(dataEditor.getSnapshot(), {
-        id: "query-p",
-        name: "Boiler Telemetry",
+      const binding = buildSaveNodeDeviceBindingCommand(dataEditor.getSnapshot(), {
+        nodeId: "nozzle",
         connectionId: "conn-p",
-        path: "/telemetry",
-        parameters: [],
-        mapping: {
-          mode: "array",
-          root: [{ kind: "key", key: "items" }],
-          identity: { kind: "path", path: [{ kind: "key", key: "id" }], valueType: "string" },
-          displayName: null,
-          observedAt: null,
-          sourceQuality: null,
-          properties: [{
-            key: "temperature",
-            label: "Temperature",
-            type: "number",
-            nullable: false,
-            unit: "C",
-            source: [{ kind: "key", key: "temperature" }],
-            transform: { kind: "raw" },
-            range: null,
-            allowed: null
-          }]
-        },
-        updatePolicy: createDefaultDataQueryUpdatePolicy()
-      });
-      expect(query.ok && dataEditor.dispatch(query.command).ok).toBe(true);
-      const binding = buildSaveDataObjectBindingCommand(dataEditor.getSnapshot(), {
-        objectNodeId: "nozzle",
-        queryId: "query-p",
-        deviceId: "boiler-01",
-        enabled: true,
-        details: [{ key: "temperature" }]
+        deviceId: "boiler-01"
       });
       expect(binding.ok && dataEditor.dispatch(binding.command).ok).toBe(true);
       expect(dataEditor.dispatch({
@@ -6883,19 +6619,19 @@ describe("particle motions", () => {
       };
 
       nozzleRuntime.setPresentationMode?.(true);
-      await new Promise((resolve) => setTimeout(resolve, 20));
+      await dataEditor.getDataService!().refreshDeviceRealtime("conn-p");
       expect(findNozzleParticles()).toHaveLength(0);
 
       // Overheating (> 80) starts steam
       temp = 95;
-      await dataEditor.getDataService!().refreshPreview();
+      await dataEditor.getDataService!().refreshDeviceRealtime("conn-p");
       nozzleHarness.frame(0);
       expect(findNozzleParticles()).toHaveLength(1);
       expect(findNozzleParticles()[0]!.userData.emitting).toBe(true);
 
       // Cooling down (<= 80) stops steam
       temp = 60;
-      await dataEditor.getDataService!().refreshPreview();
+      await dataEditor.getDataService!().refreshDeviceRealtime("conn-p");
       expect(findNozzleParticles()[0]!.userData.emitting).toBe(false);
       nozzleHarness.frame(1200);
       expect(findNozzleParticles()).toHaveLength(0);
@@ -7887,15 +7623,14 @@ describe("uv motions", () => {
     }
   });
 
-  it("supports scene-load auto-flow, valve click toggle/stop, data-condition triggers, and parallel material/data-color playback in presentation mode", async () => {
+  it("supports scene-load auto-flow, valve click toggle/stop, data-condition triggers, and parallel material playback in presentation mode", async () => {
     const pipeGlb = createUvMeshBoxGlb("PipeMesh", [4, 1, 1]);
     let telemetry: { valveOpen: boolean; temp: number } = { valveOpen: false, temp: 25 };
     const executor: DataRequestExecutor = async () => ({
-      ok: true,
       status: 200,
-      contentType: "application/json",
-      body: JSON.stringify({ deviceId: "pipe-c", valveOpen: telemetry.valveOpen, temp: telemetry.temp })
-    } as DataResponseDescriptor);
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify([makeRealtimeDevice("pipe-c", { valveOpen: telemetry.valveOpen, temp: telemetry.temp })])
+    });
     const editor = createEditor({ executor });
     try {
       expect(editor.dispatch({ type: "import-glb", objectId: "auto-pipe", name: "AutoPipe", asset: { id: "pipe-a", source: pipeGlb } }).ok).toBe(true);
@@ -7910,45 +7645,14 @@ describe("uv motions", () => {
         baseUrl: "https://api.example.test",
         auth: { kind: "none" },
         headers: {},
-        timeoutMs: 5000
+        timeoutMs: 5000,
+        deviceEndpoints: TEST_STANDARD_DEVICE_ENDPOINTS
       });
       expect(connCmd.ok && editor.dispatch(connCmd.command).ok).toBe(true);
-      const queryCmd = buildSaveDataQueryCommand(editor.getSnapshot(), {
-        id: "query-1",
-        name: "Pipe Status",
+      const bindCmd = buildSaveNodeDeviceBindingCommand(editor.getSnapshot(), {
+        nodeId: "data-pipe",
         connectionId: "conn-1",
-        method: "GET",
-        readOnly: true,
-        path: "/pipe",
-        headers: {},
-        parameters: [],
-        successCondition: null,
-        updatePolicy: createDefaultDataQueryUpdatePolicy(),
-        mapping: {
-          mode: "single",
-          root: [],
-          identity: { kind: "path", path: [{ kind: "key", key: "deviceId" }], valueType: "string" },
-          displayName: null,
-          properties: [
-            { key: "valveOpen", label: "Valve Open", type: "boolean", nullable: false, unit: null, source: [{ kind: "key", key: "valveOpen" }], transform: { kind: "raw" }, range: null, allowed: null },
-            { key: "temp", label: "Temp", type: "number", nullable: false, unit: "°C", source: [{ kind: "key", key: "temp" }], transform: { kind: "number" }, range: null, allowed: null }
-          ],
-          observedAt: null,
-          sourceQuality: null
-        }
-      });
-      expect(queryCmd.ok && editor.dispatch(queryCmd.command).ok).toBe(true);
-      const bindCmd = buildSaveDataObjectBindingCommand(editor.getSnapshot(), {
-        objectNodeId: "data-pipe",
-        queryId: "query-1",
-        deviceId: "pipe-c",
-        enabled: true,
-        parameterOverrides: {},
-        details: [{ key: "valveOpen" }, { key: "temp" }],
-        color: {
-          propertyKey: "temp",
-          rules: [{ operator: "gte", value: 80, color: "#ef4444" }]
-        }
+        deviceId: "pipe-c"
       });
       expect(bindCmd.ok && editor.dispatch(bindCmd.command).ok).toBe(true);
 
@@ -8072,12 +7776,10 @@ describe("uv motions", () => {
       expect(runtime.triggerPresentationNode?.("valved-pipe", 1)).toBe(true);
       expect(findUvOverlaysFor("valved-pipe")).toHaveLength(0);
 
-      // data-pipe: data-condition valveOpen=true starts UV flow + data color rule temp=90 turns pipe red in parallel!
+      // data-pipe: data-condition valveOpen=true starts UV flow!
       telemetry = { valveOpen: true, temp: 90 };
-      await editor.getDataService!().refreshPreview();
+      await editor.getDataService!().refreshDeviceRealtime("conn-1");
       expect(findUvOverlaysFor("data-pipe")).toHaveLength(1);
-      const dataActiveMat = getFirstMesh("data-pipe").material as MeshStandardMaterial;
-      expect(dataActiveMat.color.getHexString()).toBe("ef4444");
 
       // Re-triggering start while active preserves continuous phase instead of resetting
       harness.frame(1300);
@@ -8088,11 +7790,10 @@ describe("uv motions", () => {
       expect(runtime.triggerPresentationNode?.("data-pipe", 0)).toBe(true);
       expect(dataUvMat.uniforms.uPhase!.value).toBeCloseTo(phaseMidFlow, 5);
 
-      // data-condition valveOpen=false triggers stop -> UV overlay removed while data color stays red!
+      // data-condition valveOpen=false triggers stop -> UV overlay removed cleanly!
       telemetry = { valveOpen: false, temp: 90 };
-      await editor.getDataService!().refreshPreview();
+      await editor.getDataService!().refreshDeviceRealtime("conn-1");
       expect(findUvOverlaysFor("data-pipe")).toHaveLength(0);
-      expect((getFirstMesh("data-pipe").material as MeshStandardMaterial).color.getHexString()).toBe("ef4444");
 
       // Exit presentation mode -> all overlays removed and edit materials cleanly restored
       runtime.setPresentationMode?.(false);
@@ -8614,11 +8315,10 @@ describe("uv motions", () => {
 
     let telemetry: { running: boolean; temp: number } = { running: false, temp: 25 };
     const executor: DataRequestExecutor = async () => ({
-      ok: true,
       status: 200,
-      contentType: "application/json",
-      body: JSON.stringify({ deviceId: "data-belt", running: telemetry.running, temp: telemetry.temp })
-    } as DataResponseDescriptor);
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify([makeRealtimeDevice("data-belt", { running: telemetry.running, temp: telemetry.temp })])
+    });
     const editor = createEditor({ executor });
     try {
       expect(editor.dispatch({ type: "import-glb", objectId: "belt", name: "Belt", asset: { id: "belt-asset" } }).ok).toBe(true);
@@ -8646,52 +8346,21 @@ describe("uv motions", () => {
       }).ok).toBe(true);
       const nestedSegmentId = Object.values(editor.getSnapshot().nodes).find((node) => node.name === "Segment")!.id;
 
-      // Data source binding with alarm color rule (temp >= 80 -> #ef4444)
+      // Data source binding for data-belt
       const connCmd = buildSaveDataConnectionCommand(editor.getSnapshot(), {
         id: "conn-1",
         name: "Plant API",
         baseUrl: "https://api.example.test",
         auth: { kind: "none" },
         headers: {},
-        timeoutMs: 5000
+        timeoutMs: 5000,
+        deviceEndpoints: TEST_STANDARD_DEVICE_ENDPOINTS
       });
       expect(connCmd.ok && editor.dispatch(connCmd.command).ok).toBe(true);
-      const queryCmd = buildSaveDataQueryCommand(editor.getSnapshot(), {
-        id: "query-1",
-        name: "Belt Telemetry",
+      const bindCmd = buildSaveNodeDeviceBindingCommand(editor.getSnapshot(), {
+        nodeId: "data-belt",
         connectionId: "conn-1",
-        method: "GET",
-        readOnly: true,
-        path: "/belt",
-        headers: {},
-        parameters: [],
-        successCondition: null,
-        updatePolicy: createDefaultDataQueryUpdatePolicy(),
-        mapping: {
-          mode: "single",
-          root: [],
-          identity: { kind: "path", path: [{ kind: "key", key: "deviceId" }], valueType: "string" },
-          displayName: null,
-          properties: [
-            { key: "running", label: "Running", type: "boolean", nullable: false, unit: null, source: [{ kind: "key", key: "running" }], transform: { kind: "raw" }, range: null, allowed: null },
-            { key: "temp", label: "Temp", type: "number", nullable: false, unit: "°C", source: [{ kind: "key", key: "temp" }], transform: { kind: "number" }, range: null, allowed: null }
-          ],
-          observedAt: null,
-          sourceQuality: null
-        }
-      });
-      expect(queryCmd.ok && editor.dispatch(queryCmd.command).ok).toBe(true);
-      const bindCmd = buildSaveDataObjectBindingCommand(editor.getSnapshot(), {
-        objectNodeId: "data-belt",
-        queryId: "query-1",
-        deviceId: "data-belt",
-        enabled: true,
-        parameterOverrides: {},
-        details: [{ key: "running" }, { key: "temp" }],
-        color: {
-          propertyKey: "temp",
-          rules: [{ operator: "gte", value: 80, color: "#ef4444" }]
-        }
+        deviceId: "data-belt"
       });
       expect(bindCmd.ok && editor.dispatch(bindCmd.command).ok).toBe(true);
 
@@ -8708,13 +8377,14 @@ describe("uv motions", () => {
         ]
       }).ok).toBe(true);
 
-      // 2. data-belt: data-condition start/stop texture UV motion + parallel data color rule
+      // 2. data-belt: data-condition start/stop texture UV motion + parallel data-condition color alarm
       expect(editor.dispatch({
         type: "set-node-motions",
         nodeId: "data-belt",
         motions: [
           { ...createDefaultUvMotion("texture"), id: "uv-start", textureSlot: "map", axis: "u", direction: "forward", speed: 1, action: "start", trigger: { kind: "data-condition", propertyKey: "running", operator: "eq", value: true } },
-          { ...createDefaultUvMotion("texture"), id: "uv-stop", textureSlot: "map", axis: "u", direction: "forward", speed: 1, action: "stop", trigger: { kind: "data-condition", propertyKey: "running", operator: "eq", value: false } }
+          { ...createDefaultUvMotion("texture"), id: "uv-stop", textureSlot: "map", axis: "u", direction: "forward", speed: 1, action: "stop", trigger: { kind: "data-condition", propertyKey: "running", operator: "eq", value: false } },
+          { id: "belt-alarm-color", kind: "material-transition", property: "color", color: "#ef4444", durationSeconds: 0.1, easing: "linear", playback: { mode: "once", delaySeconds: 0, endBehavior: "hold" }, trigger: { kind: "data-condition", propertyKey: "temp", operator: "gte", value: 80 } }
         ]
       }).ok).toBe(true);
 
@@ -8836,50 +8506,44 @@ describe("uv motions", () => {
       expect(orderMat.map!.offset.x).toBeCloseTo(0.9, 5);
       expect(orderMat.color.getHexString()).toBe("3b82f6");
 
-      // C. data-belt: telemetry running=true & temp=25 -> UV starts; then temp=90 turns pipe RED while UV keeps current phase!
+      // C. data-belt: telemetry running=true & temp=25 -> UV starts; then temp=90 triggers red material-transition while UV keeps current phase!
       telemetry = { running: true, temp: 25 };
-      await editor.getDataService!().refreshPreview();
+      await editor.getDataService!().refreshDeviceRealtime("conn-1");
       runFrame(8400);
       runFrame(8650); // phase +0.25 -> wrap(0.10 - 0.25) = 0.85
       expect((meshDataPipe.material as MeshStandardMaterial).map!.offset.x).toBeCloseTo(0.85, 5);
       expect((meshDataPipe.material as MeshStandardMaterial).color.getHexString()).toBe("cbd5e1");
 
       telemetry = { running: true, temp: 90 };
-      await editor.getDataService!().refreshPreview();
-      // Pipe turns red AND cloned texture immediately retains offset 0.85!
+      await editor.getDataService!().refreshDeviceRealtime("conn-1");
       const redClonedMap = (meshDataPipe.material as MeshStandardMaterial).map!;
-      expect((meshDataPipe.material as MeshStandardMaterial).color.getHexString()).toBe("ef4444");
       expect(redClonedMap).not.toBe(baseMap);
       expect(redClonedMap.offset.x).toBeCloseTo(0.85, 5);
 
-      // Redundant telemetry poll with identical color does NOT re-clone textures or bump shared source.version
-      await editor.getDataService!().refreshPreview();
+      // Redundant telemetry poll does NOT re-clone textures or bump shared source.version
+      await editor.getDataService!().refreshDeviceRealtime("conn-1");
       expect((meshDataPipe.material as MeshStandardMaterial).map).toBe(redClonedMap);
       expect(baseMap.source.version).toBe(initialBaseSourceVersion);
 
-      runFrame(8850); // phase +0.20 (total 0.45) -> wrap(0.10 - 0.45) = 0.65
-      expect((meshDataPipe.material as MeshStandardMaterial).map!.offset.x).toBeCloseTo(0.65, 5);
+      runFrame(8850); // phase +0.20 (total 0.45) -> wrap(0.10 - 0.45) = 0.65, material color finishes transitioning to #ef4444
+      runFrame(8950); // phase +0.10 (total 0.55) -> wrap(0.10 - 0.55) = 0.55
+      expect((meshDataPipe.material as MeshStandardMaterial).map!.offset.x).toBeCloseTo(0.55, 5);
       expect((meshDataPipe.material as MeshStandardMaterial).color.getHexString()).toBe("ef4444");
 
-      // Telemetry running=false pauses texture at 0.65 while red alarm stays; then temp=25 clears red alarm while texture STAYS paused at 0.65!
+      // Telemetry running=false pauses texture at 0.55 while held red alarm stays
       telemetry = { running: false, temp: 90 };
-      await editor.getDataService!().refreshPreview();
+      await editor.getDataService!().refreshDeviceRealtime("conn-1");
       runFrame(9500);
-      expect((meshDataPipe.material as MeshStandardMaterial).map!.offset.x).toBeCloseTo(0.65, 5);
+      expect((meshDataPipe.material as MeshStandardMaterial).map!.offset.x).toBeCloseTo(0.55, 5);
       expect((meshDataPipe.material as MeshStandardMaterial).color.getHexString()).toBe("ef4444");
 
-      telemetry = { running: false, temp: 25 };
-      await editor.getDataService!().refreshPreview();
-      expect((meshDataPipe.material as MeshStandardMaterial).color.getHexString()).toBe("cbd5e1");
-      expect((meshDataPipe.material as MeshStandardMaterial).map!.offset.x).toBeCloseTo(0.65, 5);
-
-      // Telemetry running=true resumes from 0.65!
+      // Telemetry running=true resumes from 0.55!
       telemetry = { running: true, temp: 25 };
-      await editor.getDataService!().refreshPreview();
-      runFrame(9600); // first resumed frame: dt=0 -> stays 0.65
-      expect((meshDataPipe.material as MeshStandardMaterial).map!.offset.x).toBeCloseTo(0.65, 5);
-      runFrame(9800); // phase +0.20 (total 0.65) -> wrap(0.10 - 0.65) = 0.45
-      expect((meshDataPipe.material as MeshStandardMaterial).map!.offset.x).toBeCloseTo(0.45, 5);
+      await editor.getDataService!().refreshDeviceRealtime("conn-1");
+      runFrame(9600); // first resumed frame: dt=0 -> stays 0.55
+      expect((meshDataPipe.material as MeshStandardMaterial).map!.offset.x).toBeCloseTo(0.55, 5);
+      runFrame(9800); // phase +0.20 (total 0.75) -> wrap(0.10 - 0.75) = 0.35
+      expect((meshDataPipe.material as MeshStandardMaterial).map!.offset.x).toBeCloseTo(0.35, 5);
 
       // D. nested-pipe + Segment overlapping bindings: root's surviving texture binding stays attached after Segment replaces its texture track
       const rootClonedMap = (meshNested.material as MeshStandardMaterial).map!;
@@ -9920,13 +9584,12 @@ describe("uv motions", () => {
     let telemetry: { flowRate: number; temperature: number } = { flowRate: 25, temperature: 30 };
     let responseStatus = 200;
     const executor: DataRequestExecutor = async () => ({
-      ok: responseStatus === 200,
       status: responseStatus,
-      contentType: "application/json",
+      headers: { "content-type": "application/json" },
       body: responseStatus === 200
-        ? JSON.stringify({ deviceId: "pipe-uv-01", ...telemetry })
+        ? JSON.stringify([makeRealtimeDevice("pipe-uv-01", telemetry)])
         : JSON.stringify({ error: "offline" })
-    } as DataResponseDescriptor);
+    });
 
     const editor = createEditor({
       executor,
@@ -9948,44 +9611,15 @@ describe("uv motions", () => {
         baseUrl: "https://pipe-uv.example.com",
         auth: { kind: "bearer", credentialRef: "cred-1" },
         headers: {},
-        timeoutMs: 5000
+        timeoutMs: 5000,
+        deviceEndpoints: TEST_STANDARD_DEVICE_ENDPOINTS
       });
       expect(connCmd.ok && editor.dispatch(connCmd.command).ok).toBe(true);
 
-      const queryCmd = buildSaveDataQueryCommand(editor.getSnapshot(), {
-        id: "query-uv",
+      const bindCmd = buildSaveNodeDeviceBindingCommand(editor.getSnapshot(), {
+        nodeId: "pipe",
         connectionId: "conn-uv",
-        name: "Pipe Flow",
-        method: "GET",
-        readOnly: true,
-        path: "/pipe",
-        headers: {},
-        parameters: [],
-        successCondition: null,
-        mapping: {
-          mode: "single",
-          root: [],
-          identity: { kind: "path", path: [{ kind: "key", key: "deviceId" }], valueType: "string" },
-          displayName: null,
-          properties: [
-            { key: "flowRate", label: "Flow rate", type: "number", nullable: false, unit: "m3/h", source: [{ kind: "key", key: "flowRate" }], transform: { kind: "raw" }, range: null, allowed: null },
-            { key: "temperature", label: "Temperature", type: "number", nullable: false, unit: "C", source: [{ kind: "key", key: "temperature" }], transform: { kind: "raw" }, range: null, allowed: null }
-          ],
-          observedAt: null,
-          sourceQuality: null
-        },
-        updatePolicy: createDefaultDataQueryUpdatePolicy()
-      });
-      expect(queryCmd.ok && editor.dispatch(queryCmd.command).ok).toBe(true);
-
-      const bindCmd = buildSaveDataObjectBindingCommand(editor.getSnapshot(), {
-        objectNodeId: "pipe",
-        queryId: "query-uv",
-        deviceId: "pipe-uv-01",
-        enabled: true,
-        parameterOverrides: {},
-        details: [{ key: "flowRate" }, { key: "temperature" }],
-        color: null
+        deviceId: "pipe-uv-01"
       });
       expect(bindCmd.ok && editor.dispatch(bindCmd.command).ok).toBe(true);
 
@@ -10049,29 +9683,14 @@ describe("uv motions", () => {
         return overlays;
       };
 
-      // 1. Edit-mode data preview drives preset UV overlay live and cleans up completely on stopPreview()
-      telemetry = { flowRate: 50, temperature: 85 }; // speed = +2.0, color = #ef4444
-      await editor.getDataService!().startPreview();
-      harness.frame(0);
-      const editDataOverlays = findUvOverlays(runtime);
-      expect(editDataOverlays).toHaveLength(1);
-      const editDataMat = editDataOverlays[0]!.material as { uniforms: Record<string, { value: unknown }> };
-      expect((editDataMat.uniforms.uColor!.value as Color).getHexString()).toBe("ef4444");
-      expect(editDataMat.uniforms.uFlowDir!.value).toBe(1);
-      const ep0 = editDataMat.uniforms.uPhase!.value as number;
-      harness.frame(100); // dt = 0.1s at speed 2.0 -> +0.2
-      expect((editDataMat.uniforms.uPhase!.value as number) - ep0).toBeCloseTo(0.2, 4);
-      editor.getDataService!().stopPreview();
-      expect(findUvOverlays(runtime)).toHaveLength(0);
-
-      // 2. Edit preview of flow-speed / flow-color mapping cards works and Preview All deduplicates to 1 overlay
+      // 1. Edit preview of flow-speed / flow-color mapping cards works and Preview All deduplicates to 1 overlay
       expect(runtime.startNodeMotionPreview?.("pipe")).toBe(true);
       harness.frame(0);
       expect(findUvOverlays(runtime)).toHaveLength(1);
       runtime.stopNodeMotionPreview?.();
       expect(findUvOverlays(runtime)).toHaveLength(0);
 
-      // 3. Export .ek3d, reopen in fresh editor, verify presentation mode live positive/zero/negative speed & color rules
+      // 2. Export .ek3d, reopen in fresh editor, verify presentation mode live positive/zero/negative speed & color rules
       const exported = editor.exportProject();
       expect(exported.ok).toBe(true);
       expect(JSON.stringify(editor.serialize())).not.toContain("runtimeMotionEffect");
@@ -10088,7 +9707,7 @@ describe("uv motions", () => {
         await runtime2.project();
 
         runtime2.setPresentationMode?.(true);
-        await new Promise((resolve) => setTimeout(resolve, 20));
+        await reopened.getDataService!().refreshDeviceRealtime("conn-uv");
         harness2.frame(0);
         const overlays = findUvOverlays(runtime2);
         expect(overlays).toHaveLength(1);
@@ -10105,7 +9724,7 @@ describe("uv motions", () => {
 
         // Zero speed = 0 -> phase freezes in place and overlay remains VISIBLE
         telemetry = { flowRate: 0, temperature: 30 };
-        await reopened.getDataService!().refreshPreview();
+        await reopened.getDataService!().refreshDeviceRealtime("conn-uv");
         harness2.frame(500);
         expect(overlays[0]!.visible).toBe(true);
         expect(mat.uniforms.uPhase!.value as number).toBeCloseTo(p1, 4);
@@ -10113,7 +9732,7 @@ describe("uv motions", () => {
 
         // Negative speed = -2.0 (flowRate = -50) -> reverses smoothly from p1 & flips uFlowDir to -1!
         telemetry = { flowRate: -50, temperature: 60 }; // speed = -2.0, color = #f59e0b
-        await reopened.getDataService!().refreshPreview();
+        await reopened.getDataService!().refreshDeviceRealtime("conn-uv");
         expect(mat.uniforms.uFlowDir!.value).toBe(-1);
         expect((mat.uniforms.uColor!.value as Color).getHexString()).toBe("f59e0b");
         harness2.frame(600); // dt = 0.1s at -2.0 -> -0.2 (wraps from p1=0.2 to 0.0)
@@ -10125,12 +9744,12 @@ describe("uv motions", () => {
 
         // Alarm color (>= 80 -> #ef4444)
         telemetry = { flowRate: -50, temperature: 90 };
-        await reopened.getDataService!().refreshPreview();
+        await reopened.getDataService!().refreshDeviceRealtime("conn-uv");
         expect((mat.uniforms.uColor!.value as Color).getHexString()).toBe("ef4444");
 
         // Zero after negative flow stays frozen with uFlowDir preserved (-1)
         telemetry = { flowRate: 0, temperature: 90 };
-        await reopened.getDataService!().refreshPreview();
+        await reopened.getDataService!().refreshDeviceRealtime("conn-uv");
         harness2.frame(900);
         expect(mat.uniforms.uPhase!.value as number).toBeCloseTo(p3, 4);
         expect(mat.uniforms.uFlowDir!.value).toBe(-1);
@@ -10138,20 +9757,21 @@ describe("uv motions", () => {
 
         // Unavailable reading (HTTP 500) restores base speed (0.5 forward, uFlowDir=+1) and base color (#0ea5e9)
         responseStatus = 500;
-        await reopened.getDataService!().refreshPreview();
+        await reopened.getDataService!().refreshDeviceRealtime("conn-uv");
         expect((mat.uniforms.uColor!.value as Color).getHexString()).toBe("0ea5e9");
         expect(mat.uniforms.uFlowDir!.value).toBe(1);
         harness2.frame(1100); // dt = 0.2s at base speed 0.5 -> +0.1
         const p4 = mat.uniforms.uPhase!.value as number;
         expect(p4).toBeCloseTo(wrapUvMotionPhase(p3 + 0.1), 4);
 
-        // Recover reading then stopPreview() -> restores base speed (0.5) and base color (#0ea5e9) while staying active in presentation
+        // Recover reading then degrade via HTTP 401 auth pause -> restores base speed (0.5) and base color (#0ea5e9)
         responseStatus = 200;
         telemetry = { flowRate: -75, temperature: 90 }; // speed = -3.0, color = #ef4444
-        await reopened.getDataService!().refreshPreview();
+        await reopened.getDataService!().refreshDeviceRealtime("conn-uv");
         expect((mat.uniforms.uColor!.value as Color).getHexString()).toBe("ef4444");
         expect(mat.uniforms.uFlowDir!.value).toBe(-1);
-        reopened.getDataService!().stopPreview();
+        responseStatus = 401;
+        await reopened.getDataService!().refreshDeviceRealtime("conn-uv");
         expect((mat.uniforms.uColor!.value as Color).getHexString()).toBe("0ea5e9");
         expect(mat.uniforms.uFlowDir!.value).toBe(1);
         harness2.frame(1300); // dt = 0.2s at base speed 0.5 -> +0.1
@@ -10186,12 +9806,14 @@ describe("uv motions", () => {
     };
 
     let telemetry = { beltSpeed: 2, coldSpeed: 1, alarmTemp: 90, directColor: "#14b8a6" };
+    let responseStatus = 200;
     const executor: DataRequestExecutor = async () => ({
-      ok: true,
-      status: 200,
-      contentType: "application/json",
-      body: JSON.stringify({ deviceId: "conveyor-01", ...telemetry })
-    } as DataResponseDescriptor);
+      status: responseStatus,
+      headers: { "content-type": "application/json" },
+      body: responseStatus === 200
+        ? JSON.stringify([makeRealtimeDevice("conveyor-01", telemetry)])
+        : JSON.stringify({ error: "offline" })
+    });
 
     const editor = createEditor({ executor });
     const frames = new Map<number, FrameRequestCallback>();
@@ -10216,49 +9838,15 @@ describe("uv motions", () => {
         baseUrl: "https://belt.example.com",
         auth: { kind: "none" },
         headers: {},
-        timeoutMs: 5000
+        timeoutMs: 5000,
+        deviceEndpoints: TEST_STANDARD_DEVICE_ENDPOINTS
       });
       expect(connCmd.ok && editor.dispatch(connCmd.command).ok).toBe(true);
 
-      const queryCmd = buildSaveDataQueryCommand(editor.getSnapshot(), {
-        id: "query-belt",
+      const bindCmd = buildSaveNodeDeviceBindingCommand(editor.getSnapshot(), {
+        nodeId: "belt-a",
         connectionId: "conn-belt",
-        name: "Belt Telemetry",
-        method: "GET",
-        readOnly: true,
-        path: "/belt",
-        headers: {},
-        parameters: [],
-        successCondition: null,
-        mapping: {
-          mode: "single",
-          root: [],
-          identity: { kind: "path", path: [{ kind: "key", key: "deviceId" }], valueType: "string" },
-          displayName: null,
-          properties: [
-            { key: "beltSpeed", label: "Belt speed", type: "number", nullable: false, unit: "c/s", source: [{ kind: "key", key: "beltSpeed" }], transform: { kind: "raw" }, range: null, allowed: null },
-            { key: "coldSpeed", label: "Cold speed", type: "number", nullable: false, unit: "c/s", source: [{ kind: "key", key: "coldSpeed" }], transform: { kind: "raw" }, range: null, allowed: null },
-            { key: "alarmTemp", label: "Alarm temp", type: "number", nullable: false, unit: "C", source: [{ kind: "key", key: "alarmTemp" }], transform: { kind: "raw" }, range: null, allowed: null },
-            { key: "directColor", label: "Direct color", type: "string", nullable: false, unit: null, source: [{ kind: "key", key: "directColor" }], transform: { kind: "raw" }, range: null, allowed: null }
-          ],
-          observedAt: null,
-          sourceQuality: null
-        },
-        updatePolicy: createDefaultDataQueryUpdatePolicy()
-      });
-      expect(queryCmd.ok && editor.dispatch(queryCmd.command).ok).toBe(true);
-
-      const bindCmd = buildSaveDataObjectBindingCommand(editor.getSnapshot(), {
-        objectNodeId: "belt-a",
-        queryId: "query-belt",
-        deviceId: "conveyor-01",
-        enabled: true,
-        parameterOverrides: {},
-        details: [{ key: "beltSpeed" }, { key: "alarmTemp" }, { key: "directColor" }],
-        color: {
-          propertyKey: "alarmTemp",
-          rules: [{ operator: "gte", value: 120, color: "#a855f7" }]
-        }
+        deviceId: "conveyor-01"
       });
       expect(bindCmd.ok && editor.dispatch(bindCmd.command).ok).toBe(true);
 
@@ -10401,26 +9989,26 @@ describe("uv motions", () => {
       const off1 = activeMatA.map!.offset.x;
       expect(off1).toBeCloseTo(wrapUvMotionPhase(off0 - 0.2), 4);
 
-      // Zero speed (0): texture UV freezes at off1 while flow-indicator keeps moving at coldSpeed=1
+      // Zero speed (0): texture UV freezes at off1 while flow-indicator keeps moving at coldSpeed=-2
       telemetry = { beltSpeed: 0, coldSpeed: -2, alarmTemp: 90, directColor: "#14b8a6" };
-      await editor.getDataService!().refreshPreview();
+      await editor.getDataService!().refreshDeviceRealtime("conn-belt");
       expect(indMat.uniforms.uArrowDir!.value).toBe(1); // reverse + negative speed -> flipped to +1
       step(300);
       expect(activeMatA.map!.offset.x).toBeCloseTo(off1, 4);
       expect(activeMatA.color.getHexString()).toBe("3b82f6"); // still untouched by flow-color!
 
-      // Negative speed (-1.5): texture smoothly reverses from off1 (offset increases along +U)
+      // Negative speed (-1.5): texture smoothly reverses from off1 (offset increases along +U) while flow-color stays ignored
       telemetry = { beltSpeed: -1.5, coldSpeed: 1, alarmTemp: 130, directColor: "#14b8a6" };
-      await editor.getDataService!().refreshPreview();
-      // Data color (>= 120 -> #a855f7) takes effect cleanly alongside texture UV scrolling while flow-color (#ef4444) stays ignored!
+      await editor.getDataService!().refreshDeviceRealtime("conn-belt");
       const recoloredMatA = meshA.material as MeshStandardMaterial;
-      expect(recoloredMatA.color.getHexString()).toBe("a855f7");
+      expect(recoloredMatA.color.getHexString()).toBe("3b82f6");
       step(500); // dt = 0.2s at -1.5 -> phase delta -0.3 -> offset +0.3 from off1
       const off2 = recoloredMatA.map!.offset.x;
       expect(off2).toBeCloseTo(wrapUvMotionPhase(off1 + 0.3), 4);
 
-      // Stop data preview -> texture UV reverts to configured base speed (0.5 forward) & data color restores authored #3b82f6
-      editor.getDataService!().stopPreview();
+      // Unavailable reading (HTTP 500) -> texture UV reverts to configured base speed (0.5 forward)
+      responseStatus = 500;
+      await editor.getDataService!().refreshDeviceRealtime("conn-belt");
       const restoredColorMatA = meshA.material as MeshStandardMaterial;
       expect(restoredColorMatA.color.getHexString()).toBe("3b82f6");
       step(700); // dt = 0.2s at base speed 0.5 -> phase +0.1 -> offset -0.1 from off2
@@ -10566,18 +10154,17 @@ describe("uv motions", () => {
     }
   });
 
-  it("handles edit-mode data preview edge cases: skips unusable readings, avoids phase thrash on overlapping UV channels, retains pre-projection flow-color overrides, and restores edit flow tracks after failed preview", async () => {
+  it("handles live UV mapping edge cases: skips unusable readings, avoids phase thrash on overlapping UV channels, retains pre-projection flow-color overrides, and degrades safely on failed polls", async () => {
     const pipeGlb = createUvMeshBoxGlb("PipeBody", [3, 0.8, 0.8]);
     let telemetry = { flowRate: 50, temperature: 90 };
     let responseStatus = 500;
     const executor: DataRequestExecutor = async () => ({
-      ok: responseStatus === 200,
       status: responseStatus,
-      contentType: "application/json",
+      headers: { "content-type": "application/json" },
       body: responseStatus === 200
-        ? JSON.stringify({ deviceId: "edge-pipe-01", ...telemetry })
+        ? JSON.stringify([makeRealtimeDevice("edge-pipe-01", telemetry)])
         : JSON.stringify({ error: "offline" })
-    } as DataResponseDescriptor);
+    });
 
     const editor = createEditor({ executor });
     const harness = createMotionRuntimeHarness(pipeGlb, "/edge-pipe.glb");
@@ -10596,40 +10183,14 @@ describe("uv motions", () => {
         baseUrl: "https://edge.example.com",
         auth: { kind: "none" },
         headers: {},
-        timeoutMs: 5000
+        timeoutMs: 5000,
+        deviceEndpoints: TEST_STANDARD_DEVICE_ENDPOINTS
       });
       expect(connCmd.ok && editor.dispatch(connCmd.command).ok).toBe(true);
-      const queryCmd = buildSaveDataQueryCommand(editor.getSnapshot(), {
-        id: "query-edge",
+      const bindCmd = buildSaveNodeDeviceBindingCommand(editor.getSnapshot(), {
+        nodeId: "pipe",
         connectionId: "conn-edge",
-        name: "Edge Telemetry",
-        method: "GET",
-        readOnly: true,
-        path: "/edge",
-        headers: {},
-        parameters: [],
-        successCondition: null,
-        mapping: {
-          mode: "single",
-          root: [],
-          identity: { kind: "path", path: [{ kind: "key", key: "deviceId" }], valueType: "string" },
-          displayName: null,
-          properties: [
-            { key: "flowRate", label: "Flow rate", type: "number", nullable: false, unit: "m3/h", source: [{ kind: "key", key: "flowRate" }], transform: { kind: "raw" }, range: null, allowed: null },
-            { key: "temperature", label: "Temperature", type: "number", nullable: false, unit: "C", source: [{ kind: "key", key: "temperature" }], transform: { kind: "raw" }, range: null, allowed: null }
-          ],
-          observedAt: null,
-          sourceQuality: null
-        },
-        updatePolicy: createDefaultDataQueryUpdatePolicy()
-      });
-      expect(queryCmd.ok && editor.dispatch(queryCmd.command).ok).toBe(true);
-      const bindCmd = buildSaveDataObjectBindingCommand(editor.getSnapshot(), {
-        objectNodeId: "pipe",
-        queryId: "query-edge",
-        deviceId: "edge-pipe-01",
-        enabled: true,
-        details: [{ key: "flowRate" }, { key: "temperature" }]
+        deviceId: "edge-pipe-01"
       });
       expect(bindCmd.ok && editor.dispatch(bindCmd.command).ok).toBe(true);
 
@@ -10712,7 +10273,7 @@ describe("uv motions", () => {
       };
       responseStatus = 200;
       gatedRuntime.setPresentationMode?.(true);
-      await editor.getDataService!().refreshPreview(); // arrives while #projectedSnapshot is still null!
+      await editor.getDataService!().refreshDeviceRealtime("conn-edge"); // arrives while #projectedSnapshot is still null!
       resolveGate();
       await gatedRuntime.project();
       const preProjOverlays = findGatedUvOverlays();
@@ -10733,17 +10294,21 @@ describe("uv motions", () => {
         return overlays;
       };
 
-      // 1. Edit-mode data preview with failing/unusable readings (HTTP 500) must NOT mount overlays
+      // 1. Presentation mode with failing/unusable readings (HTTP 500) keeps base UV color/speed (no live override)
       responseStatus = 500;
-      await editor.getDataService!().startPreview();
-      expect(findUvOverlays()).toHaveLength(0);
+      runtime.setPresentationMode?.(true);
+      await editor.getDataService!().refreshDeviceRealtime("conn-edge");
+      harness.frame(0);
+      const degradedOverlays = findUvOverlays();
+      expect(degradedOverlays).toHaveLength(1);
+      const degradedMat = degradedOverlays[0]!.material as { uniforms: Record<string, { value: unknown }> };
+      expect((degradedMat.uniforms.uColor!.value as Color).getHexString()).toBe("22c55e");
 
       // 2. Recover to usable readings: overlapping uv-1 & uv-2 resolve deterministically (last-wins uv-2)
       //    and repeated polls preserve phase without resetting to 0!
       responseStatus = 200;
       telemetry = { flowRate: 50, temperature: 90 }; // speed = 2.0, color = #ef4444
-      await editor.getDataService!().refreshPreview();
-      harness.frame(0);
+      await editor.getDataService!().refreshDeviceRealtime("conn-edge");
       const overlays1 = findUvOverlays();
       expect(overlays1).toHaveLength(1);
       expect(overlays1[0]!.userData.preset).toBe("arrows");
@@ -10754,22 +10319,23 @@ describe("uv motions", () => {
       expect(phaseBeforePoll).toBeCloseTo(0.4, 4);
 
       // Second poll with overlapping mappings must NOT recreate overlay or reset phase to 0!
-      await editor.getDataService!().refreshPreview();
+      await editor.getDataService!().refreshDeviceRealtime("conn-edge");
       const overlays2 = findUvOverlays();
       expect(overlays2).toHaveLength(1);
       expect(overlays2[0]).toBe(overlays1[0]);
       expect(mat1.uniforms.uPhase!.value as number).toBeCloseTo(phaseBeforePoll, 4);
 
-      // 3. Failed startNodeMotionPreview (index 5 = brokenColor -> flow-missing) must restore active edit flow track!
-      expect(runtime.startNodeMotionPreview?.("pipe", 5)).toBe(false);
-      expect(findUvOverlays()).toHaveLength(1);
-
-      // 4. Failing reading in edit mode cleanly removes edit-mode overlay
+      // 3. Failing reading in presentation mode restores base UV color (#22c55e) cleanly
       responseStatus = 500;
-      await editor.getDataService!().refreshPreview();
+      await editor.getDataService!().refreshDeviceRealtime("conn-edge");
+      expect((mat1.uniforms.uColor!.value as Color).getHexString()).toBe("22c55e");
+
+      runtime.setPresentationMode?.(false);
       expect(findUvOverlays()).toHaveLength(0);
 
-      editor.getDataService!().stopPreview();
+      // 4. Failed startNodeMotionPreview (index 5 = brokenColor -> flow-missing) returns false safely
+      expect(runtime.startNodeMotionPreview?.("pipe", 5)).toBe(false);
+      expect(findUvOverlays()).toHaveLength(0);
     } finally {
       editor.dispose();
     }
