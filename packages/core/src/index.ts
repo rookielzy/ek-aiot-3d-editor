@@ -407,6 +407,11 @@ export type {
   UvMotion,
   BuildNodeMotionFieldsOptions,
   ActiveNodeMotionPreviewRef,
+  NodeMotionBoundProperty,
+  NodeMotionBoundPropertyEnumEntry,
+  NodeMotionDataHintKey,
+  NodeMotionDataInspectorState,
+  NodeMotionDataSourceCandidate,
   NodeMotionFieldId,
   ExplodePartCandidate,
   NodeMotionExplodePartStatus,
@@ -481,6 +486,7 @@ export {
   addPathMotionWaypoint,
   buildExplodePartOptions,
   buildNodeMotionFields,
+  collectNodeMotionDataConnectionIds,
   computeExplodePartOffset,
   computePathMotionLength,
   createDefaultMaterialTransitionMotion,
@@ -523,10 +529,13 @@ export {
   getExplodePartStatusForInspector,
   getFlowColorRuleOperators,
   getFlowColorRuleValueKind,
+  getFlowColorRuleValueOptions,
   getGlbAnimationClipsFromSnapshot,
   getNodeAvailableMaterialSlots,
+  getNodeMotionBoundProperties,
   getNodeMotionDataBindingRef,
   getNodeMotionDataProblemKey,
+  getNodeMotionDataSourceCandidates,
   getNodeMotionFieldProblemKey,
   getNodeMotionPreviewStatusKey,
   getNodeMotionPropertyChannel,
@@ -593,6 +602,7 @@ export {
   removePathMotionWaypoint,
   resolveGlbAnimationClip,
   resolveNodeMotionCameraView,
+  resolveNodeMotionDataInspectorState,
   resolveNodeMotionDataSourceNodeId,
   resolveNodeMotionExplodeAction,
   resolveNodeMotionFlowTarget,
@@ -780,7 +790,7 @@ export {
   validateSceneSnapshot,
   applyAuthoredCameraViewToRuntime
 } from "./public-api";
-export { formatDataDisplayText, formatDeviceRealtimeField, type DataDeviceListItem, type DataDeviceRealtimeItem, type DataDeviceRealtimeField } from "./data-sources/device-response";
+export { DATA_DEVICE_RUNNING_STATUS_KEY, formatDataDisplayText, formatDeviceRealtimeField, type DataDeviceListItem, type DataDeviceRealtimeItem, type DataDeviceRealtimeField } from "./data-sources/device-response";
 export {
   hasStandardDeviceEndpoints,
   type DataDeviceRealtimeAuthPause,

@@ -171,6 +171,7 @@ export type {
   DataNodeDeviceRealtimeSubscriber
 } from "./data-sources/device-realtime";
 export { hasStandardDeviceEndpoints } from "./data-sources/device-realtime";
+export { DATA_DEVICE_RUNNING_STATUS_KEY } from "./data-sources/device-response";
 export type {
   DataQueryDraftExecutionOptions,
   DataQueryResponse,
@@ -854,6 +855,11 @@ export {
 export type {
   BuildNodeMotionFieldsOptions,
   ExplodePartCandidate,
+  NodeMotionBoundProperty,
+  NodeMotionBoundPropertyEnumEntry,
+  NodeMotionDataHintKey,
+  NodeMotionDataInspectorState,
+  NodeMotionDataSourceCandidate,
   NodeMotionFieldId,
   ResolvedNodeMotionPreviewState
 } from "./inspector/node-motion";
@@ -863,6 +869,7 @@ export {
   addPathMotionWaypoint,
   buildExplodePartOptions,
   buildNodeMotionFields,
+  collectNodeMotionDataConnectionIds,
   createNodeMotionForNode,
   getAvailableGlbAnimationClips,
   getAvailableNodeMotionKindActions,
@@ -870,7 +877,10 @@ export {
   getExplodePartStatusForInspector,
   getFlowColorRuleOperators,
   getFlowColorRuleValueKind,
+  getFlowColorRuleValueOptions,
+  getNodeMotionBoundProperties,
   getNodeMotionDataProblemKey,
+  getNodeMotionDataSourceCandidates,
   getNodeMotionFieldProblemKey,
   getNodeMotionPreviewStatusKey,
   getNodeMotionTitleKey,
@@ -890,6 +900,7 @@ export {
   removeExplodeMotionPart,
   removeFlowColorMappingRule,
   removePathMotionWaypoint,
+  resolveNodeMotionDataInspectorState,
   resolveNodeMotionPreviewStates,
   updateExplodeMotionPartDirection,
   updateExplodeMotionPartDistance,

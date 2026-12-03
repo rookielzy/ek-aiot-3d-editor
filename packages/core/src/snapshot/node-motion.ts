@@ -1395,7 +1395,7 @@ export function evaluatePathMotionSample(
 }
 
 export function resolveNodeMotionDataSourceNodeId(
-  snapshot: Pick<SceneSnapshot, "nodes">,
+  snapshot: Pick<SceneSnapshot, "nodes"> & Partial<Pick<SceneSnapshot, "dataSources">>,
   nodeId: string,
   sourceNodeId?: string
 ): string | null {
@@ -1404,6 +1404,9 @@ export function resolveNodeMotionDataSourceNodeId(
   if (!node) return null;
   if (node.kind === "object") return node.id;
   if (node.kind === "imported") {
+    if (snapshot.dataSources?.bindings[node.id]) {
+      return node.id;
+    }
     for (const candidate of Object.values(snapshot.nodes)) {
       if (candidate.kind === "object" && candidate.objectId === node.ownerObjectId) {
         return candidate.id;
