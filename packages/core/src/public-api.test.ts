@@ -66,7 +66,15 @@ import {
   descriptorValues,
   ThreeGltfLoaderAdapter,
   BUILTIN_LOCALES,
+  DEFAULT_VIEWPORT_FLOOR_SETTINGS,
+  DEFAULT_VIEWPORT_GRID_SETTINGS,
+  DEFAULT_VIEWPORT_HELPER_SETTINGS,
   EditorViewportHelperState,
+  VIEWPORT_HELPER_LIMITS,
+  applyViewportHelperFieldEdit,
+  buildViewportHelpersInspectorFields,
+  normalizeViewportHelperColor,
+  normalizeViewportHelperSettings,
   findImportedGlbMaterialSlot,
   isMessageDescriptorValues,
   isMessageKey,
@@ -983,6 +991,15 @@ describe("core public API", () => {
     expect(buildEnvironmentSharedAssetPreset({ id: "hdr-a", kind: "hdr" }).ok).toBe(true);
     expect(buildEnvironmentWithConservativeLightsPreset(createEmptySnapshot(), { type: "set-environment", environment: { background: { source: { kind: "none" } } } }).ok).toBe(true);
     expect(new EditorViewportHelperState({ grid: true }).get().visibility.grid).toBe(true);
+    const helperState = new EditorViewportHelperState({ grid: true, floor: true });
+    expect(helperState.get().settings).toEqual(DEFAULT_VIEWPORT_HELPER_SETTINGS);
+    expect(DEFAULT_VIEWPORT_GRID_SETTINGS.size).toBe(20);
+    expect(DEFAULT_VIEWPORT_FLOOR_SETTINGS.opacity).toBe(0.22);
+    expect(VIEWPORT_HELPER_LIMITS.gridDivisions.min).toBe(1);
+    expect(normalizeViewportHelperColor("#abc")).toBe("#aabbcc");
+    expect(normalizeViewportHelperSettings({ grid: { size: 30 } }).grid.size).toBe(30);
+    expect(buildViewportHelpersInspectorFields(helperState.get()).all).toHaveLength(9);
+    expect(applyViewportHelperFieldEdit(helperState, "floor.size", "35").ok).toBe(true);
     expect(workspaceImportOptions.rasterKind).toBe("texture");
     expect(workspaceImportResult.status).toBe("succeeded");
     expect(dataSources).toEqual({ connections: {}, bindings: {} });

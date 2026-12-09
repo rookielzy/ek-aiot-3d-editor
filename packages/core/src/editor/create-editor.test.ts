@@ -44,13 +44,25 @@ describe("createEditor", () => {
   it("resets helper session state on restore without writing durable fields", () => {
     const editor = createEditor();
     editor.viewportHelpers.setVisibility({ grid: true, floor: true, hover: true });
+    editor.viewportHelpers.setSettings({
+      grid: { size: 48, divisions: 24, color: "#123456", centerLineColor: "#abcdef" },
+      floor: { size: 32, color: "#334455", opacity: 0.75 }
+    });
     editor.viewportHelpers.setHover("object-a");
 
-    editor.restore(editor.serialize());
+    const serialized = editor.serialize();
+    expect(JSON.stringify(serialized)).not.toContain("#123456");
+    expect(JSON.stringify(serialized)).not.toContain("centerLineColor");
+
+    editor.restore(serialized);
 
     expect(editor.viewportHelpers.get()).toMatchObject({
       hoverNodeId: null,
-      visibility: { grid: false, floor: false, hover: false }
+      visibility: { grid: false, floor: false, hover: false },
+      settings: {
+        grid: { size: 20, divisions: 20, color: "#475569", centerLineColor: "#94a3b8" },
+        floor: { size: 20, color: "#1e293b", opacity: 0.22 }
+      }
     });
     expect(JSON.stringify(editor.serialize())).not.toContain("viewportHelper");
   });

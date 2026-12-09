@@ -1,4 +1,4 @@
-import { AmbientLight, BoxGeometry, Group, Mesh, MeshBasicMaterial, PerspectiveCamera, PointLight, Texture, Vector3 } from "three";
+import { AmbientLight, BoxGeometry, Group, Mesh, MeshBasicMaterial, PerspectiveCamera, PlaneGeometry, PointLight, Texture, Vector3 } from "three";
 import { describe, expect, it, vi } from "vitest";
 import { attachGlbImportManifestMetadata, createGlbImportManifest } from "../assets/import-pipeline";
 import { AssetResolverBridge } from "../assets/resolver";
@@ -1052,6 +1052,88 @@ describe("editor runtime", () => {
       floor: true
     });
     expect(runtime.scene.children.map((object) => object.userData.viewportHelper)).toEqual(["floor"]);
+    runtime.dispose();
+  });
+
+  it("seeds and preserves custom grid and floor settings across remounts and presentation mode", async () => {
+    const frames = createFrameScheduler();
+    const renderer = createFakeRenderer(document.createElement("div"));
+    const container = document.createElement("div");
+    const store = new EditorStore();
+    const dispatcher = new CommandDispatcher(store, new CommandHistory(), new AssetRegistry());
+    const viewportHelpers = new EditorViewportHelperState();
+    let runtime = new ThreeEditorRuntime({
+      container,
+      store,
+      dispatcher,
+      interactions: {
+        viewportHelpers: {
+          grid: true,
+          floor: true,
+          gridSize: 30,
+          gridDivisions: 15,
+          gridColor: "#dde1e7",
+          gridCenterLineColor: "#c5ccd8",
+          floorSize: 28,
+          floorColor: "#334155",
+          floorOpacity: 0.35
+        }
+      },
+      rendererFactory: () => renderer,
+      viewportHelpers,
+      scheduleFrame: frames.schedule,
+      cancelFrame: frames.cancel
+    });
+
+    await runtime.project();
+    frames.flush();
+
+    expect(viewportHelpers.get().settings).toEqual({
+      grid: { size: 30, divisions: 15, color: "#dde1e7", centerLineColor: "#c5ccd8" },
+      floor: { size: 28, color: "#334155", opacity: 0.35 }
+    });
+
+    // Live edit through session API updates Three.js helper meshes immediately.
+    viewportHelpers.setSettings({
+      grid: { size: 40, divisions: 8, color: "#112233", centerLineColor: "#445566" },
+      floor: { size: 50, color: "#667788", opacity: 0.8 }
+    });
+    frames.flush();
+
+    const floorMesh = runtime.scene.children.find((object) => object.userData.viewportHelper === "floor") as Mesh<PlaneGeometry, MeshBasicMaterial>;
+    expect(floorMesh.geometry.parameters.width).toBe(50);
+    expect(floorMesh.material.color.getHexString()).toBe("667788");
+    expect(floorMesh.material.opacity).toBeCloseTo(0.8);
+
+    // Entering presentation mode hides helpers; exiting restores edited settings.
+    runtime.setPresentationMode(true);
+    expect(runtime.scene.children.some((object) => object.userData.viewportHelper === "grid" || object.userData.viewportHelper === "floor")).toBe(false);
+    runtime.setPresentationMode(false);
+    const restoredFloor = runtime.scene.children.find((object) => object.userData.viewportHelper === "floor") as Mesh<PlaneGeometry, MeshBasicMaterial>;
+    expect(restoredFloor.geometry.parameters.width).toBe(50);
+    expect(restoredFloor.material.color.getHexString()).toBe("667788");
+    expect(restoredFloor.material.opacity).toBeCloseTo(0.8);
+
+    // Remounting runtime preserves user-edited settings without re-seeding defaults.
+    runtime.dispose();
+    runtime = new ThreeEditorRuntime({
+      container,
+      store,
+      dispatcher,
+      interactions: { viewportHelpers: true },
+      rendererFactory: () => renderer,
+      viewportHelpers,
+      scheduleFrame: frames.schedule,
+      cancelFrame: frames.cancel
+    });
+    await runtime.project();
+    expect(viewportHelpers.get().settings).toEqual({
+      grid: { size: 40, divisions: 8, color: "#112233", centerLineColor: "#445566" },
+      floor: { size: 50, color: "#667788", opacity: 0.8 }
+    });
+    const remountedFloor = runtime.scene.children.find((object) => object.userData.viewportHelper === "floor") as Mesh<PlaneGeometry, MeshBasicMaterial>;
+    expect(remountedFloor.geometry.parameters.width).toBe(50);
+    expect(JSON.stringify(store.getSnapshot())).not.toContain("667788");
     runtime.dispose();
   });
 

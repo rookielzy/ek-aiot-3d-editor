@@ -1,6 +1,6 @@
 import { DirectionalLight, Object3D, PointLight } from "three";
 import { describe, expect, it } from "vitest";
-import { IDLE_VIEWPORT_SNAP_FEEDBACK, type ViewportHelperVisibility } from "../editor/viewport-helper-state";
+import { DEFAULT_VIEWPORT_HELPER_SETTINGS, IDLE_VIEWPORT_SNAP_FEEDBACK, type ViewportHelperVisibility } from "../editor/viewport-helper-state";
 import { ThreeObjectMap } from "./three-object-map";
 import { RuntimeLightHelpers } from "./light-helpers";
 
@@ -103,6 +103,7 @@ function createState(patch: Partial<ViewportHelperVisibility>) {
       shadowCameras: false,
       ...patch
     },
+    settings: DEFAULT_VIEWPORT_HELPER_SETTINGS,
     hoverNodeId: null,
     snapFeedback: IDLE_VIEWPORT_SNAP_FEEDBACK
   };

@@ -129,11 +129,16 @@ import type { RuntimeTextureLoaderAdapter } from "./texture-loader-adapter";
 import type { Unsubscribe } from "../editor/subscription";
 import { normalizeMarqueeSelectionRect, type EditorMarqueeSelectionState, type MarqueeSelectionPoint, type MarqueeSelectionRect } from "../editor/marquee-selection-state";
 import type { EditorSnapState } from "../editor/snap-state";
-import { IDLE_VIEWPORT_SNAP_FEEDBACK, type EditorViewportHelperState, type ViewportHelperStateSnapshot } from "../editor/viewport-helper-state";
+import {
+  DEFAULT_VIEWPORT_HELPER_SETTINGS,
+  IDLE_VIEWPORT_SNAP_FEEDBACK,
+  type EditorViewportHelperState,
+  type ViewportHelperStateSnapshot
+} from "../editor/viewport-helper-state";
 import { RuntimeSelectionVisuals } from "./selection-visuals";
 import { RuntimeMarqueeSelection } from "./marquee-selection";
 import type { RuntimeNodeTarget } from "./three-object-map";
-import { RuntimeViewportHelpers } from "./viewport-helpers";
+import { extractViewportHelperSettings, RuntimeViewportHelpers } from "./viewport-helpers";
 import { RuntimeLightHelpers } from "./light-helpers";
 import { TransformControlsAdapter, createThreeTransformControls, type RuntimeTransformControlsFactory } from "./transform/transform-controls-adapter";
 import { TransformController } from "./transform/transform-controller";
@@ -325,6 +330,7 @@ const PRESENTATION_HIDDEN_HELPERS: ViewportHelperStateSnapshot = {
     lightTargets: false,
     shadowCameras: false
   },
+  settings: DEFAULT_VIEWPORT_HELPER_SETTINGS,
   hoverNodeId: null,
   snapFeedback: IDLE_VIEWPORT_SNAP_FEEDBACK
 };
@@ -3454,10 +3460,12 @@ export class ThreeEditorRuntime implements EditorRuntime {
       this.#viewportHelperState = options.viewportHelpers ?? null;
       if (this.#viewportHelperState) {
         this.#viewportHelperState.seedVisibility(this.#interactions.viewportHelpers.visibility);
+        this.#viewportHelperState.seedSettings(extractViewportHelperSettings(this.#interactions.viewportHelpers));
         this.#currentHelperSnapshot = this.#viewportHelperState.get();
       } else {
         this.#currentHelperSnapshot = {
           visibility: this.#interactions.viewportHelpers.visibility,
+          settings: extractViewportHelperSettings(this.#interactions.viewportHelpers),
           hoverNodeId: null,
           snapFeedback: IDLE_VIEWPORT_SNAP_FEEDBACK
         };

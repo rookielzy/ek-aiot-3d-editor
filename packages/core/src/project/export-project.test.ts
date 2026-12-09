@@ -167,6 +167,10 @@ describe("project export", () => {
       hover: true,
       snapFeedback: true
     });
+    editor.viewportHelpers.setSettings({
+      grid: { size: 44, divisions: 16, color: "#223344", centerLineColor: "#556677" },
+      floor: { size: 30, color: "#112233", opacity: 0.6 }
+    });
     editor.viewportHelpers.setHover("object-a");
     editor.viewportHelpers.setSnapFeedback({
       status: "dragging-snapped",
@@ -191,6 +195,8 @@ describe("project export", () => {
     expect(serializedScene).not.toContain("snapFeedback");
     expect(serializedScene).not.toContain("dragging-snapped");
     expect(serializedScene).not.toContain("GridHelper");
+    expect(serializedScene).not.toContain("centerLineColor");
+    expect(serializedScene).not.toContain("#223344");
     expect(serializedScene).not.toContain("Object3D");
   });
 

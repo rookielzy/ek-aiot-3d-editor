@@ -250,7 +250,13 @@ export type {
 } from "./editor/marquee-selection-state";
 export type { SnapChannel, SnapSubscriber } from "./editor/snap-state";
 export type {
+  ViewportFloorSettings,
+  ViewportFloorSettingsPatch,
+  ViewportGridSettings,
+  ViewportGridSettingsPatch,
   ViewportHelperKey,
+  ViewportHelperSettings,
+  ViewportHelperSettingsPatch,
   ViewportHelperStateSnapshot,
   ViewportHelperSubscriber,
   ViewportHelperVisibility,
@@ -261,8 +267,14 @@ export {
   normalizeMarqueeSelectionRect
 } from "./editor/marquee-selection-state";
 export {
+  DEFAULT_VIEWPORT_FLOOR_SETTINGS,
+  DEFAULT_VIEWPORT_GRID_SETTINGS,
+  DEFAULT_VIEWPORT_HELPER_SETTINGS,
+  DEFAULT_WORKBENCH_VIEWPORT_HELPER_VISIBILITY,
   EditorViewportHelperState,
-  DEFAULT_WORKBENCH_VIEWPORT_HELPER_VISIBILITY
+  VIEWPORT_HELPER_LIMITS,
+  normalizeViewportHelperColor,
+  normalizeViewportHelperSettings
 } from "./editor/viewport-helper-state";
 export type {
   ClipboardLightDefinition,
@@ -669,6 +681,15 @@ export {
 export {
   buildTransformSection
 } from "./inspector/transform";
+export type {
+  ViewportHelperFieldEditResult,
+  ViewportHelperFieldId,
+  ViewportHelpersInspectorFields
+} from "./inspector/viewport-helpers";
+export {
+  applyViewportHelperFieldEdit,
+  buildViewportHelpersInspectorFields
+} from "./inspector/viewport-helpers";
 export { createEmptySnapshot, createTransform } from "./snapshot/defaults";
 export type {
   BoundedNodeMotion,

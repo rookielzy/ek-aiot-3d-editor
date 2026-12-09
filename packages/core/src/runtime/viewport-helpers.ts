@@ -4,6 +4,7 @@ import {
   Box3Helper,
   BufferGeometry,
   Color,
+  DoubleSide,
   GridHelper,
   Line,
   LineBasicMaterial,
@@ -17,13 +18,42 @@ import {
 import { disposeObjectTree } from "./disposal";
 import type { ThreeObjectMap } from "./three-object-map";
 import type { ResolvedRuntimeViewportHelperOptions } from "./viewport-controls";
-import type { ViewportHelperStateSnapshot, ViewportHelperVisibility, ViewportSnapFeedbackState } from "../editor/viewport-helper-state";
+import {
+  normalizeViewportHelperSettings,
+  sameViewportFloorSettings,
+  sameViewportGridSettings,
+  type ViewportFloorSettings,
+  type ViewportGridSettings,
+  type ViewportHelperSettings,
+  type ViewportHelperStateSnapshot,
+  type ViewportHelperVisibility,
+  type ViewportSnapFeedbackState
+} from "../editor/viewport-helper-state";
+
+export function extractViewportHelperSettings(options: ResolvedRuntimeViewportHelperOptions): ViewportHelperSettings {
+  return normalizeViewportHelperSettings({
+    grid: {
+      size: options.gridSize,
+      divisions: options.gridDivisions,
+      color: options.gridColor,
+      centerLineColor: options.gridCenterLineColor
+    },
+    floor: {
+      size: options.floorSize,
+      color: options.floorColor,
+      opacity: options.floorOpacity
+    }
+  });
+}
 
 export class RuntimeViewportHelpers {
   #scene: Object3D;
   #objects: ThreeObjectMap;
   #options: ResolvedRuntimeViewportHelperOptions;
   #visibility: ViewportHelperVisibility;
+  #settings: ViewportHelperSettings;
+  #appliedGridSettings: ViewportGridSettings | null = null;
+  #appliedFloorSettings: ViewportFloorSettings | null = null;
   #hoverNodeId: string | null = null;
   #snapFeedback: ViewportSnapFeedbackState;
   #staticHelpers = new Map<"grid" | "floor" | "axes", Object3D>();
@@ -36,6 +66,7 @@ export class RuntimeViewportHelpers {
     this.#objects = objects;
     this.#options = options;
     this.#visibility = options.visibility;
+    this.#settings = extractViewportHelperSettings(options);
     this.#snapFeedback = {
       status: "idle",
       nodeId: null,
@@ -50,6 +81,9 @@ export class RuntimeViewportHelpers {
       return false;
     }
     this.#visibility = snapshot.visibility;
+    if (snapshot.settings) {
+      this.#settings = normalizeViewportHelperSettings(snapshot.settings, this.#settings);
+    }
     this.#hoverNodeId = snapshot.hoverNodeId;
     this.#snapFeedback = snapshot.snapFeedback;
     return this.sync();
@@ -77,6 +111,8 @@ export class RuntimeViewportHelpers {
       disposeObjectTree(helper);
     }
     this.#staticHelpers.clear();
+    this.#appliedGridSettings = null;
+    this.#appliedFloorSettings = null;
     this.#disposeHover();
     this.#disposeSnap();
   }
@@ -86,32 +122,82 @@ export class RuntimeViewportHelpers {
   }
 
   #syncGrid(): boolean {
-    return this.#syncStatic("grid", this.#visibility.grid, () => {
-      const helper = new GridHelper(
-        this.#options.gridSize,
-        this.#options.gridDivisions,
-        this.#options.gridCenterLineColor,
-        this.#options.gridColor
-      );
-      helper.name = "Viewport grid helper";
-      return helper;
-    });
+    const existing = this.#staticHelpers.get("grid");
+    if (!this.#visibility.grid) {
+      if (!existing) {
+        return false;
+      }
+      disposeObjectTree(existing);
+      this.#staticHelpers.delete("grid");
+      this.#appliedGridSettings = null;
+      return true;
+    }
+    const grid = this.#settings.grid;
+    if (existing && this.#appliedGridSettings && sameViewportGridSettings(this.#appliedGridSettings, grid)) {
+      return false;
+    }
+    if (existing) {
+      disposeObjectTree(existing);
+      this.#staticHelpers.delete("grid");
+    }
+    const helper = new GridHelper(
+      grid.size,
+      grid.divisions,
+      grid.centerLineColor,
+      grid.color
+    );
+    helper.name = "Viewport grid helper";
+    markViewportHelper(helper, "grid");
+    this.#objects.markRuntimeOnly(helper);
+    this.#staticHelpers.set("grid", helper);
+    this.#appliedGridSettings = grid;
+    this.#scene.add(helper);
+    return true;
   }
 
   #syncFloor(): boolean {
-    return this.#syncStatic("floor", this.#visibility.floor, () => {
-      const geometry = new PlaneGeometry(this.#options.floorSize, this.#options.floorSize);
-      const material = new MeshBasicMaterial({
-        color: this.#options.floorColor,
-        transparent: true,
-        opacity: this.#options.floorOpacity,
-        depthWrite: false
-      });
-      const helper = new Mesh(geometry, material);
-      helper.name = "Viewport floor helper";
-      helper.rotation.x = -Math.PI / 2;
-      return helper;
+    const existing = this.#staticHelpers.get("floor") as Mesh<PlaneGeometry, MeshBasicMaterial> | undefined;
+    if (!this.#visibility.floor) {
+      if (!existing) {
+        return false;
+      }
+      disposeObjectTree(existing);
+      this.#staticHelpers.delete("floor");
+      this.#appliedFloorSettings = null;
+      return true;
+    }
+    const floor = this.#settings.floor;
+    if (existing && this.#appliedFloorSettings && sameViewportFloorSettings(this.#appliedFloorSettings, floor)) {
+      return false;
+    }
+    if (existing) {
+      if (this.#appliedFloorSettings?.size !== floor.size) {
+        existing.geometry.dispose();
+        existing.geometry = new PlaneGeometry(floor.size, floor.size);
+      }
+      existing.material.color.set(floor.color);
+      existing.material.opacity = floor.opacity;
+      existing.material.needsUpdate = true;
+      this.#appliedFloorSettings = floor;
+      return true;
+    }
+    const geometry = new PlaneGeometry(floor.size, floor.size);
+    const material = new MeshBasicMaterial({
+      color: floor.color,
+      transparent: true,
+      opacity: floor.opacity,
+      depthWrite: false,
+      side: DoubleSide
     });
+    const helper = new Mesh(geometry, material);
+    helper.name = "Viewport floor helper";
+    helper.rotation.x = -Math.PI / 2;
+    markViewportHelper(helper, "floor");
+    this.#objects.markRuntimeOnly(helper);
+    this.#staticHelpers.set("floor", helper);
+    this.#appliedFloorSettings = floor;
+    this.#scene.add(helper);
+    return true;
   }
 
   #syncAxes(): boolean {
