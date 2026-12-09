@@ -7,6 +7,7 @@ import {
   EditorViewport,
   EditorWorkbench,
   InspectorPanel,
+  ViewportHelpersInspector,
   WORKBENCH_LOCALE_LABELS,
   WORKBENCH_LOCALES,
   getWorkbenchLocaleLabel,
@@ -35,6 +36,7 @@ describe("react public API", () => {
     expect(EditorViewport).toEqual(expect.any(Function));
     expect(EditorWorkbench).toEqual(expect.any(Function));
     expect(InspectorPanel).toEqual(expect.any(Function));
+    expect(ViewportHelpersInspector).toEqual(expect.any(Function));
     expect(useEditor).toEqual(expect.any(Function));
     expect(useEditorSnapshot).toEqual(expect.any(Function));
     expect(useInspector).toEqual(expect.any(Function));

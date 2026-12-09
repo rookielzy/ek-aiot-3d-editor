@@ -796,6 +796,70 @@ describe("React InspectorPanel", () => {
     expect(Object.keys(editor.getSnapshot().cameras)).toHaveLength(0);
     expect(screen.getByText("Capture a camera view to author presentation state.")).toBeTruthy();
   });
+
+  it("edits grid and floor viewport helper properties through Scene inspector without mutating snapshot", () => {
+    const editor = createEditor();
+    editor.viewportHelpers.setVisibility({ grid: true, floor: false });
+    const beforeSnapshot = editor.getSnapshot();
+    const beforeUndo = editor.getHistoryState().undoCount;
+
+    render(<InspectorPanel editor={editor} />);
+    fireEvent.click(screen.getByRole("tab", { name: "Scene" }));
+    fireEvent.click(screen.getByRole("tab", { name: "Grid & Floor" }));
+
+    const gridSize = screen.getByLabelText("Grid size") as HTMLInputElement;
+    fireEvent.change(gridSize, { target: { value: "40" } });
+    fireEvent.blur(gridSize);
+    expect(editor.viewportHelpers.get().settings.grid.size).toBe(40);
+
+    const gridDivisions = screen.getByLabelText("Grid divisions") as HTMLInputElement;
+    fireEvent.change(gridDivisions, { target: { value: "10.5" } });
+    fireEvent.blur(gridDivisions);
+    expect(screen.getByRole("alert").textContent).toContain("integer");
+    expect(editor.viewportHelpers.get().settings.grid.divisions).toBe(20);
+
+    fireEvent.change(gridDivisions, { target: { value: "12" } });
+    fireEvent.blur(gridDivisions);
+    expect(editor.viewportHelpers.get().settings.grid.divisions).toBe(12);
+
+    fireEvent.click(screen.getByLabelText("Grid color"));
+    fireEvent.change(screen.getByLabelText("Hex color"), { target: { value: "#336699" } });
+    fireEvent.click(screen.getByRole("button", { name: "Apply", exact: true }));
+    expect(editor.viewportHelpers.get().settings.grid.color).toBe("#336699");
+
+    fireEvent.click(screen.getByLabelText("Center line color"));
+    fireEvent.change(screen.getByLabelText("Hex color"), { target: { value: "#abcdef" } });
+    fireEvent.click(screen.getByRole("button", { name: "Apply", exact: true }));
+    expect(editor.viewportHelpers.get().settings.grid.centerLineColor).toBe("#abcdef");
+
+    fireEvent.click(screen.getByLabelText("Show floor"));
+    expect(editor.viewportHelpers.get().visibility.floor).toBe(true);
+
+    const floorSize = screen.getByLabelText("Floor size") as HTMLInputElement;
+    fireEvent.change(floorSize, { target: { value: "36" } });
+    fireEvent.blur(floorSize);
+    expect(editor.viewportHelpers.get().settings.floor.size).toBe(36);
+
+    fireEvent.click(screen.getByLabelText("Floor color"));
+    fireEvent.change(screen.getByLabelText("Hex color"), { target: { value: "#224466" } });
+    fireEvent.click(screen.getByRole("button", { name: "Apply", exact: true }));
+    expect(editor.viewportHelpers.get().settings.floor.color).toBe("#224466");
+
+    const floorOpacity = screen.getByLabelText("Floor opacity") as HTMLInputElement;
+    fireEvent.change(floorOpacity, { target: { value: "0.75" } });
+    fireEvent.blur(floorOpacity);
+    expect(editor.viewportHelpers.get().settings.floor.opacity).toBe(0.75);
+
+    fireEvent.click(screen.getByRole("button", { name: "Reset", exact: true }));
+    expect(editor.viewportHelpers.get().settings).toEqual({
+      grid: { size: 20, divisions: 20, color: "#475569", centerLineColor: "#94a3b8" },
+      floor: { size: 20, color: "#1e293b", opacity: 0.22 }
+    });
+    expect(editor.viewportHelpers.get().visibility.floor).toBe(true);
+    expect(editor.getSnapshot()).toBe(beforeSnapshot);
+    expect(editor.getHistoryState().undoCount).toBe(beforeUndo);
+    expect(JSON.stringify(editor.serialize())).not.toContain("#336699");
+  });
 });
 
 function createSlotEditor() {

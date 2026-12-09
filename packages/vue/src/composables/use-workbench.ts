@@ -42,6 +42,7 @@ import {
   type SnapSettings,
   type TransformMode,
   type ViewportHelperKey,
+  type ViewportHelperSettingsPatch,
   type ViewportHelperStateSnapshot
 } from "@ek-aiot/3d-editor-core";
 import {
@@ -56,6 +57,7 @@ import {
   type WorkbenchTranslate
 } from "../i18n/workbench-i18n";
 import { readWorkbenchLocale, writeWorkbenchLocale } from "../i18n/workbench-locale-storage";
+import { getViewportHelperStore, subscribeViewportHelperStore } from "./viewport-helper-store";
 
 export interface UseWorkbenchOptions extends EditorOptions {
   editor?: EditorWithGlbImport | Ref<EditorWithGlbImport | undefined>;
@@ -87,6 +89,8 @@ export interface WorkbenchTransformContext {
 export interface WorkbenchViewportHelpersContext {
   state: ViewportHelperStateSnapshot;
   toggle(key: ViewportHelperKey): ViewportHelperStateSnapshot;
+  setSettings(patch: ViewportHelperSettingsPatch): ViewportHelperStateSnapshot;
+  resetSettings(target?: "grid" | "floor"): ViewportHelperStateSnapshot;
 }
 
 export interface WorkbenchCameraContext {
@@ -161,6 +165,8 @@ export interface WorkbenchContext {
   setTransformMode(mode: TransformMode): void;
   toggleSnap(channel: SnapChannel, increment?: number): SnapSettings;
   toggleViewportHelper(key: ViewportHelperKey): ViewportHelperStateSnapshot;
+  setViewportHelperSettings(patch: ViewportHelperSettingsPatch): ViewportHelperStateSnapshot;
+  resetViewportHelperSettings(target?: "grid" | "floor"): ViewportHelperStateSnapshot;
   runAction(action: EditorAction): ReturnType<typeof executeEditorAction>;
   resetCamera(): void;
   frameSelected(options?: RuntimeCameraFrameOptions): boolean;
@@ -200,6 +206,8 @@ export interface UseWorkbenchResult {
   setTransformMode(mode: TransformMode): void;
   toggleSnap(channel: SnapChannel, increment?: number): SnapSettings;
   toggleViewportHelper(key: ViewportHelperKey): ViewportHelperStateSnapshot;
+  setViewportHelperSettings(patch: ViewportHelperSettingsPatch): ViewportHelperStateSnapshot;
+  resetViewportHelperSettings(target?: "grid" | "floor"): ViewportHelperStateSnapshot;
   runAction(action: EditorAction): ReturnType<typeof executeEditorAction>;
   resetCamera(): void;
   frameSelected(options?: RuntimeCameraFrameOptions): boolean;
@@ -370,6 +378,14 @@ export function useWorkbench(options: UseWorkbenchOptions = {}): UseWorkbenchRes
 
   function toggleViewportHelper(key: ViewportHelperKey): ViewportHelperStateSnapshot {
     return viewportHelperStore.toggle(key);
+  }
+
+  function setViewportHelperSettings(patch: ViewportHelperSettingsPatch): ViewportHelperStateSnapshot {
+    return viewportHelperStore.setSettings(patch);
+  }
+
+  function resetViewportHelperSettings(target?: "grid" | "floor"): ViewportHelperStateSnapshot {
+    return viewportHelperStore.resetSettings(target);
   }
 
   function runAction(action: EditorAction): ReturnType<typeof executeEditorAction> {
@@ -559,7 +575,9 @@ export function useWorkbench(options: UseWorkbenchOptions = {}): UseWorkbenchRes
     },
     viewportHelpers: {
       state: viewportHelperState.value,
-      toggle: toggleViewportHelper
+      toggle: toggleViewportHelper,
+      setSettings: setViewportHelperSettings,
+      resetSettings: resetViewportHelperSettings
     },
     camera: {
       ready: runtime.value !== null,
@@ -633,6 +651,8 @@ export function useWorkbench(options: UseWorkbenchOptions = {}): UseWorkbenchRes
     setTransformMode,
     toggleSnap,
     toggleViewportHelper,
+    setViewportHelperSettings,
+    resetViewportHelperSettings,
     runAction,
     resetCamera,
     frameSelected,
@@ -671,6 +691,8 @@ export function useWorkbench(options: UseWorkbenchOptions = {}): UseWorkbenchRes
     setTransformMode,
     toggleSnap,
     toggleViewportHelper,
+    setViewportHelperSettings,
+    resetViewportHelperSettings,
     runAction,
     resetCamera,
     frameSelected,
@@ -729,31 +751,6 @@ function getAssetWorkspacePayloads(editor: Editor): AssetWorkspacePayloadSummary
 
 function getAssetWorkspaceVersion(editor: Editor): number {
   return editor.getAssetWorkspaceVersion?.() ?? 0;
-}
-
-const fallbackViewportHelperStores = new WeakMap<Editor, EditorViewportHelperState>();
-
-function getViewportHelperStore(editor: Editor): EditorViewportHelperState {
-  if (editor.viewportHelpers) {
-    return editor.viewportHelpers;
-  }
-  let store = fallbackViewportHelperStores.get(editor);
-  if (!store) {
-    store = new EditorViewportHelperState();
-    fallbackViewportHelperStores.set(editor, store);
-  }
-  return store;
-}
-
-function subscribeViewportHelperStore(
-  editor: Editor,
-  viewportHelpers: EditorViewportHelperState,
-  listener: (snapshot: ViewportHelperStateSnapshot) => void
-): () => void {
-  if (editor.viewportHelpers && editor.subscribeViewportHelpers) {
-    return editor.subscribeViewportHelpers(listener);
-  }
-  return viewportHelpers.subscribe(listener);
 }
 
 function ensureDefaultWorkbenchViewportHelpers(viewportHelpers: EditorViewportHelperState): void {

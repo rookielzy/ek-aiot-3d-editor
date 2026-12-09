@@ -13,6 +13,7 @@ import { MaterialInspector } from "./MaterialInspector";
 import { NodeMotionInspector } from "./NodeMotionInspector";
 import { ProblemsPanel } from "./ProblemsPanel";
 import { TransformInspector } from "./TransformInspector";
+import { ViewportHelpersInspector } from "./ViewportHelpersInspector";
 import { DEFAULT_INSPECTOR_I18N, renderSectionTitle, type InspectorI18n } from "./inspector-i18n";
 import { problemToneFromSeverities } from "./workbench-model-helpers";
 import "./inspector.css";
@@ -37,6 +38,7 @@ export interface InspectorViewProps {
 export function InspectorView({ editor, snapshot, inspector, setActiveLightId, setActiveCameraViewId, camera, dataContext, dataDisplays, runtime = null, visible = true, i18n = DEFAULT_INSPECTOR_I18N, onReplaceAsset, onOpenDataSources, className }: InspectorViewProps) {
   const [activeGroup, setActiveGroup] = useState("object");
   const [objectTab, setObjectTab] = useState("transform");
+  const [sceneTab, setSceneTab] = useState("lights");
   const selection = inspector.selection;
   const motionNode = getSelectedNodeForMotion(snapshot);
   const motionList = motionNode ? getNodeMotions(motionNode) : [];
@@ -147,9 +149,14 @@ export function InspectorView({ editor, snapshot, inspector, setActiveLightId, s
     </>
   );
   const scenePanel = (
-    <InspectorTabs secondary label={i18n.t("reactWorkbench.inspector.groups.scene")} tabs={[
+    <InspectorTabs secondary label={i18n.t("reactWorkbench.inspector.groups.scene")} value={sceneTab} onChange={setSceneTab} tabs={[
       { id: "lights", label: lightsLabel, content: (activeGroup !== "object" || !selectedLight) && lightInspector },
       { id: "cameras", label: camerasLabel, content: (activeGroup !== "object" || !selectedCamera) && cameraInspector },
+      {
+        id: "viewportHelpers",
+        label: i18n.t("reactWorkbench.inspector.scene.viewportHelpers.tab"),
+        content: visible && activeGroup === "scene" && sceneTab === "viewportHelpers" && <ViewportHelpersInspector editor={editor} i18n={i18n} />
+      },
       {
         id: "problems",
         label: renderSectionTitle(i18n, inspector.problems),

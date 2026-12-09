@@ -6,6 +6,7 @@ export { default as MaterialInspector } from "./components/MaterialInspector.vue
 export { default as EnvironmentInspector } from "./components/EnvironmentInspector.vue";
 export { default as LightInspector } from "./components/LightInspector.vue";
 export { default as CameraInspector } from "./components/CameraInspector.vue";
+export { default as ViewportHelpersInspector } from "./components/ViewportHelpersInspector.vue";
 export { default as ProblemsPanel } from "./components/ProblemsPanel.vue";
 export type { EditorWorkbenchEmits, EditorWorkbenchProps, EditorWorkbenchSlots, WorkbenchRegionName } from "./components/EditorWorkbench.types";
 export {
@@ -41,5 +42,6 @@ export type {
   WorkbenchProblemsContext,
   WorkbenchProjectContext,
   WorkbenchSelectionContext,
-  WorkbenchTransformContext
+  WorkbenchTransformContext,
+  WorkbenchViewportHelpersContext
 } from "./composables/use-workbench";

@@ -17,6 +17,7 @@ const DEFAULT_WORKBENCH_COMPONENTS = [
   "packages/vue/src/components/EnvironmentInspector.vue",
   "packages/vue/src/components/LightInspector.vue",
   "packages/vue/src/components/CameraInspector.vue",
+  "packages/vue/src/components/ViewportHelpersInspector.vue",
   "packages/vue/src/components/ProblemsPanel.vue",
   "packages/vue/src/components/DataBindingInspector.vue",
   "packages/vue/src/components/DataBindingForm.vue",

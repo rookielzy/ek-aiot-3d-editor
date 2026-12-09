@@ -65,7 +65,7 @@
         <EnvironmentInspector :editor="rawEditor" :snapshot="snapshot" :section="inspector.environment" :i18n="resolvedI18n" />
       </template>
       <template #scene>
-        <InspectorTabs secondary :tabs="sceneTabs" :label="resolvedI18n.t('reactWorkbench.inspector.groups.scene')">
+        <InspectorTabs v-model="sceneTab" secondary :tabs="sceneTabs" :label="resolvedI18n.t('reactWorkbench.inspector.groups.scene')">
           <template #lights>
             <LightInspector v-if="activeGroup !== 'object' || !selectedLight" :editor="rawEditor" :snapshot="snapshot" :section="inspector.lights" :i18n="resolvedI18n"
               @update:active-light-id="$emit('update:activeLightId', $event)" />
@@ -73,6 +73,9 @@
           <template #cameras>
             <CameraInspector v-if="activeGroup !== 'object' || !selectedCamera" :editor="rawEditor" :snapshot="snapshot" :section="inspector.cameras" :camera="camera" :i18n="resolvedI18n"
               @update:active-camera-view-id="$emit('update:activeCameraViewId', $event)" />
+          </template>
+          <template #viewportHelpers>
+            <ViewportHelpersInspector v-if="visible && activeGroup === 'scene' && sceneTab === 'viewportHelpers'" :editor="rawEditor" :i18n="resolvedI18n" />
           </template>
           <template #problems>
             <ProblemsPanel :section="inspector.problems" :i18n="resolvedI18n" @replace-asset="onReplaceAsset" />
@@ -102,6 +105,7 @@ import NodeMotionInspector from "./NodeMotionInspector.vue";
 import EnvironmentInspector from "./EnvironmentInspector.vue";
 import LightInspector from "./LightInspector.vue";
 import CameraInspector from "./CameraInspector.vue";
+import ViewportHelpersInspector from "./ViewportHelpersInspector.vue";
 import DataBindingInspector from "./DataBindingInspector.vue";
 import DataDisplayInspector from "./DataDisplayInspector.vue";
 import ProblemsPanel from "./ProblemsPanel.vue";
@@ -130,6 +134,7 @@ const rawEditor = toRaw(props.editor);
 const resolvedI18n = computed(() => props.i18n ?? DEFAULT_INSPECTOR_I18N);
 const activeGroup = ref("object");
 const objectTab = ref("transform");
+const sceneTab = ref("lights");
 const motionNode = computed(() => getSelectedNodeForMotion(props.snapshot));
 const motionList = computed(() => motionNode.value ? getNodeMotions(motionNode.value) : []);
 const motionState = ref<NodeMotionPreviewState>("unavailable");
@@ -180,8 +185,12 @@ const objectTabs = computed(() => {
 const activeObjectTab = computed(() =>
   objectTabs.value.find((tab) => tab.id === objectTab.value)?.id ?? objectTabs.value[0]?.id
 );
-const sceneTabs = computed(() => [props.inspector.lights, props.inspector.cameras, props.inspector.problems]
-  .map((section) => ({ id: section.id, label: renderSectionTitle(resolvedI18n.value, section) })));
+const sceneTabs = computed(() => [
+  { id: props.inspector.lights.id, label: renderSectionTitle(resolvedI18n.value, props.inspector.lights) },
+  { id: props.inspector.cameras.id, label: renderSectionTitle(resolvedI18n.value, props.inspector.cameras) },
+  { id: "viewportHelpers", label: resolvedI18n.value.t("reactWorkbench.inspector.scene.viewportHelpers.tab") },
+  { id: props.inspector.problems.id, label: renderSectionTitle(resolvedI18n.value, props.inspector.problems) }
+]);
 const selectedLabel = computed(() => {
   const selection = props.inspector.selection;
   return selection.cameraView?.name ?? selection.light?.name ?? selection.object?.name ?? selection.node?.name ?? selection.nodeId;

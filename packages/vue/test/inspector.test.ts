@@ -612,6 +612,67 @@ describe("Vue InspectorPanel", () => {
     expect(wrapper.text()).toContain("Capture a camera view to author presentation state.");
     wrapper.unmount();
   });
+
+  it("edits grid and floor viewport helper properties through Scene inspector without mutating snapshot", async () => {
+    const editor = markRaw(createEditor());
+    editor.viewportHelpers.setVisibility({ grid: true, floor: false });
+    const beforeSnapshot = editor.getSnapshot();
+    const beforeUndo = editor.getHistoryState().undoCount;
+
+    const wrapper = mount(InspectorPanel, { attachTo: document.body, props: { editor } });
+    await wrapper.findAll('[role="tab"]').find((tab) => tab.text() === "Scene")!.trigger("click");
+    await wrapper.findAll('[role="tab"]').find((tab) => tab.text() === "Grid & Floor")!.trigger("click");
+
+    const gridSize = wrapper.get('[aria-label="Grid size"]');
+    await gridSize.setValue("40");
+    await gridSize.trigger("blur");
+    expect(editor.viewportHelpers.get().settings.grid.size).toBe(40);
+
+    const gridDivisions = wrapper.get('[aria-label="Grid divisions"]');
+    await gridDivisions.setValue("10.5");
+    await gridDivisions.trigger("blur");
+    expect(wrapper.get('[role="alert"]').text()).toContain("integer");
+    expect(editor.viewportHelpers.get().settings.grid.divisions).toBe(20);
+
+    await gridDivisions.setValue("12");
+    await gridDivisions.trigger("blur");
+    expect(editor.viewportHelpers.get().settings.grid.divisions).toBe(12);
+
+    await setInspectorColor(wrapper.get('[aria-label="Grid color"]'), "#336699");
+    expect(editor.viewportHelpers.get().settings.grid.color).toBe("#336699");
+
+    await setInspectorColor(wrapper.get('[aria-label="Center line color"]'), "#abcdef");
+    expect(editor.viewportHelpers.get().settings.grid.centerLineColor).toBe("#abcdef");
+
+    await wrapper.get('[aria-label="Show floor"]').trigger("click");
+    await nextTick();
+    expect(editor.viewportHelpers.get().visibility.floor).toBe(true);
+
+    const floorSize = wrapper.get('[aria-label="Floor size"]');
+    await floorSize.setValue("36");
+    await floorSize.trigger("blur");
+    expect(editor.viewportHelpers.get().settings.floor.size).toBe(36);
+
+    await setInspectorColor(wrapper.get('[aria-label="Floor color"]'), "#224466");
+    expect(editor.viewportHelpers.get().settings.floor.color).toBe("#224466");
+
+    const floorOpacity = wrapper.get('[aria-label="Floor opacity"]');
+    await floorOpacity.setValue("0.75");
+    await floorOpacity.trigger("blur");
+    expect(editor.viewportHelpers.get().settings.floor.opacity).toBe(0.75);
+
+    await wrapper.findAll("button").find((button) => button.text() === "Reset")!.trigger("click");
+    await nextTick();
+    expect(editor.viewportHelpers.get().settings).toEqual({
+      grid: { size: 20, divisions: 20, color: "#475569", centerLineColor: "#94a3b8" },
+      floor: { size: 20, color: "#1e293b", opacity: 0.22 }
+    });
+    expect(editor.viewportHelpers.get().visibility.floor).toBe(true);
+    expect(editor.getSnapshot()).toBe(beforeSnapshot);
+    expect(editor.getHistoryState().undoCount).toBe(beforeUndo);
+    expect(JSON.stringify(editor.serialize())).not.toContain("#336699");
+    wrapper.unmount();
+  });
 });
 
 function createSlotEditor() {

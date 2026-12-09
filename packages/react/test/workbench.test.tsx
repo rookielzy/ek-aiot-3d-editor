@@ -394,6 +394,15 @@ describe("React EditorWorkbench", () => {
     expect(editor.viewportHelpers.get().visibility.floor).toBe(true);
     expect(toolbarCommand("Toggle viewport floor").checked).toBe("true");
 
+    fireEvent.click(screen.getByRole("tab", { name: "Scene" }));
+    fireEvent.click(screen.getByRole("tab", { name: "Grid & Floor" }));
+    expect(screen.getByLabelText("Show floor").getAttribute("aria-checked")).toBe("true");
+    const gridSize = screen.getByLabelText("Grid size") as HTMLInputElement;
+    fireEvent.change(gridSize, { target: { value: "32" } });
+    fireEvent.blur(gridSize);
+    expect(editor.viewportHelpers.get().settings.grid.size).toBe(32);
+    expect(JSON.stringify(editor.serialize())).not.toContain("centerLineColor");
+
     for (const title of [
       "Toggle viewport axes",
       "Toggle hover feedback",

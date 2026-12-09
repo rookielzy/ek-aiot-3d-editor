@@ -603,6 +603,15 @@ describe("Vue EditorWorkbench", () => {
     expect(editor.viewportHelpers.get().visibility.floor).toBe(true);
     expect(menuItem("Floor", "menuitemcheckbox").attributes("aria-checked")).toBe("true");
 
+    await wrapper.findAll('[role="tab"]').find((tab) => tab.text() === "Scene")!.trigger("click");
+    await wrapper.findAll('[role="tab"]').find((tab) => tab.text() === "Grid & Floor")!.trigger("click");
+    expect(wrapper.get('[aria-label="Show floor"]').attributes("aria-checked")).toBe("true");
+    const gridSize = wrapper.get('[aria-label="Grid size"]');
+    await gridSize.setValue("32");
+    await gridSize.trigger("blur");
+    expect(editor.viewportHelpers.get().settings.grid.size).toBe(32);
+    expect(JSON.stringify(editor.serialize())).not.toContain("centerLineColor");
+
     for (const label of ["Axes", "Hover", "Bounds", "Guide", "Floor"]) {
       const toggle = menuItem(label, "menuitemcheckbox");
       await toggle.trigger("click");

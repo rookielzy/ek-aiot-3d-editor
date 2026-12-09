@@ -7,6 +7,7 @@ import {
   EditorViewport,
   EditorWorkbench,
   InspectorPanel,
+  ViewportHelpersInspector,
   WORKBENCH_LOCALE_LABELS,
   WORKBENCH_LOCALES,
   getWorkbenchLocaleLabel,
@@ -35,6 +36,7 @@ describe("vue public API", () => {
     expect(EditorViewport).toBeTruthy();
     expect(EditorWorkbench).toBeTruthy();
     expect(InspectorPanel).toBeTruthy();
+    expect(ViewportHelpersInspector).toBeTruthy();
     expect(useEditor).toEqual(expect.any(Function));
     expect(useInspector).toEqual(expect.any(Function));
     expect(useWorkbench).toEqual(expect.any(Function));

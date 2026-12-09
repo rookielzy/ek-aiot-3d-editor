@@ -21,6 +21,7 @@ const DEFAULT_WORKBENCH_COMPONENTS = [
   "packages/react/src/components/EnvironmentInspector.tsx",
   "packages/react/src/components/LightInspector.tsx",
   "packages/react/src/components/CameraInspector.tsx",
+  "packages/react/src/components/ViewportHelpersInspector.tsx",
   "packages/react/src/components/ProblemsPanel.tsx",
 ] as const;
 

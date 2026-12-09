@@ -36,6 +36,7 @@ import {
   type SnapSettings,
   type TransformMode,
   type ViewportHelperKey,
+  type ViewportHelperSettingsPatch,
   type ViewportHelperStateSnapshot
 } from "@ek-aiot/3d-editor-core";
 import { buildWorkbenchModel, executeEditorAction } from "@ek-aiot/3d-editor-core";
@@ -53,6 +54,7 @@ import {
 import { useEditor } from "./use-editor";
 import { readWorkbenchLocale, writeWorkbenchLocale } from "../i18n/workbench-locale-storage";
 import { useInspector } from "./use-inspector";
+import { getViewportHelperStore, subscribeViewportHelperStore } from "./viewport-helper-store";
 
 export interface UseWorkbenchOptions extends EditorOptions {
   editor?: EditorWithGlbImport;
@@ -84,6 +86,8 @@ export interface WorkbenchTransformContext {
 export interface WorkbenchViewportHelpersContext {
   state: ViewportHelperStateSnapshot;
   toggle(key: ViewportHelperKey): ViewportHelperStateSnapshot;
+  setSettings(patch: ViewportHelperSettingsPatch): ViewportHelperStateSnapshot;
+  resetSettings(target?: "grid" | "floor"): ViewportHelperStateSnapshot;
 }
 
 export interface WorkbenchCameraContext {
@@ -156,6 +160,8 @@ export interface WorkbenchContext {
   setTransformMode(mode: TransformMode): void;
   toggleSnap(channel: SnapChannel, increment?: number): SnapSettings;
   toggleViewportHelper(key: ViewportHelperKey): ViewportHelperStateSnapshot;
+  setViewportHelperSettings(patch: ViewportHelperSettingsPatch): ViewportHelperStateSnapshot;
+  resetViewportHelperSettings(target?: "grid" | "floor"): ViewportHelperStateSnapshot;
   runAction(action: EditorAction): ReturnType<typeof executeEditorAction>;
   resetCamera(): void;
   frameSelected(options?: RuntimeCameraFrameOptions): boolean;
@@ -254,6 +260,10 @@ export function useWorkbench(options: UseWorkbenchOptions = {}): UseWorkbenchRes
     editor.snap.toggle(channel, increment), [editor]);
   const toggleViewportHelper = useCallback((key: ViewportHelperKey) =>
     viewportHelperStore.toggle(key), [viewportHelperStore]);
+  const setViewportHelperSettings = useCallback((patch: ViewportHelperSettingsPatch) =>
+    viewportHelperStore.setSettings(patch), [viewportHelperStore]);
+  const resetViewportHelperSettings = useCallback((target?: "grid" | "floor") =>
+    viewportHelperStore.resetSettings(target), [viewportHelperStore]);
   const runAction = useCallback((action: EditorAction) => executeEditorAction(editor, action), [editor]);
   const resetCamera = useCallback(() => {
     editor.getRuntime()?.resetCamera();
@@ -354,7 +364,9 @@ export function useWorkbench(options: UseWorkbenchOptions = {}): UseWorkbenchRes
   };
   const viewportHelpers: WorkbenchViewportHelpersContext = {
     state: viewportHelperState,
-    toggle: toggleViewportHelper
+    toggle: toggleViewportHelper,
+    setSettings: setViewportHelperSettings,
+    resetSettings: resetViewportHelperSettings
   };
   const camera: WorkbenchCameraContext = {
     ready: runtime !== null,
@@ -423,6 +435,8 @@ export function useWorkbench(options: UseWorkbenchOptions = {}): UseWorkbenchRes
     setTransformMode,
     toggleSnap,
     toggleViewportHelper,
+    setViewportHelperSettings,
+    resetViewportHelperSettings,
     runAction,
     resetCamera,
     frameSelected,
@@ -453,31 +467,6 @@ function getAssetWorkspacePayloads(editor: Editor): AssetWorkspacePayloadSummary
 
 function getAssetWorkspaceVersion(editor: Editor): number {
   return editor.getAssetWorkspaceVersion?.() ?? 0;
-}
-
-const fallbackViewportHelperStores = new WeakMap<Editor, EditorViewportHelperState>();
-
-function getViewportHelperStore(editor: Editor): EditorViewportHelperState {
-  if (editor.viewportHelpers) {
-    return editor.viewportHelpers;
-  }
-  let store = fallbackViewportHelperStores.get(editor);
-  if (!store) {
-    store = new EditorViewportHelperState();
-    fallbackViewportHelperStores.set(editor, store);
-  }
-  return store;
-}
-
-function subscribeViewportHelperStore(
-  editor: Editor,
-  viewportHelpers: EditorViewportHelperState,
-  listener: (snapshot: ViewportHelperStateSnapshot) => void
-): () => void {
-  if (editor.viewportHelpers && editor.subscribeViewportHelpers) {
-    return editor.subscribeViewportHelpers(listener);
-  }
-  return viewportHelpers.subscribe(listener);
 }
 
 function ensureDefaultWorkbenchViewportHelpers(viewportHelpers: EditorViewportHelperState): void {

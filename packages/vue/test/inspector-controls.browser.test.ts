@@ -115,3 +115,48 @@ it("keeps keyboard focus, cancels target-switch drafts and isolates themed porta
     host.remove(); outside.remove(); target.remove();
   }
 }, 30000);
+
+it("edits grid and floor helper settings in a narrow Scene inspector without horizontal overflow", async () => {
+  const editor = markRaw(createEditor());
+  editor.viewportHelpers.setVisibility({ grid: true, floor: false });
+  const host = document.createElement("div");
+  host.style.cssText = "width:280px;height:650px;position:fixed;right:8px;top:8px";
+  document.body.append(host);
+  const root = createApp(InspectorPanel, { editor });
+  try {
+    root.mount(host);
+    await userEvent.click(page.getByRole("tab", { name: "Scene", exact: true }));
+    await userEvent.click(page.getByRole("tab", { name: "Grid & Floor", exact: true }));
+
+    const gridSize = host.querySelector<HTMLInputElement>('[aria-label="Grid size"]')!;
+    await userEvent.fill(gridSize, "48");
+    await userEvent.keyboard("{Enter}");
+    expect(editor.viewportHelpers.get().settings.grid.size).toBe(48);
+
+    const gridColor = host.querySelector<HTMLButtonElement>('[aria-label="Grid color"]')!;
+    await userEvent.click(gridColor);
+    await userEvent.fill(document.querySelector('.ek-ui-color-editor input[type="text"]')!, "#123456");
+    await userEvent.click(page.getByRole("button", { name: "Apply", exact: true }));
+    await expect.poll(() => editor.viewportHelpers.get().settings.grid.color).toBe("#123456");
+
+    const showFloor = host.querySelector<HTMLButtonElement>('[aria-label="Show floor"]')!;
+    await userEvent.click(showFloor);
+    expect(editor.viewportHelpers.get().visibility.floor).toBe(true);
+
+    const floorOpacity = host.querySelector<HTMLInputElement>('[aria-label="Floor opacity"]')!;
+    await userEvent.fill(floorOpacity, "0.65");
+    await userEvent.keyboard("{Enter}");
+    expect(editor.viewportHelpers.get().settings.floor.opacity).toBe(0.65);
+
+    const inspector = host.querySelector<HTMLElement>(".ek-inspector")!;
+    expect(inspector.scrollWidth).toBeLessThanOrEqual(inspector.clientWidth + 1);
+
+    await userEvent.click(page.getByRole("button", { name: "Reset", exact: true }));
+    expect(editor.viewportHelpers.get().settings.grid.size).toBe(20);
+    expect(editor.viewportHelpers.get().settings.floor.opacity).toBe(0.22);
+  } finally {
+    root.unmount();
+    editor.dispose();
+    host.remove();
+  }
+}, 30000);
