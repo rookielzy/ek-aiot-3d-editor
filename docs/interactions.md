@@ -119,8 +119,8 @@ Imported target TransformControls 只会附着到 runtime map 标记为可独立
 
 默认 React/Vue Workbench 现在开启一组 runtime-only viewport helper：
 
-- grid：地面参考网格。
-- floor：可选半透明地面面片。
+- grid：地面参考网格（支持在会话态配置显隐、尺寸、分段数、网格色与中心线色）。
+- floor：可选半透明地面面片（支持在会话态配置显隐、尺寸、颜色与透明度）。
 - axes：局部空间方向参考。
 - bounds：selected 和 primary selected target 的边界框。
 - hover：pointer hover 命中 target 时的 transient 边界反馈。
@@ -131,7 +131,7 @@ Imported target TransformControls 只会附着到 runtime map 标记为可独立
 
 这些 helper 都由 core runtime/session 管理。Grid、floor、axes、hover、guide、light gizmo、target helper 和 shadow camera helper 会被标记为 `runtimeOnly`，不会进入 `ThreeObjectMap.targetEntries()`，因此不会成为 picking/marquee selection target。Bounds 继续使用 runtime target map；选择 imported GLB target 时，边界框包围 matched imported target object，而不是 owner GLB object。
 
-Helper visibility、hover target、snap feedback status、guide geometry、marquee overlay/drag rectangle/candidate IDs、Three.js helper object 和 TransformControls helper 都不属于 durable scene authoring state。它们不会进入 `SceneSnapshot`、history command、`editor.serialize()` 或 `.ek3d` `scene.json`。React/Vue toolbar 和 viewport overlay 只通过 core session API 渲染/切换这些 transient 状态，不拥有 selection、transform 或 snap 语义。
+Helper visibility、grid/floor appearance settings、hover target、snap feedback status、guide geometry、marquee overlay/drag rectangle/candidate IDs、Three.js helper object 和 TransformControls helper 都不属于 durable scene authoring state。它们不会进入 `SceneSnapshot`、history command、`editor.serialize()` 或 `.ek3d` `scene.json`。React/Vue toolbar、Scene inspector 中的 Grid & Floor 面板和 viewport overlay 只通过 core session API 渲染/切换/修改这些 transient 状态，不拥有 selection、transform 或 snap 语义。
 
 Snap feedback 从同一 transform transaction 和 `snapTransform()` 路径派生。Status bar 可以显示当前 mode/increment 和 snapped 状态；最终持久化的仍只有 commit 后的 transform 值。
 
@@ -163,6 +163,7 @@ React/Vue inspector 当前覆盖：
 - Environment/background
 - Light list/add/update/remove
 - Camera view list/capture/apply/default/edit/delete
+- Viewport Grid & Floor session settings (visibility, size, divisions, colors, opacity, reset)
 - Problems
 
 Inspector 的字段模型和 command builder 来自 core，因此两个框架 shell 的编辑语义一致。
