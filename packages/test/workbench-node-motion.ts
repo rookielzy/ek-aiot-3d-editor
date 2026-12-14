@@ -910,9 +910,9 @@ export async function verifyWorkbenchMultiMotionAndMaterial(
     const motion = within(motionPanel);
 
     // Add continuous spin + material transition to the same Blade node.
-    fireEvent.click(motion.getByRole("button", { name: labels.addSpin, exact: true }));
+    await addMotionFromPicker(motion, labels.addSpin, locale);
     await waitFor(() => expect(getNodeMotions(editor.getSnapshot().nodes[bladeId])).toHaveLength(1));
-    fireEvent.click(motion.getByRole("button", { name: labels.addMaterial, exact: true }));
+    await addMotionFromPicker(motion, labels.addMaterial, locale);
     await waitFor(() => expect(getNodeMotions(editor.getSnapshot().nodes[bladeId])).toHaveLength(2));
 
     const cards = () => [...motionPanel.querySelectorAll<HTMLElement>("[data-motion-index]")];
@@ -964,7 +964,7 @@ export async function verifyWorkbenchMultiMotionAndMaterial(
     expect(bladeMat.color.getHex()).toBe(0xffffff);
 
     // Add a 3rd motion, remove it independently, and verify undo/redo.
-    fireEvent.click(motion.getByRole("button", { name: labels.addMaterial, exact: true }));
+    await addMotionFromPicker(motion, labels.addMaterial, locale);
     await waitFor(() => expect(cards()).toHaveLength(3));
     fireEvent.click(within(cards()[2]!).getByRole("button", { name: labels.remove, exact: true }));
     await waitFor(() => expect(cards()).toHaveLength(2));
@@ -1179,7 +1179,7 @@ export async function verifyWorkbenchScaleMotion(
     await selectOption(motion.getByRole("combobox", { name: labels.playbackMode, exact: true }), "ping-pong");
     await selectOption(motion.getByRole("combobox", { name: labels.trigger, exact: true }), "scene-load");
 
-    fireEvent.click(motion.getByRole("button", { name: labels.addMaterial, exact: true }));
+    await addMotionFromPicker(motion, labels.addMaterial, locale);
     await waitFor(() => expect(getNodeMotions(editor.getSnapshot().nodes[beaconId])).toHaveLength(2));
     const cards = () => [...motionPanel.querySelectorAll<HTMLElement>("[data-motion-index]")];
     const matCard = within(cards()[1]!);
@@ -1408,7 +1408,7 @@ export async function verifyWorkbenchDeviceDataMotion(
     expect(getNodeMotions(editor.getSnapshot().nodes[handleId])[0]).toMatchObject({ inputMax: 100 });
 
     // 2. Add temperature > 80 alarm highlight transition
-    fireEvent.click(motion.getByRole("button", { name: labels.addMaterial, exact: true }));
+    await addMotionFromPicker(motion, labels.addMaterial, locale);
     await waitFor(() => expect(getNodeMotions(editor.getSnapshot().nodes[handleId])).toHaveLength(2));
     const alarmCard = within(cards()[1]!);
     await selectOption(alarmCard.getByRole("combobox", { name: labels.materialProperty, exact: true }), "highlight");
@@ -1428,7 +1428,7 @@ export async function verifyWorkbenchDeviceDataMotion(
     }));
 
     // 3. Add competing click fixed-rotation on rotation
-    fireEvent.click(motion.getByRole("button", { name: labels.addFixedRotation, exact: true }));
+    await addMotionFromPicker(motion, labels.addFixedRotation, locale);
     await waitFor(() => expect(getNodeMotions(editor.getSnapshot().nodes[handleId])).toHaveLength(3));
 
     // 4. Deleting binding surfaces missing-binding inline warning; undo restores it cleanly
@@ -1685,7 +1685,7 @@ export async function verifyWorkbenchPathMotion(
     expect(agvObj.position.z).toBeCloseTo(-2, 3);
 
     // 2. Add real-time mapping targeting path-progress
-    fireEvent.click(motion.getByRole("button", { name: labels.addDataMapping, exact: true }));
+    await addMotionFromPicker(motion, labels.addDataMapping, locale);
     await waitFor(() => expect(getNodeMotions(editor.getSnapshot().nodes.agv)).toHaveLength(2));
     const mapCard = within(cards()[1]!);
     await selectOption(mapCard.getByRole("combobox", { name: labels.dataMappingProperty, exact: true }), "path-progress");
@@ -2687,7 +2687,7 @@ export async function verifyWorkbenchScanLightAndFlow(
     await waitFor(() => expect(countRuntimeEffects("scan-light")).toBe(0));
 
     // 2. Add and configure flow indicator, preview, and stop cleanup
-    fireEvent.click(motion.getByRole("button", { name: labels.addFlowIndicator, exact: true }));
+    await addMotionFromPicker(motion, labels.addFlowIndicator, locale);
     await waitFor(() => expect(getNodeMotions(editor.getSnapshot().nodes.pipe)).toHaveLength(2));
     const flowCard = within(motionPanel.querySelector<HTMLElement>("[data-motion-index='1']")!);
     await selectOption(flowCard.getByRole("combobox", { name: labels.flowShape, exact: true }), "linear-cylinder");
@@ -2713,7 +2713,7 @@ export async function verifyWorkbenchScanLightAndFlow(
     await waitFor(() => expect(countRuntimeEffects("flow-indicator")).toBe(0));
 
     // 3. Add flow-speed and flow-color real-time mappings
-    fireEvent.click(motion.getByRole("button", { name: labels.addDataMapping, exact: true }));
+    await addMotionFromPicker(motion, labels.addDataMapping, locale);
     await waitFor(() => expect(getNodeMotions(editor.getSnapshot().nodes.pipe)).toHaveLength(3));
     const speedMapCard = within(motionPanel.querySelector<HTMLElement>("[data-motion-index='2']")!);
     await selectOption(speedMapCard.getByRole("combobox", { name: labels.dataMappingProperty, exact: true }), "flow-speed");
@@ -2725,7 +2725,7 @@ export async function verifyWorkbenchScanLightAndFlow(
       outputMax: 4
     }));
 
-    fireEvent.click(motion.getByRole("button", { name: labels.addDataMapping, exact: true }));
+    await addMotionFromPicker(motion, labels.addDataMapping, locale);
     await waitFor(() => expect(getNodeMotions(editor.getSnapshot().nodes.pipe)).toHaveLength(4));
     const colorMapCard = within(motionPanel.querySelector<HTMLElement>("[data-motion-index='3']")!);
     await selectOption(colorMapCard.getByRole("combobox", { name: labels.dataMappingProperty, exact: true }), "flow-color");
@@ -3492,7 +3492,7 @@ export async function verifyWorkbenchUvMotion(
     await selectOption(childCard.getByRole("combobox", { name: labels.uvPreset, exact: true }), "stripes");
     await waitFor(() => expect(getNodeMotions(editor.getSnapshot().nodes[elbowNode.id])[0]).toMatchObject({ preset: "stripes" }));
 
-    fireEvent.click(childMotion.getByRole("button", { name: labels.addMaterialTransition, exact: true }));
+    await addMotionFromPicker(childMotion, labels.addMaterialTransition, locale);
     await waitFor(() => expect(getNodeMotions(editor.getSnapshot().nodes[elbowNode.id])).toHaveLength(2));
     const childMatCard = within(childPanel.querySelector<HTMLElement>("[data-motion-index='1']")!);
     await selectOption(childMatCard.getByRole("combobox", { name: labels.trigger, exact: true }), "scene-load");
@@ -3732,7 +3732,7 @@ export async function verifyWorkbenchNodeTextureUvMotion(
     await waitFor(() => expect(meshA.material).toBe(sharedMaterial));
 
     // Add parallel scene-load color material transition on PipeA
-    fireEvent.click(motion.getByRole("button", { name: labels.addMaterialTransition, exact: true }));
+    await addMotionFromPicker(motion, labels.addMaterialTransition, locale);
     await waitFor(() => expect(getNodeMotions(editor.getSnapshot().nodes["pipe-a"])).toHaveLength(2));
     const matCard = within(motionPanel.querySelector<HTMLElement>("[data-motion-index='1']")!);
     await selectOption(matCard.getByRole("combobox", { name: labels.trigger, exact: true }), "scene-load");
@@ -4037,8 +4037,9 @@ export async function verifyWorkbenchMaterialSlotUvMotion(
     const motionPanel = await getInspector().findByRole("tabpanel", { name: labels.tab, exact: true });
     const motion = within(motionPanel);
 
-    fireEvent.click(motion.getByRole("button", { name: labels.addUvMotion, exact: true }));
-    fireEvent.click(motion.getByRole("button", { name: labels.addUvMotion, exact: true }));
+    await addMotionFromPicker(motion, labels.addUvMotion, locale);
+    await waitFor(() => expect(getNodeMotions(editor.getSnapshot().nodes[pipeBodyNode.id])).toHaveLength(1));
+    await addMotionFromPicker(motion, labels.addUvMotion, locale);
     await waitFor(() => expect(getNodeMotions(editor.getSnapshot().nodes[pipeBodyNode.id])).toHaveLength(2));
 
     const currentMotionPanel = () => getInspector().getByRole("tabpanel", { name: labels.tab, exact: true });
@@ -4111,7 +4112,7 @@ export async function verifyWorkbenchMaterialSlotUvMotion(
     expect(currentPipeMesh.material).toEqual([flangeMat, coldMat, hotMat]);
 
     // 4. Add Card 2 (All meshes preset stripes, click trigger) and test Presentation parallel + overlap handoff!
-    fireEvent.click(motion.getByRole("button", { name: labels.addUvMotion, exact: true }));
+    await addMotionFromPicker(motion, labels.addUvMotion, locale);
     await waitFor(() => expect(getNodeMotions(editor.getSnapshot().nodes[pipeBodyNode.id])).toHaveLength(3));
     const card2 = () => within(cards()[2]!);
     await selectOption(card2().getByRole("combobox", { name: labels.uvPreset, exact: true }), "stripes");
@@ -4436,9 +4437,11 @@ export async function verifyWorkbenchUvRealtimeDataMapping(
 
     // 1. Add a flow-indicator (flow-1), preset UV motion (uv-1), and texture UV motion (uv-2) on the same pipe
     const motionButtons = within(getMotionPanel());
-    fireEvent.click(motionButtons.getByRole("button", { name: labels.addFlowIndicator, exact: true }));
-    fireEvent.click(motionButtons.getByRole("button", { name: labels.addUvMotion, exact: true }));
-    fireEvent.click(motionButtons.getByRole("button", { name: labels.addUvMotion, exact: true }));
+    await addMotionFromPicker(motionButtons, labels.addFlowIndicator, locale);
+    await waitFor(() => expect(getNodeMotions(editor.getSnapshot().nodes.pipe)).toHaveLength(1));
+    await addMotionFromPicker(motionButtons, labels.addUvMotion, locale);
+    await waitFor(() => expect(getNodeMotions(editor.getSnapshot().nodes.pipe)).toHaveLength(2));
+    await addMotionFromPicker(motionButtons, labels.addUvMotion, locale);
     await waitFor(() => expect(getNodeMotions(editor.getSnapshot().nodes.pipe)).toHaveLength(3));
     await waitFor(() => expect(getCards()).toHaveLength(3));
 
@@ -4448,7 +4451,7 @@ export async function verifyWorkbenchUvRealtimeDataMapping(
     await waitFor(() => expect(getNodeMotions(editor.getSnapshot().nodes.pipe)[2]).toMatchObject({ id: "uv-2", kind: "uv-motion", source: "texture" }));
 
     // 2. Add flow-speed mapping: target selector lists flow-1, uv-1, AND uv-2; select uv-1 and configure [-100..100] -> [-4..4]
-    fireEvent.click(motionButtons.getByRole("button", { name: labels.addDataMapping, exact: true }));
+    await addMotionFromPicker(motionButtons, labels.addDataMapping, locale);
     await waitFor(() => expect(getCards()).toHaveLength(4));
     const speedCard = () => within(getCards()[3]!);
     await selectOption(speedCard().getByRole("combobox", { name: labels.dataMappingProperty, exact: true }), "flow-speed");
@@ -4473,7 +4476,7 @@ export async function verifyWorkbenchUvRealtimeDataMapping(
     }));
 
     // 3. Add flow-color mapping targeting uv-1 with temperature >= 80 -> #ef4444
-    fireEvent.click(motionButtons.getByRole("button", { name: labels.addDataMapping, exact: true }));
+    await addMotionFromPicker(motionButtons, labels.addDataMapping, locale);
     await waitFor(() => expect(getCards()).toHaveLength(5));
     const colorCard = () => within(getCards()[4]!);
     await selectOption(colorCard().getByRole("combobox", { name: labels.dataMappingProperty, exact: true }), "flow-color");
@@ -4603,6 +4606,203 @@ export async function verifyWorkbenchUvRealtimeDataMapping(
     editor.dispose();
     pipeMat.dispose();
     pipeMap.dispose();
+    host.remove();
+  }
+}
+
+async function addMotionFromPicker(
+  motionScope: ReturnType<typeof within>,
+  addLabel: string,
+  locale: SupportedLocale
+): Promise<void> {
+  const inlineButton = motionScope.queryByRole("button", { name: addLabel, exact: true });
+  if (inlineButton) {
+    fireEvent.click(inlineButton);
+    return;
+  }
+  const addTrigger = motionScope.getByRole("button", {
+    name: locale === "en" ? "Add motion" : "添加动效",
+    exact: true
+  });
+  fireEvent.click(addTrigger);
+  const optionButton = await waitFor(() => {
+    const popover = document.querySelector<HTMLElement>(".ek-motion-picker-popover");
+    expect(popover).toBeTruthy();
+    return within(popover!).getByRole("button", { name: addLabel, exact: true });
+  });
+  fireEvent.click(optionButton);
+}
+
+export async function verifyWorkbenchNodeMotionPicker(
+  locale: SupportedLocale,
+  mountWorkbench: (props: {
+    editor: Editor;
+    resolver: AssetResolverBridge;
+    loader: GltfLoaderAdapter;
+    rendererFactory(container: HTMLElement): RendererLike;
+    defaultLocale: SupportedLocale;
+  }, host: HTMLElement) => { unmount(): void },
+  selectOption: (trigger: HTMLElement, value: string) => void | Promise<void>
+) {
+  window.localStorage?.removeItem?.("ek-aiot.workbench.locale");
+  const editor = createEditor();
+  editor.dispatch({
+    type: "import-glb",
+    objectId: "fan",
+    name: "Fan",
+    expandImportedTargets: true,
+    asset: { id: "fan-asset", metadata: glbMetadata(["Blade"]) }
+  });
+  const bladeId = Object.values(editor.getSnapshot().nodes).find((node) => node.name === "Blade")!.id;
+  const host = document.createElement("div");
+  document.body.append(host);
+  const view = mountWorkbench({
+    editor,
+    resolver: new AssetResolverBridge((asset) => ({ uri: `/${asset.id}.glb` })),
+    loader: {
+      load: async () => {
+        const model = new Group();
+        const blade = new Mesh(new BoxGeometry(1, 1, 1), new MeshStandardMaterial());
+        blade.name = "Blade";
+        model.add(blade);
+        return model;
+      }
+    },
+    rendererFactory: (container) => {
+      container.getBoundingClientRect = () => new DOMRect(0, 0, 240, 240);
+      const canvas = container.ownerDocument.createElement("canvas");
+      canvas.setPointerCapture = () => {};
+      canvas.releasePointerCapture = () => {};
+      return { domElement: canvas, setSize() {}, render() {}, dispose() {} };
+    },
+    defaultLocale: locale
+  }, host);
+
+  const labels = locale === "en"
+    ? {
+      inspector: "Scene inspector",
+      tab: "Motion",
+      search: "Search motions",
+      allCategory: /^All\b/,
+      visualFxCategory: /^Visual FX\b/,
+      resetFilters: "Show all motions",
+      addMotion: "Add motion",
+      addSpin: "Add continuous spin",
+      addUv: "Add UV motion",
+      kind: "Motion type",
+      preview: "Preview",
+      stop: "Stop",
+      collapse: "Collapse motion settings",
+      expand: "Expand motion settings",
+      waterKeyword: "water",
+      noMatchQuery: "zzzz-no-match"
+    }
+    : {
+      inspector: "场景检查器",
+      tab: "动效",
+      search: "搜索动效",
+      allCategory: /^全部/,
+      visualFxCategory: /^外观与特效/,
+      resetFilters: "查看全部动效",
+      addMotion: "添加动效",
+      addSpin: "添加持续自转",
+      addUv: "添加 UV 动效",
+      kind: "动效类型",
+      preview: "预览",
+      stop: "停止",
+      collapse: "收起动效参数",
+      expand: "展开动效参数",
+      waterKeyword: "水流",
+      noMatchQuery: "不存在的动效关键字"
+    };
+
+  try {
+    const ui = within(host);
+    const inspector = within(ui.getByRole("complementary", { name: labels.inspector, exact: true }));
+    const tree = within(ui.getByRole("tree"));
+    await waitFor(() => expect(editor.getRuntime()?.getNodeMotionPreviewState?.(bladeId)).toBe("ready"));
+    await expandTreeRow(tree, "Fan");
+    fireEvent.click(await tree.findByRole("treeitem", { name: "Blade" }));
+    fireEvent.click(await inspector.findByRole("tab", { name: labels.tab, exact: true }));
+    const motionPanel = await inspector.findByRole("tabpanel", { name: labels.tab, exact: true });
+    const motion = within(motionPanel);
+
+    // 1. Empty state displays inline visual gallery with animated SVG previews for every available motion card.
+    const initialCards = motionPanel.querySelectorAll<HTMLButtonElement>(".ek-motion-card[data-motion-kind]");
+    expect(initialCards.length).toBeGreaterThanOrEqual(15);
+    for (const card of initialCards) {
+      const kind = card.getAttribute("data-motion-kind");
+      expect(card.querySelector(`[data-motion-preview="${kind}"] svg`)).toBeTruthy();
+      expect(card.querySelector(".ek-motion-card__desc")?.textContent?.trim().length).toBeGreaterThan(4);
+    }
+
+    // 2. Category tab filters down to Visual FX and All restores the full catalog.
+    fireEvent.click(motion.getByRole("tab", { name: labels.visualFxCategory }));
+    await waitFor(() => {
+      const visibleKinds = [...motionPanel.querySelectorAll(".ek-motion-card[data-motion-kind]")]
+        .map((el) => el.getAttribute("data-motion-kind"));
+      expect(visibleKinds).toContain("uv-motion");
+      expect(visibleKinds).not.toContain("continuous-spin");
+    });
+    fireEvent.click(motion.getByRole("tab", { name: labels.allCategory }));
+    await waitFor(() => {
+      expect(motionPanel.querySelectorAll(".ek-motion-card[data-motion-kind]").length).toBe(initialCards.length);
+    });
+
+    // 3. Search matches scenario keywords and shows reset action on zero matches.
+    const searchInput = motion.getByRole<HTMLInputElement>("searchbox", { name: labels.search, exact: true });
+    fireEvent.input(searchInput, { target: { value: labels.waterKeyword } });
+    fireEvent.change(searchInput, { target: { value: labels.waterKeyword } });
+    await waitFor(() => {
+      const visibleKinds = [...motionPanel.querySelectorAll(".ek-motion-card[data-motion-kind]")]
+        .map((el) => el.getAttribute("data-motion-kind"));
+      expect(visibleKinds).toContain("uv-motion");
+      expect(visibleKinds).not.toContain("continuous-spin");
+    });
+    fireEvent.input(searchInput, { target: { value: labels.noMatchQuery } });
+    fireEvent.change(searchInput, { target: { value: labels.noMatchQuery } });
+    fireEvent.click(await motion.findByRole("button", { name: labels.resetFilters, exact: true }));
+    await waitFor(() => {
+      expect(motionPanel.querySelectorAll(".ek-motion-card[data-motion-kind]").length).toBe(initialCards.length);
+    });
+
+    // 4. Pick first motion from inline gallery -> card renders animated badge preview + Add motion popover trigger.
+    fireEvent.click(motion.getByRole("button", { name: labels.addSpin, exact: true }));
+    await waitFor(() => expect(getNodeMotions(editor.getSnapshot().nodes[bladeId])).toHaveLength(1));
+    expect(motionPanel.querySelector('[data-motion-index="0"] [data-motion-preview="continuous-spin"] svg')).toBeTruthy();
+    const addTrigger = motion.getByRole<HTMLButtonElement>("button", { name: labels.addMotion, exact: true });
+    expect(addTrigger.disabled).toBe(false);
+
+    // 5. Open Add motion popover and add a second motion with animated preview.
+    fireEvent.click(addTrigger);
+    const uvCard = await within(document.body).findByRole("button", { name: labels.addUv, exact: true });
+    expect(uvCard.querySelector('[data-motion-preview="uv-motion"] svg')).toBeTruthy();
+    fireEvent.click(uvCard);
+    await waitFor(() => expect(getNodeMotions(editor.getSnapshot().nodes[bladeId])).toHaveLength(2));
+
+    // 6. Multi-motion cards support collapse and expand.
+    const firstCard = () => motionPanel.querySelector<HTMLElement>('[data-motion-index="0"]')!;
+    fireEvent.click(within(firstCard()).getByRole("button", { name: labels.collapse, exact: true }));
+    await waitFor(() => expect(within(firstCard()).queryByRole("combobox", { name: labels.kind, exact: true })).toBeNull());
+    fireEvent.click(within(firstCard()).getByRole("button", { name: labels.expand, exact: true }));
+    const kindTrigger = await within(firstCard()).findByRole("combobox", { name: labels.kind, exact: true });
+    expect(kindTrigger.querySelector('[data-motion-preview="continuous-spin"] svg')).toBeTruthy();
+
+    // 7. Visual Motion type picker switches type and updates preview badge cleanly.
+    await selectOption(kindTrigger, "scan-light");
+    await waitFor(() => expect(getNodeMotions(editor.getSnapshot().nodes[bladeId])[0]?.kind).toBe("scan-light"));
+    expect(firstCard().querySelector('[data-motion-preview="scan-light"] svg')).toBeTruthy();
+
+    // 8. Preview locks Add motion trigger and Motion type combobox; Stop unlocks them.
+    fireEvent.click(within(firstCard()).getByRole("button", { name: labels.preview, exact: true }));
+    await waitFor(() => expect(within(firstCard()).getByRole("button", { name: labels.stop, exact: true })).toBeTruthy());
+    expect(motion.getByRole<HTMLButtonElement>("button", { name: labels.addMotion, exact: true }).disabled).toBe(true);
+    expect(within(firstCard()).getByRole<HTMLButtonElement>("combobox", { name: labels.kind, exact: true }).disabled).toBe(true);
+    fireEvent.click(within(firstCard()).getByRole("button", { name: labels.stop, exact: true }));
+    await waitFor(() => expect(motion.getByRole<HTMLButtonElement>("button", { name: labels.addMotion, exact: true }).disabled).toBe(false));
+  } finally {
+    view.unmount();
+    editor.dispose();
     host.remove();
   }
 }

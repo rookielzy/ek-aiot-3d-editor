@@ -18,6 +18,21 @@ PopoverContent.displayName = "PopoverContent";
 export function getPortalTheme(trigger: HTMLElement | null): CSSProperties {
   if (!trigger) return {};
   const computed = getComputedStyle(trigger);
-  const tokens = ["surface", "surface-raised", "border", "text", "muted", "accent", "accent-soft", "error", "radius-sm", "control-height"];
+  const tokens = [
+    "surface",
+    "surface-raised",
+    "surface-inset",
+    "border",
+    "border-strong",
+    "text",
+    "text-strong",
+    "muted",
+    "accent",
+    "accent-soft",
+    "error",
+    "radius",
+    "radius-sm",
+    "control-height"
+  ];
   return Object.fromEntries(tokens.map((token) => [`--ek-workbench-${token}`, computed.getPropertyValue(`--ek-workbench-${token}`)]).filter(([, value]) => value?.trim()));
 }

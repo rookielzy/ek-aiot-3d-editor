@@ -18,6 +18,7 @@ import {
   verifyWorkbenchGlbAnimationClips,
   verifyWorkbenchMultiMotionAndMaterial,
   verifyWorkbenchNodeMotion,
+  verifyWorkbenchNodeMotionPicker,
   verifyWorkbenchOneWayMotionAndTriggers,
   verifyWorkbenchParticleMotion,
   verifyWorkbenchPathMotion,
@@ -34,6 +35,14 @@ import { inspectorOptionValues, selectInspectorOption } from "./support/inspecto
 
 it("authors, switches, and stops node motion in the React Workbench", async () => {
   await verifyWorkbenchNodeMotion(
+    "en",
+    (props, host) => render(<EditorWorkbench {...props} />, { container: host }),
+    (trigger, value) => selectInspectorOption(trigger, value)
+  );
+}, 20_000);
+
+it("browses, searches, filters, and switches motions with animated SVG previews in the React Workbench", async () => {
+  await verifyWorkbenchNodeMotionPicker(
     "en",
     (props, host) => render(<EditorWorkbench {...props} />, { container: host }),
     (trigger, value) => selectInspectorOption(trigger, value)
@@ -168,7 +177,7 @@ it("links UV motions to flow-speed and flow-color real-time mappings with zero f
 }, 20_000);
 
 it("discovers dynamic realtime fields with enum hints, bound child sources, offline retention + refresh, and shares one request with data display cards", async () => {
-  window.localStorage.removeItem("ek-aiot.workbench.locale");
+  window.localStorage?.removeItem?.("ek-aiot.workbench.locale");
   let mode: "offline" | "omitted" | "ready" = "offline";
   let realtimeRequestCount = 0;
   const executor: DataRequestExecutor = async (request) => {
@@ -408,8 +417,10 @@ it("discovers dynamic realtime fields with enum hints, bound child sources, offl
     });
 
     // Flow-color rule shows enum hints on numeric operators and switches to enum dropdown for eq/ne (`runningStatus`).
-    fireEvent.click(within(motionPanel).getByRole("button", { name: "Add flow indicator", exact: true }));
-    fireEvent.click(within(motionPanel).getByRole("button", { name: "Add real-time mapping", exact: true }));
+    fireEvent.click(within(motionPanel).getByRole("button", { name: "Add motion", exact: true }));
+    fireEvent.click(await screen.findByRole("button", { name: "Add flow indicator", exact: true }));
+    fireEvent.click(within(motionPanel).getByRole("button", { name: "Add motion", exact: true }));
+    fireEvent.click(await screen.findByRole("button", { name: "Add real-time mapping", exact: true }));
     await waitFor(() => expect(getCards()).toHaveLength(4));
     const flowColorCard = within(getCards()[3]!);
     selectInspectorOption(flowColorCard.getByRole("combobox", { name: "Target property", exact: true }), "flow-color");

@@ -1,6 +1,7 @@
 import { useCallback, useId, useLayoutEffect, useRef, useState, useSyncExternalStore } from "react";
+import { CaretDown, CaretUp, Play, Stop, Trash } from "@phosphor-icons/react";
 import {
-  addExplodeMotionPart, addFlowColorMappingRule, addPathMotionWaypoint, buildExplodePartOptions, buildNodeMotionFields, collectNodeMotionDataConnectionIds, createNodeMotionForNode, getAvailableGlbAnimationClips, getAvailableNodeMotionKindActions, getExplodePartCandidates, getExplodePartStatusForInspector, getFlowColorRuleOperators, getFlowColorRuleValueKind, getFlowColorRuleValueOptions, getNodeMotionDataProblemKey, getNodeMotionFieldProblemKey, getNodeMotionPreviewStatusKey, getNodeMotions, getNodeMotionTitleKey, isExplodePartStatusBroken, isNodeMotionCameraViewMissing, isNodeMotionClipMissing, isNodeMotionExplodePartsMissing, isNodeMotionFlowColorTargetTextureOnly, isNodeMotionFlowMissing, isNodeMotionPathMissing, isNodeMotionTargetMissing, isNodeMotionTriggerTargetMissing, isNodeMotionUvMaterialSlotMissing, removeExplodeMotionPart, removeFlowColorMappingRule, removePathMotionWaypoint, resolveNodeMotionDataInspectorState, resolveNodeMotionPreviewStates, updateExplodeMotionPartDirection, updateExplodeMotionPartDistance, updateExplodeMotionPartNode, updateFlowColorMappingRuleField, updateNodeMotionField, updatePathMotionWaypoint,
+  addExplodeMotionPart, addFlowColorMappingRule, addPathMotionWaypoint, buildExplodePartOptions, buildNodeMotionFields, collectNodeMotionDataConnectionIds, createNodeMotionForNode, getAvailableGlbAnimationClips, getAvailableNodeMotionKindActions, getExplodePartCandidates, getExplodePartStatusForInspector, getFlowColorRuleOperators, getFlowColorRuleValueKind, getFlowColorRuleValueOptions, getNodeMotionCategoryLabelKey, getNodeMotionDataProblemKey, getNodeMotionFieldProblemKey, getNodeMotionKindAction, getNodeMotionPreviewStatusKey, getNodeMotions, getNodeMotionTitleKey, isExplodePartStatusBroken, isNodeMotionCameraViewMissing, isNodeMotionClipMissing, isNodeMotionExplodePartsMissing, isNodeMotionFlowColorTargetTextureOnly, isNodeMotionFlowMissing, isNodeMotionPathMissing, isNodeMotionTargetMissing, isNodeMotionTriggerTargetMissing, isNodeMotionUvMaterialSlotMissing, removeExplodeMotionPart, removeFlowColorMappingRule, removePathMotionWaypoint, resolveNodeMotionDataInspectorState, resolveNodeMotionPreviewStates, updateExplodeMotionPartDirection, updateExplodeMotionPartDistance, updateExplodeMotionPartNode, updateFlowColorMappingRuleField, updateNodeMotionField, updatePathMotionWaypoint,
   type Editor, type EditorRuntime, type FlowColorDataMappingMotion, type NodeMotion, type NodeMotionBoundPropertyEnumEntry, type NodeMotionFieldId, type NodeMotionKind, type NodeMotionPreviewState, type SceneSnapshot
 } from "@ek-aiot/3d-editor-core";
 import { useDeviceRealtimeSubscriptions } from "../hooks/use-device-realtime-subscriptions";
@@ -9,6 +10,8 @@ import { InspectorFieldControl } from "./InspectorFieldControl";
 import { InspectorNumberInput } from "./InspectorNumberInput";
 import { InspectorSelect } from "./InspectorSelect";
 import { InspectorTextInput } from "./InspectorTextInput";
+import { NodeMotionAddPicker, NodeMotionKindSelect } from "./NodeMotionPicker";
+import { NodeMotionPreviewSvg } from "./NodeMotionPreviewSvg";
 import { renderFieldLabel, type InspectorI18n } from "./inspector-i18n";
 
 const VECTOR_AXES = ["X", "Y", "Z"] as const;
@@ -39,6 +42,7 @@ export function NodeMotionInspector({ editor, snapshot, runtime, nodeId, motions
     field: "value" | "max" | "color";
   } | null>(null);
   const [editFailed, setEditFailed] = useState(false);
+  const [collapsedKeys, setCollapsedKeys] = useState<ReadonlySet<string>>(() => new Set());
   const dataService = editor.getDataService?.() ?? null;
   useDeviceRealtimeSubscriptions(dataService, collectNodeMotionDataConnectionIds(snapshot, nodeId));
   const projectionVersionRef = useRef(0);
@@ -189,11 +193,23 @@ export function NodeMotionInspector({ editor, snapshot, runtime, nodeId, motions
     return updateFlowColorMotion(index, (current) => removeFlowColorMappingRule(current, ruleIndex));
   }
 
+  function toggleCollapsed(itemKey: string) {
+    setCollapsedKeys((prev) => {
+      const next = new Set(prev);
+      if (next.has(itemKey)) next.delete(itemKey);
+      else next.add(itemKey);
+      return next;
+    });
+  }
+
   return (
-    <section className="ek-inspector-section">
+    <section className="ek-inspector-section ek-motion-section">
       {motions.length > 0 ? (
         <div className="ek-motion-list">
           {motions.map((motion, index) => {
+            const itemKey = motion.id ?? `${index}:${motion.kind}`;
+            const isCollapsed = motions.length >= 2 && collapsedKeys.has(itemKey);
+            const motionMeta = getNodeMotionKindAction(motion.kind);
             const { itemState, itemPlaying } = previewItems[index]!;
             const fields = buildNodeMotionFields(motion, playing ? "playing" : itemState, { snapshot, nodeId, runtime, glbClips, dataService });
             const fieldError = invalidTarget?.index === index ? invalidTarget.field : null;
@@ -224,26 +240,77 @@ export function NodeMotionInspector({ editor, snapshot, runtime, nodeId, motions
               )
               : false;
             return (
-              <article key={motion.id ?? `${index}:${motion.kind}`} className="ek-motion-item" data-motion-index={index}>
-                <header className="ek-inspector-section__header">
-                  <h2>{i18n.t(getNodeMotionTitleKey(motion.kind))}</h2>
+              <article
+                key={itemKey}
+                className="ek-motion-item"
+                data-motion-index={index}
+                data-playing={itemPlaying ? "true" : undefined}
+              >
+                <header className="ek-motion-item__header">
+                  <div className="ek-motion-item__identity">
+                    <NodeMotionPreviewSvg kind={motion.kind} size="badge" />
+                    <div className="ek-motion-item__heading">
+                      <div className="ek-motion-item__title-row">
+                        <h2>{i18n.t(getNodeMotionTitleKey(motion.kind))}</h2>
+                        {itemPlaying ? (
+                          <span className="ek-motion-item__playing-pill">{i18n.t("inspector.motion.playingBadge")}</span>
+                        ) : null}
+                      </div>
+                      <span className="ek-motion-item__category">
+                        {i18n.t(getNodeMotionCategoryLabelKey(motionMeta.category))}
+                      </span>
+                    </div>
+                  </div>
+                  {motions.length >= 2 ? (
+                    <button
+                      type="button"
+                      className="ek-motion-item__collapse"
+                      aria-expanded={!isCollapsed}
+                      aria-label={i18n.t(isCollapsed ? "inspector.motion.expand" : "inspector.motion.collapse")}
+                      onClick={() => toggleCollapsed(itemKey)}
+                    >
+                      {isCollapsed ? <CaretDown size={14} aria-hidden="true" /> : <CaretUp size={14} aria-hidden="true" />}
+                    </button>
+                  ) : null}
                 </header>
-                <div className="ek-inspector-grid ek-scene-fields">
-                  {fields.map((field) => (
-                    <label key={field.id} className="ek-inspector-field">
-                      <span>{renderFieldLabel(i18n, field)}</span>
-                      <InspectorFieldControl field={field} i18n={i18n} invalid={fieldError === field.id}
-                        descriptionId={fieldError === field.id ? `${problemId}-${index}` : undefined}
-                        onCommit={(value) => commit(index, field.id, value)}
-                        onReset={() => setInvalidTarget((prev) => prev?.index === index && prev.field === field.id ? null : prev)} />
-                      {fieldError === field.id ? (
-                        <small className="ek-inspector-field-problem" id={`${problemId}-${index}`} role="alert">
-                          {i18n.t(getNodeMotionFieldProblemKey(field.id, motion))}
-                        </small>
-                      ) : null}
-                    </label>
-                  ))}
-                </div>
+                {!isCollapsed ? (
+                  <>
+                    <div className="ek-inspector-grid ek-scene-fields">
+                      {fields.map((field) => {
+                        const fieldLabel = renderFieldLabel(i18n, field);
+                        const isKindField = field.id === "motion.kind";
+                        const allowedKinds = isKindField
+                          ? (field.options ?? []).map((option) => option.value as NodeMotionKind)
+                          : [];
+                        return (
+                          <label key={field.id} className="ek-inspector-field">
+                            <span>{fieldLabel}</span>
+                            {isKindField ? (
+                              <NodeMotionKindSelect
+                                value={motion.kind}
+                                allowedKinds={allowedKinds}
+                                disabled={field.disabled}
+                                aria-label={fieldLabel}
+                                aria-invalid={fieldError === field.id || undefined}
+                                aria-describedby={fieldError === field.id ? `${problemId}-${index}` : undefined}
+                                i18n={i18n}
+                                onCommit={(value) => commit(index, field.id, value)}
+                              />
+                            ) : (
+                              <InspectorFieldControl field={field} i18n={i18n} invalid={fieldError === field.id}
+                                descriptionId={fieldError === field.id ? `${problemId}-${index}` : undefined}
+                                onCommit={(value) => commit(index, field.id, value)}
+                                onReset={() => setInvalidTarget((prev) => prev?.index === index && prev.field === field.id ? null : prev)} />
+                            )}
+                            {fieldError === field.id ? (
+                              <small className="ek-inspector-field-problem" id={`${problemId}-${index}`} role="alert">
+                                {i18n.t(getNodeMotionFieldProblemKey(field.id, motion))}
+                              </small>
+                            ) : null}
+                          </label>
+                        );
+                      })}
+                    </div>
                 {motion.kind === "path" ? (
                   <div className="ek-motion-waypoints">
                     <div className="ek-motion-waypoints__header">
@@ -505,13 +572,28 @@ export function NodeMotionInspector({ editor, snapshot, runtime, nodeId, motions
                     ) : null}
                   </div>
                 ) : null}
-                <div className="ek-inspector-button-row">
-                  <button type="button" data-ek-discard-draft disabled={!itemPlaying && (playing || itemState !== "ready")}
-                    onClick={() => itemPlaying ? runtime?.stopNodeMotionPreview?.() : runtime?.startNodeMotionPreview?.(nodeId, index)}>
-                    {i18n.t(itemPlaying ? "inspector.motion.stop" : "inspector.motion.preview")}
+                  </>
+                ) : null}
+                <div className="ek-inspector-button-row ek-motion-item__actions">
+                  <button
+                    type="button"
+                    className={itemPlaying ? "ek-motion-action-btn ek-motion-action-btn--stop" : "ek-motion-action-btn ek-motion-action-btn--preview"}
+                    data-ek-discard-draft
+                    disabled={!itemPlaying && (playing || itemState !== "ready")}
+                    onClick={() => itemPlaying ? runtime?.stopNodeMotionPreview?.() : runtime?.startNodeMotionPreview?.(nodeId, index)}
+                  >
+                    {itemPlaying ? <Stop size={13} weight="fill" aria-hidden="true" /> : <Play size={13} weight="fill" aria-hidden="true" />}
+                    <span>{i18n.t(itemPlaying ? "inspector.motion.stop" : "inspector.motion.preview")}</span>
                   </button>
-                  <button type="button" data-ek-discard-draft disabled={playing} onClick={() => remove(index)}>
-                    {i18n.t("inspector.motion.remove")}
+                  <button
+                    type="button"
+                    className="ek-motion-action-btn ek-motion-action-btn--remove"
+                    data-ek-discard-draft
+                    disabled={playing}
+                    onClick={() => remove(index)}
+                  >
+                    <Trash size={13} aria-hidden="true" />
+                    <span>{i18n.t("inspector.motion.remove")}</span>
                   </button>
                 </div>
                 {previewStatusKey ? (
@@ -571,22 +653,26 @@ export function NodeMotionInspector({ editor, snapshot, runtime, nodeId, motions
               </article>
             );
           })}
-          {motions.length >= 2 ? (
-            <div className="ek-inspector-button-row">
-              <button type="button" data-ek-discard-draft disabled={!allPlaying && (playing || state !== "ready")}
-                onClick={() => allPlaying ? runtime?.stopNodeMotionPreview?.() : runtime?.startNodeMotionPreview?.(nodeId)}>
-                {i18n.t(allPlaying ? "inspector.motion.stop" : "inspector.motion.previewAll")}
+          <div className="ek-motion-footer">
+            <NodeMotionAddPicker actions={kindActions} variant="popover" disabled={playing} i18n={i18n} onAdd={add} />
+            {motions.length >= 2 ? (
+              <button
+                type="button"
+                className={allPlaying ? "ek-motion-action-btn ek-motion-action-btn--stop" : "ek-motion-action-btn ek-motion-action-btn--preview"}
+                data-ek-discard-draft
+                disabled={!allPlaying && (playing || state !== "ready")}
+                onClick={() => allPlaying ? runtime?.stopNodeMotionPreview?.() : runtime?.startNodeMotionPreview?.(nodeId)}
+              >
+                {allPlaying ? <Stop size={13} weight="fill" aria-hidden="true" /> : <Play size={13} weight="fill" aria-hidden="true" />}
+                <span>{i18n.t(allPlaying ? "inspector.motion.stop" : "inspector.motion.previewAll")}</span>
               </button>
-            </div>
-          ) : null}
+            ) : null}
+          </div>
           {playing ? <p className="ek-inspector-warning" role="status">{i18n.t("inspector.motion.playing")}</p> : null}
         </div>
-      ) : null}
-      <div className="ek-inspector-button-row">
-        {kindActions.map(({ kind, addKey }) => (
-          <button key={kind} type="button" disabled={playing} onClick={() => add(kind)}>{i18n.t(addKey)}</button>
-        ))}
-      </div>
+      ) : (
+        <NodeMotionAddPicker actions={kindActions} variant="inline" disabled={playing} i18n={i18n} onAdd={add} />
+      )}
       {editFailed ? <p className="ek-inspector-field-problem" role="alert">{i18n.t("inspector.motion.editFailed")}</p> : null}
     </section>
   );

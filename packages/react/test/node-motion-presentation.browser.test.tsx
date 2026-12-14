@@ -460,8 +460,8 @@ describe("node motion click-open-door browser acceptance", () => {
 
     await clickTreeItem(authorHost.host, "FanBlade");
     await clickByText(authorHost.host, "Motion");
-    await clickByText(authorHost.host, "Add continuous spin");
-    await clickByText(authorHost.host, "Add material transition");
+    await addMotionByText(authorHost.host, "Add continuous spin");
+    await addMotionByText(authorHost.host, "Add material transition");
     await waitForCondition(() => getNodeMotions(author.getSnapshot().nodes[bladeId]).length === 2, "two motions added on FanBlade");
 
     const cards = () => [...authorHost.host.querySelectorAll<HTMLElement>("[data-motion-index]")];
@@ -845,9 +845,9 @@ describe("node motion click-open-door browser acceptance", () => {
       return m?.kind === "data-mapping" && m.propertyKey === "valveOpening";
     }, "valveOpening selected");
 
-    await clickByText(authorHost.host, "Add fixed-angle rotation");
+    await addMotionByText(authorHost.host, "Add fixed-angle rotation");
     await waitForCondition(() => getNodeMotions(authorEditor.getSnapshot().nodes[valveHandleId]).length === 2, "competing rotation added");
-    await clickByText(authorHost.host, "Add one-way translation");
+    await addMotionByText(authorHost.host, "Add one-way translation");
     await waitForCondition(() => getNodeMotions(authorEditor.getSnapshot().nodes[valveHandleId]).length === 3, "parallel translation added");
 
     const liftCard = authorHost.host.querySelectorAll<HTMLElement>("[data-motion-index]")[2]!;
@@ -1110,7 +1110,7 @@ describe("node motion click-open-door browser acceptance", () => {
     const liveOrient = authorHost.host.querySelector<HTMLElement>("[role='switch'][aria-label='Orient along path']")!;
     await userEvent.click(liveOrient);
 
-    await clickByText(authorHost.host, "Add real-time mapping");
+    await addMotionByText(authorHost.host, "Add real-time mapping");
     await waitForCondition(() => getNodeMotions(authorEditor.getSnapshot().nodes[agvLiveId]).length === 2, "live mapping added");
     const liveMapCard = authorHost.host.querySelectorAll<HTMLElement>("[data-motion-index]")[1]!;
     await selectComboboxOption(liveMapCard, "Target property", "path-progress");
@@ -1439,7 +1439,7 @@ describe("node motion click-open-door browser acceptance", () => {
     }, "LiftForks configured");
 
     // Add second clip (TiltMast) on the same Forklift object to verify multi-clip selection + parallel playback
-    await clickByText(authorHost.host, "Add GLB animation clip");
+    await addMotionByText(authorHost.host, "Add GLB animation clip");
     await waitForCondition(
       () => getNodeMotions(authorEditor.getSnapshot().nodes.forklift).length === 2,
       "second glb-clip added"
@@ -3126,8 +3126,8 @@ describe("node motion click-open-door browser acceptance", () => {
 
       await clickTreeItem(authorHost.host, "DualPipe");
       await clickByText(authorHost.host, "Motion");
-      await clickByText(authorHost.host, "Add UV motion");
-      await clickByText(authorHost.host, "Add UV motion");
+      await addMotionByText(authorHost.host, "Add UV motion");
+      await addMotionByText(authorHost.host, "Add UV motion");
       await waitForCondition(
         () => getNodeMotions(authorEditor.getSnapshot().nodes["dual-pipe"]).length === 2,
         "DualPipe 2 UV motions added"
@@ -3185,7 +3185,7 @@ describe("node motion click-open-door browser acceptance", () => {
       );
 
       // Add Card 2 (All meshes preset stripes, click SwitchBox) for overlapping presentation handoff
-      await clickByText(authorHost.host, "Add UV motion");
+      await addMotionByText(authorHost.host, "Add UV motion");
       await waitForCondition(
         () => getNodeMotions(authorEditor.getSnapshot().nodes["dual-pipe"]).length === 3,
         "Card 2 added"
@@ -4186,6 +4186,24 @@ async function selectComboboxOption(host: HTMLElement, label: string, value: str
   const option = () => document.querySelector<HTMLElement>(`[role='option'][data-ek-value='${value}']`);
   await waitForCondition(() => option() !== null, `option "${value}" for "${label}"`);
   await userEvent.click(option()!);
+}
+
+async function addMotionByText(host: HTMLElement, label: string): Promise<void> {
+  const findIn = (root: ParentNode) => [...root.querySelectorAll<HTMLElement>("button")].find(
+    (element) => (element.getAttribute("aria-label") ?? element.textContent ?? "").trim() === label
+  );
+  const inline = findIn(host);
+  if (inline) {
+    await userEvent.click(inline);
+    return;
+  }
+  const addTrigger = () => [...host.querySelectorAll<HTMLElement>("button")].find(
+    (element) => ["Add motion", "添加动效"].includes((element.getAttribute("aria-label") ?? element.textContent ?? "").trim())
+  );
+  await waitForCondition(() => addTrigger() !== undefined, `Add motion button before "${label}"`);
+  await userEvent.click(addTrigger()!);
+  await waitForCondition(() => findIn(document) !== undefined, `popover motion card "${label}"`);
+  await userEvent.click(findIn(document)!);
 }
 
 async function clickByText(host: HTMLElement, label: string): Promise<void> {

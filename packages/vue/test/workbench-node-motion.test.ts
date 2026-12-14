@@ -19,6 +19,7 @@ import {
   verifyWorkbenchGlbAnimationClips,
   verifyWorkbenchMultiMotionAndMaterial,
   verifyWorkbenchNodeMotion,
+  verifyWorkbenchNodeMotionPicker,
   verifyWorkbenchOneWayMotionAndTriggers,
   verifyWorkbenchParticleMotion,
   verifyWorkbenchPathMotion,
@@ -35,6 +36,15 @@ import { inspectorOptions, selectInspectorOption } from "./support/inspector-con
 
 it("authors, switches, and stops node motion in the Vue Workbench", async () => {
   await verifyWorkbenchNodeMotion(
+    "zh-CN",
+    (props, host) =>
+      mount(EditorWorkbench, { attachTo: host, props: { ...props, editor: markRaw(props.editor), resolver: markRaw(props.resolver) } }),
+    (trigger, value) => selectInspectorOption(new DOMWrapper(trigger), value)
+  );
+}, 20_000);
+
+it("browses, searches, filters, and switches motions with animated SVG previews in the Vue Workbench", async () => {
+  await verifyWorkbenchNodeMotionPicker(
     "zh-CN",
     (props, host) =>
       mount(EditorWorkbench, { attachTo: host, props: { ...props, editor: markRaw(props.editor), resolver: markRaw(props.resolver) } }),
@@ -183,10 +193,10 @@ it("links UV motions to flow-speed and flow-color real-time mappings with zero f
       mount(EditorWorkbench, { attachTo: host, props: { ...props, editor: markRaw(props.editor), resolver: markRaw(props.resolver) } }),
     (trigger, value) => selectInspectorOption(new DOMWrapper(trigger), value)
   );
-}, 20_000);
+}, 30_000);
 
 it("discovers dynamic realtime fields with enum hints, bound child sources, offline retention + refresh, and shares one request with data display cards in the Vue Workbench", async () => {
-  window.localStorage.removeItem("ek-aiot.workbench.locale");
+  window.localStorage?.removeItem?.("ek-aiot.workbench.locale");
   vi.useFakeTimers();
   let mode: "offline" | "omitted" | "ready" = "offline";
   let realtimeRequestCount = 0;
@@ -381,7 +391,9 @@ it("discovers dynamic realtime fields with enum hints, bound child sources, offl
   }
 
   async function clickButton(root: DOMWrapper<Element>, label: string): Promise<void> {
-    const button = root.findAll("button").find((candidate) => candidate.text().trim() === label);
+    const button = root.findAll("button").find(
+      (candidate) => (candidate.attributes("aria-label") ?? candidate.text()).trim() === label
+    );
     if (!button) throw new Error(`Button "${label}" not found`);
     await button.trigger("click");
     await flushPromises();
@@ -454,8 +466,10 @@ it("discovers dynamic realtime fields with enum hints, bound child sources, offl
     });
 
     // Flow-color rule shows enum hints on numeric operators and switches to enum dropdown for eq/ne (`runningStatus`).
-    await clickButton(motionPanel(), "Add flow indicator");
-    await clickButton(motionPanel(), "Add real-time mapping");
+    await clickButton(motionPanel(), "Add motion");
+    await clickButton(new DOMWrapper(document.body), "Add flow indicator");
+    await clickButton(motionPanel(), "Add motion");
+    await clickButton(new DOMWrapper(document.body), "Add real-time mapping");
     await waitFor(() => getCards().length === 4);
     await selectInspectorOption(getCards()[3]!.get('[role="combobox"][aria-label="Target property"]'), "flow-color");
     await selectInspectorOption(getCards()[3]!.get('[role="combobox"][aria-label="Device field"]'), "runningStatus");
