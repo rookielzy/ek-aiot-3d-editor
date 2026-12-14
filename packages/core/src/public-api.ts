@@ -875,10 +875,13 @@ export type {
   ExplodePartCandidate,
   NodeMotionBoundProperty,
   NodeMotionBoundPropertyEnumEntry,
+  NodeMotionCategory,
   NodeMotionDataHintKey,
   NodeMotionDataInspectorState,
   NodeMotionDataSourceCandidate,
   NodeMotionFieldId,
+  NodeMotionKindAction,
+  NodeMotionKindGroup,
   ResolvedNodeMotionPreviewState
 } from "./inspector/node-motion";
 export {
@@ -889,7 +892,9 @@ export {
   buildNodeMotionFields,
   collectNodeMotionDataConnectionIds,
   createNodeMotionForNode,
+  filterNodeMotionKindActions,
   getAvailableGlbAnimationClips,
+  getAvailableNodeMotionCategories,
   getAvailableNodeMotionKindActions,
   getExplodePartCandidates,
   getExplodePartStatusForInspector,
@@ -897,12 +902,15 @@ export {
   getFlowColorRuleValueKind,
   getFlowColorRuleValueOptions,
   getNodeMotionBoundProperties,
+  getNodeMotionCategoryLabelKey,
   getNodeMotionDataProblemKey,
   getNodeMotionDataSourceCandidates,
   getNodeMotionFieldProblemKey,
+  getNodeMotionKindAction,
   getNodeMotionPreviewStatusKey,
   getNodeMotionTitleKey,
   getSelectedNodeForMotion,
+  groupNodeMotionKindActions,
   isExplodePartStatusBroken,
   isNodeMotionCameraViewMissing,
   isNodeMotionClipMissing,
@@ -913,6 +921,8 @@ export {
   isNodeMotionTargetMissing,
   isNodeMotionTriggerTargetMissing,
   isNodeMotionUvMaterialSlotMissing,
+  NODE_MOTION_CATEGORIES,
+  NODE_MOTION_CATEGORY_LABEL_KEYS,
   NODE_MOTION_INSPECTOR_MESSAGES,
   NODE_MOTION_KIND_ACTIONS,
   removeExplodeMotionPart,
@@ -927,6 +937,13 @@ export {
   updateNodeMotionField,
   updatePathMotionWaypoint
 } from "./inspector/node-motion";
+export type {
+  MotionPreviewSvgAttrs,
+  MotionPreviewSvgNode,
+  MotionPreviewSvgTag,
+  NodeMotionPreviewSvgSpec
+} from "./inspector/node-motion-preview-svg";
+export { getNodeMotionPreviewSvg } from "./inspector/node-motion-preview-svg";
 export type { RuntimeTimelinePreviewState } from "./runtime/timeline-runtime";
 export type {
   ResolvedTimelineNodeMotionAction,

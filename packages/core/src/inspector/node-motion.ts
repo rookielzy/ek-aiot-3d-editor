@@ -317,25 +317,170 @@ export interface BuildNodeMotionFieldsOptions {
   dataService?: EditorDataService | null;
 }
 
-export const NODE_MOTION_KIND_ACTIONS = [
-  { kind: "continuous-spin", titleKey: "inspector.motion.spin", addKey: "inspector.motion.add" },
-  { kind: "ping-pong-translation", titleKey: "inspector.motion.pingPong", addKey: "inspector.motion.addPingPong" },
-  { kind: "fixed-rotation", titleKey: "inspector.motion.fixedRotation", addKey: "inspector.motion.addFixedRotation" },
-  { kind: "one-way-translation", titleKey: "inspector.motion.oneWayTranslation", addKey: "inspector.motion.addOneWayTranslation" },
-  { kind: "material-transition", titleKey: "inspector.motion.materialTransition", addKey: "inspector.motion.addMaterialTransition" },
-  { kind: "scale", titleKey: "inspector.motion.scale", addKey: "inspector.motion.addScale" },
-  { kind: "path", titleKey: "inspector.motion.path", addKey: "inspector.motion.addPath" },
-  { kind: "follow", titleKey: "inspector.motion.follow", addKey: "inspector.motion.addFollow" },
-  { kind: "look-at", titleKey: "inspector.motion.lookAt", addKey: "inspector.motion.addLookAt" },
-  { kind: "glb-clip", titleKey: "inspector.motion.glbClip", addKey: "inspector.motion.addGlbClip" },
-  { kind: "explode", titleKey: "inspector.motion.explode", addKey: "inspector.motion.addExplode" },
-  { kind: "scan-light", titleKey: "inspector.motion.scanLight", addKey: "inspector.motion.addScanLight" },
-  { kind: "flow-indicator", titleKey: "inspector.motion.flowIndicator", addKey: "inspector.motion.addFlowIndicator" },
-  { kind: "uv-motion", titleKey: "inspector.motion.uvMotion", addKey: "inspector.motion.addUvMotion" },
-  { kind: "particle", titleKey: "inspector.motion.particle", addKey: "inspector.motion.addParticle" },
-  { kind: "camera-transition", titleKey: "inspector.motion.cameraTransition", addKey: "inspector.motion.addCameraTransition" },
-  { kind: "data-mapping", titleKey: "inspector.motion.dataMapping", addKey: "inspector.motion.addDataMapping" }
+export const NODE_MOTION_CATEGORIES = [
+  "transform",
+  "path-constraint",
+  "visual-fx",
+  "asset-view",
+  "data-driven"
 ] as const;
+
+export type NodeMotionCategory = (typeof NODE_MOTION_CATEGORIES)[number];
+
+export const NODE_MOTION_CATEGORY_LABEL_KEYS = {
+  transform: "inspector.motion.category.transform",
+  "path-constraint": "inspector.motion.category.path-constraint",
+  "visual-fx": "inspector.motion.category.visual-fx",
+  "asset-view": "inspector.motion.category.asset-view",
+  "data-driven": "inspector.motion.category.data-driven"
+} as const satisfies Record<NodeMotionCategory, string>;
+
+export const NODE_MOTION_KIND_ACTIONS = [
+  {
+    kind: "continuous-spin",
+    category: "transform",
+    titleKey: "inspector.motion.spin",
+    addKey: "inspector.motion.add",
+    descriptionKey: "inspector.motion.desc.continuous-spin",
+    keywordsKey: "inspector.motion.keywords.continuous-spin"
+  },
+  {
+    kind: "fixed-rotation",
+    category: "transform",
+    titleKey: "inspector.motion.fixedRotation",
+    addKey: "inspector.motion.addFixedRotation",
+    descriptionKey: "inspector.motion.desc.fixed-rotation",
+    keywordsKey: "inspector.motion.keywords.fixed-rotation"
+  },
+  {
+    kind: "ping-pong-translation",
+    category: "transform",
+    titleKey: "inspector.motion.pingPong",
+    addKey: "inspector.motion.addPingPong",
+    descriptionKey: "inspector.motion.desc.ping-pong-translation",
+    keywordsKey: "inspector.motion.keywords.ping-pong-translation"
+  },
+  {
+    kind: "one-way-translation",
+    category: "transform",
+    titleKey: "inspector.motion.oneWayTranslation",
+    addKey: "inspector.motion.addOneWayTranslation",
+    descriptionKey: "inspector.motion.desc.one-way-translation",
+    keywordsKey: "inspector.motion.keywords.one-way-translation"
+  },
+  {
+    kind: "scale",
+    category: "transform",
+    titleKey: "inspector.motion.scale",
+    addKey: "inspector.motion.addScale",
+    descriptionKey: "inspector.motion.desc.scale",
+    keywordsKey: "inspector.motion.keywords.scale"
+  },
+  {
+    kind: "path",
+    category: "path-constraint",
+    titleKey: "inspector.motion.path",
+    addKey: "inspector.motion.addPath",
+    descriptionKey: "inspector.motion.desc.path",
+    keywordsKey: "inspector.motion.keywords.path"
+  },
+  {
+    kind: "follow",
+    category: "path-constraint",
+    titleKey: "inspector.motion.follow",
+    addKey: "inspector.motion.addFollow",
+    descriptionKey: "inspector.motion.desc.follow",
+    keywordsKey: "inspector.motion.keywords.follow"
+  },
+  {
+    kind: "look-at",
+    category: "path-constraint",
+    titleKey: "inspector.motion.lookAt",
+    addKey: "inspector.motion.addLookAt",
+    descriptionKey: "inspector.motion.desc.look-at",
+    keywordsKey: "inspector.motion.keywords.look-at"
+  },
+  {
+    kind: "material-transition",
+    category: "visual-fx",
+    titleKey: "inspector.motion.materialTransition",
+    addKey: "inspector.motion.addMaterialTransition",
+    descriptionKey: "inspector.motion.desc.material-transition",
+    keywordsKey: "inspector.motion.keywords.material-transition"
+  },
+  {
+    kind: "scan-light",
+    category: "visual-fx",
+    titleKey: "inspector.motion.scanLight",
+    addKey: "inspector.motion.addScanLight",
+    descriptionKey: "inspector.motion.desc.scan-light",
+    keywordsKey: "inspector.motion.keywords.scan-light"
+  },
+  {
+    kind: "flow-indicator",
+    category: "visual-fx",
+    titleKey: "inspector.motion.flowIndicator",
+    addKey: "inspector.motion.addFlowIndicator",
+    descriptionKey: "inspector.motion.desc.flow-indicator",
+    keywordsKey: "inspector.motion.keywords.flow-indicator"
+  },
+  {
+    kind: "uv-motion",
+    category: "visual-fx",
+    titleKey: "inspector.motion.uvMotion",
+    addKey: "inspector.motion.addUvMotion",
+    descriptionKey: "inspector.motion.desc.uv-motion",
+    keywordsKey: "inspector.motion.keywords.uv-motion"
+  },
+  {
+    kind: "particle",
+    category: "visual-fx",
+    titleKey: "inspector.motion.particle",
+    addKey: "inspector.motion.addParticle",
+    descriptionKey: "inspector.motion.desc.particle",
+    keywordsKey: "inspector.motion.keywords.particle"
+  },
+  {
+    kind: "glb-clip",
+    category: "asset-view",
+    titleKey: "inspector.motion.glbClip",
+    addKey: "inspector.motion.addGlbClip",
+    descriptionKey: "inspector.motion.desc.glb-clip",
+    keywordsKey: "inspector.motion.keywords.glb-clip"
+  },
+  {
+    kind: "explode",
+    category: "asset-view",
+    titleKey: "inspector.motion.explode",
+    addKey: "inspector.motion.addExplode",
+    descriptionKey: "inspector.motion.desc.explode",
+    keywordsKey: "inspector.motion.keywords.explode"
+  },
+  {
+    kind: "camera-transition",
+    category: "asset-view",
+    titleKey: "inspector.motion.cameraTransition",
+    addKey: "inspector.motion.addCameraTransition",
+    descriptionKey: "inspector.motion.desc.camera-transition",
+    keywordsKey: "inspector.motion.keywords.camera-transition"
+  },
+  {
+    kind: "data-mapping",
+    category: "data-driven",
+    titleKey: "inspector.motion.dataMapping",
+    addKey: "inspector.motion.addDataMapping",
+    descriptionKey: "inspector.motion.desc.data-mapping",
+    keywordsKey: "inspector.motion.keywords.data-mapping"
+  }
+] as const;
+
+export type NodeMotionKindAction = (typeof NODE_MOTION_KIND_ACTIONS)[number];
+
+export interface NodeMotionKindGroup {
+  readonly category: NodeMotionCategory;
+  readonly labelKey: (typeof NODE_MOTION_CATEGORY_LABEL_KEYS)[NodeMotionCategory];
+  readonly actions: readonly NodeMotionKindAction[];
+}
 
 const DEFAULT_EXPLODE_PART_DIRECTIONS: readonly ExplodeDirection[] = [
   [0, 1, 0],
@@ -547,8 +692,16 @@ export function createNodeMotionForNode(
   };
 }
 
+export function getNodeMotionKindAction(kind: NodeMotionKind): NodeMotionKindAction {
+  return NODE_MOTION_KIND_ACTIONS.find((action) => action.kind === kind) ?? NODE_MOTION_KIND_ACTIONS[0];
+}
+
 export function getNodeMotionTitleKey(kind: NodeMotionKind) {
-  return (NODE_MOTION_KIND_ACTIONS.find((action) => action.kind === kind) ?? NODE_MOTION_KIND_ACTIONS[0]).titleKey;
+  return getNodeMotionKindAction(kind).titleKey;
+}
+
+export function getNodeMotionCategoryLabelKey(category: NodeMotionCategory) {
+  return NODE_MOTION_CATEGORY_LABEL_KEYS[category];
 }
 
 export function getSelectedNodeForMotion(snapshot: SceneSnapshot) {
@@ -557,9 +710,60 @@ export function getSelectedNodeForMotion(snapshot: SceneSnapshot) {
   return supportsNodeMotion(node) ? node : null;
 }
 
-export function getAvailableNodeMotionKindActions(snapshot: SceneSnapshot, nodeId: string) {
+export function getAvailableNodeMotionKindActions(snapshot: SceneSnapshot, nodeId: string): NodeMotionKindAction[] {
   const node = snapshot.nodes[nodeId];
   return NODE_MOTION_KIND_ACTIONS.filter((action) => supportsNodeMotionKind(node, action.kind));
+}
+
+export function getAvailableNodeMotionCategories(
+  actions: readonly NodeMotionKindAction[]
+): NodeMotionCategory[] {
+  const present = new Set<NodeMotionCategory>(actions.map((action) => action.category));
+  return NODE_MOTION_CATEGORIES.filter((category) => present.has(category));
+}
+
+export function filterNodeMotionKindActions(
+  actions: readonly NodeMotionKindAction[],
+  options: {
+    category?: NodeMotionCategory | "all";
+    query?: string;
+    translate?: (key: string) => string;
+  }
+): NodeMotionKindAction[] {
+  const activeCategory = options.category ?? "all";
+  const normalizedQuery = (options.query ?? "").trim().toLowerCase();
+  const tokens = normalizedQuery.length > 0 ? normalizedQuery.split(/\s+/).filter(Boolean) : [];
+  const t = options.translate;
+  return actions.filter((action) => {
+    if (activeCategory !== "all" && action.category !== activeCategory) return false;
+    if (tokens.length === 0) return true;
+    const haystack = [
+      action.kind,
+      t ? t(action.titleKey) : "",
+      t ? t(action.addKey) : "",
+      t ? t(action.descriptionKey) : "",
+      t ? t(action.keywordsKey) : "",
+      t ? t(NODE_MOTION_CATEGORY_LABEL_KEYS[action.category]) : ""
+    ].join(" ").toLowerCase();
+    return tokens.every((token) => haystack.includes(token));
+  });
+}
+
+export function groupNodeMotionKindActions(
+  actions: readonly NodeMotionKindAction[]
+): NodeMotionKindGroup[] {
+  const groups: NodeMotionKindGroup[] = [];
+  for (const category of NODE_MOTION_CATEGORIES) {
+    const items = actions.filter((action) => action.category === category);
+    if (items.length > 0) {
+      groups.push({
+        category,
+        labelKey: NODE_MOTION_CATEGORY_LABEL_KEYS[category],
+        actions: items
+      });
+    }
+  }
+  return groups;
 }
 
 export interface ResolvedNodeMotionPreviewState {
@@ -3613,6 +3817,61 @@ function motionParticleActionOption(action: NodeMotionParticleAction) {
 export const NODE_MOTION_INSPECTOR_MESSAGES = {
   en: {
     "inspector.motion.tab": "Motion",
+    "inspector.motion.addMotion": "Add motion",
+    "inspector.motion.pickerTitle": "Add motion",
+    "inspector.motion.pickerSwitchTitle": "Change motion type",
+    "inspector.motion.pickerSubtitle": "Preview motion effects visually and click to apply.",
+    "inspector.motion.pickerSwitchSubtitle": "Preview motion effects visually and click to switch.",
+    "inspector.motion.pickerEmptyTitle": "Choose a motion",
+    "inspector.motion.pickerSearchPlaceholder": "Search motions (fan, door, water)...",
+    "inspector.motion.pickerSearchLabel": "Search motions",
+    "inspector.motion.pickerClearSearch": "Clear search",
+    "inspector.motion.pickerClose": "Close",
+    "inspector.motion.pickerNoResults": "No matching motions found.",
+    "inspector.motion.pickerResetFilters": "Show all motions",
+    "inspector.motion.pickerCategoryAll": "All",
+    "inspector.motion.category.transform": "Transform",
+    "inspector.motion.category.path-constraint": "Path & Target",
+    "inspector.motion.category.visual-fx": "Visual FX",
+    "inspector.motion.category.asset-view": "Model & View",
+    "inspector.motion.category.data-driven": "Data-Driven",
+    "inspector.motion.playingBadge": "Previewing",
+    "inspector.motion.collapse": "Collapse motion settings",
+    "inspector.motion.expand": "Expand motion settings",
+    "inspector.motion.desc.continuous-spin": "Spins continuously around a local axis (fan, rotor).",
+    "inspector.motion.desc.fixed-rotation": "Rotates smoothly to a set angle (door, valve).",
+    "inspector.motion.desc.ping-pong-translation": "Slides back and forth along an axis (slider, piston).",
+    "inspector.motion.desc.one-way-translation": "Moves smoothly to a target offset (cylinder, drawer).",
+    "inspector.motion.desc.scale": "Scales from an anchor with pop or pulse easing.",
+    "inspector.motion.desc.path": "Travels along custom waypoints with optional steering.",
+    "inspector.motion.desc.follow": "Follows another object with offset and damping.",
+    "inspector.motion.desc.look-at": "Turns continuously to aim at a target object.",
+    "inspector.motion.desc.material-transition": "Animates color, emissive highlight, or opacity.",
+    "inspector.motion.desc.scan-light": "Sweeps a glowing light band across the surface.",
+    "inspector.motion.desc.flow-indicator": "Floats directional flow chevrons outside the object.",
+    "inspector.motion.desc.uv-motion": "Scrolls water, arrows, or textures on mesh UVs.",
+    "inspector.motion.desc.particle": "Emits steam, water droplets, or smoke particles.",
+    "inspector.motion.desc.glb-clip": "Plays animation clips embedded in the GLB model.",
+    "inspector.motion.desc.explode": "Separates sub-parts outward and reassembles cleanly.",
+    "inspector.motion.desc.camera-transition": "Glides the viewport camera to a saved view.",
+    "inspector.motion.desc.data-mapping": "Drives angle, position, or flow from live device data.",
+    "inspector.motion.keywords.continuous-spin": "spin rotate fan blade motor rotor turbine wheel loop",
+    "inspector.motion.keywords.fixed-rotation": "rotate angle door open close hinge valve flap latch",
+    "inspector.motion.keywords.ping-pong-translation": "slide move back forth reciprocate piston shuttle conveyor",
+    "inspector.motion.keywords.one-way-translation": "slide move shift extend cylinder drawer lift push",
+    "inspector.motion.keywords.scale": "scale resize zoom pop bounce elastic pulse grow shrink",
+    "inspector.motion.keywords.path": "path route spline waypoint agv patrol track vehicle",
+    "inspector.motion.keywords.follow": "follow track chase tether attach damping target",
+    "inspector.motion.keywords.look-at": "look aim point orient camera radar sensor turret",
+    "inspector.motion.keywords.material-transition": "color alarm glow emissive highlight opacity fade transparent",
+    "inspector.motion.keywords.scan-light": "scan light sweep beam laser highlight inspect",
+    "inspector.motion.keywords.flow-indicator": "flow arrow chevron conveyor direction pipe stream",
+    "inspector.motion.keywords.uv-motion": "uv texture scroll water ripple pipe bend liquid arrow",
+    "inspector.motion.keywords.particle": "particle steam smoke droplet water spray mist exhaust",
+    "inspector.motion.keywords.glb-clip": "glb gltf clip skeletal rig animation builtin model",
+    "inspector.motion.keywords.explode": "explode disassemble assembly parts cutaway reassemble",
+    "inspector.motion.keywords.camera-transition": "camera view focus zoom fly transition preset",
+    "inspector.motion.keywords.data-mapping": "data realtime telemetry device iot sensor valve gauge bind",
     "inspector.motion.add": "Add continuous spin",
     "inspector.motion.addPingPong": "Add ping-pong translation",
     "inspector.motion.addFixedRotation": "Add fixed-angle rotation",
@@ -3956,6 +4215,61 @@ export const NODE_MOTION_INSPECTOR_MESSAGES = {
   },
   "zh-CN": {
     "inspector.motion.tab": "动效",
+    "inspector.motion.addMotion": "添加动效",
+    "inspector.motion.pickerTitle": "添加动效",
+    "inspector.motion.pickerSwitchTitle": "切换动效类型",
+    "inspector.motion.pickerSubtitle": "浏览下方动态示意，点击即可添加到当前对象。",
+    "inspector.motion.pickerSwitchSubtitle": "浏览下方动态示意，点击即可切换当前动效类型。",
+    "inspector.motion.pickerEmptyTitle": "选择动效效果",
+    "inspector.motion.pickerSearchPlaceholder": "搜索动效（如：风扇、开门、水流）...",
+    "inspector.motion.pickerSearchLabel": "搜索动效",
+    "inspector.motion.pickerClearSearch": "清空搜索",
+    "inspector.motion.pickerClose": "关闭",
+    "inspector.motion.pickerNoResults": "未找到匹配的动效。",
+    "inspector.motion.pickerResetFilters": "查看全部动效",
+    "inspector.motion.pickerCategoryAll": "全部",
+    "inspector.motion.category.transform": "基础变换",
+    "inspector.motion.category.path-constraint": "路径与约束",
+    "inspector.motion.category.visual-fx": "外观与特效",
+    "inspector.motion.category.asset-view": "模型与视角",
+    "inspector.motion.category.data-driven": "数据驱动",
+    "inspector.motion.playingBadge": "预览中",
+    "inspector.motion.collapse": "收起动效参数",
+    "inspector.motion.expand": "展开动效参数",
+    "inspector.motion.desc.continuous-spin": "绕局部轴匀速持续旋转，适合风扇、电机转子",
+    "inspector.motion.desc.fixed-rotation": "按缓动旋转到设定角度，适合开关门、阀门",
+    "inspector.motion.desc.ping-pong-translation": "沿父级轴循环往返平移，适合滑台、往复活塞",
+    "inspector.motion.desc.one-way-translation": "沿父级轴单向平移到位，适合气缸、抽屉",
+    "inspector.motion.desc.scale": "围绕原点缩放或弹性脉冲，适合标记弹入、呼吸",
+    "inspector.motion.desc.path": "沿自定义路径点行驶，可随路线转向，适合 AGV",
+    "inspector.motion.desc.follow": "带偏移与阻尼平滑跟随目标，适合标签、随动件",
+    "inspector.motion.desc.look-at": "自动转向始终瞄准目标对象，适合摄像头、雷达",
+    "inspector.motion.desc.material-transition": "平滑过渡颜色、自发光或透明，适合告警、透视",
+    "inspector.motion.desc.scan-light": "沿对象表面扫过发光扫描带，适合巡检高亮",
+    "inspector.motion.desc.flow-indicator": "在对象外围悬浮流动箭头，适合输送带、无 UV 管路",
+    "inspector.motion.desc.uv-motion": "贴合表面滚动水流或贴图，适合弯管介质流动",
+    "inspector.motion.desc.particle": "持续发射蒸汽、水滴或烟雾，适合排气与喷淋",
+    "inspector.motion.desc.glb-clip": "播放模型自带的骨骼或变形动画片段",
+    "inspector.motion.desc.explode": "将内部零件错峰拆解展开并复原，展示结构",
+    "inspector.motion.desc.camera-transition": "平滑运镜切换至已保存相机视角，聚焦特写",
+    "inspector.motion.desc.data-mapping": "按设备实时读数驱动角度、位移、进度或流向",
+    "inspector.motion.keywords.continuous-spin": "自转 旋转 风扇 叶片 电机 转子 循环 spin rotate fan",
+    "inspector.motion.keywords.fixed-rotation": "定角 旋转 开门 关门 门 翻盖 阀门 铰链 door rotate valve",
+    "inspector.motion.keywords.ping-pong-translation": "往返 来回 移动 平移 滑台 活塞 伸缩 slider piston",
+    "inspector.motion.keywords.one-way-translation": "单程 移动 平移 气缸 伸出 抽屉 升降 cylinder drawer",
+    "inspector.motion.keywords.scale": "缩放 放大 缩小 弹入 脉冲 呼吸 弹性 scale bounce pulse",
+    "inspector.motion.keywords.path": "路径 轨迹 路线 巡检 小车 航点 agv path waypoint",
+    "inspector.motion.keywords.follow": "跟随 追踪 阻尼 偏移 随动 标签 follow track",
+    "inspector.motion.keywords.look-at": "朝向 瞄准 盯住 转向 摄像头 雷达 探头 look aim camera",
+    "inspector.motion.keywords.material-transition": "材质 变色 颜色 告警 高亮 发光 透明 渐隐 color glow opacity",
+    "inspector.motion.keywords.scan-light": "扫光 扫描 光带 巡检 科技 发光 scan light laser",
+    "inspector.motion.keywords.flow-indicator": "流向 箭头 指示 输送带 管道 介质 流动 flow chevron",
+    "inspector.motion.keywords.uv-motion": "uv 贴图 纹理 水流 波纹 弯管 管道 液体 滚动 water pipe",
+    "inspector.motion.keywords.particle": "粒子 蒸汽 水滴 烟雾 喷淋 排气 冷却塔 steam smoke droplet",
+    "inspector.motion.keywords.glb-clip": "glb gltf 片段 骨骼 模型 动画 自带 clip animation",
+    "inspector.motion.keywords.explode": "爆炸 展开 拆解 复原 零件 结构 装配 explode parts",
+    "inspector.motion.keywords.camera-transition": "相机 视角 镜头 运镜 切换 聚焦 特写 camera view focus",
+    "inspector.motion.keywords.data-mapping": "实时 数据 映射 设备 遥测 绑定 阀门 开度 仪表 data iot valve",
     "inspector.motion.add": "添加持续自转",
     "inspector.motion.addPingPong": "添加往返移动",
     "inspector.motion.addFixedRotation": "添加定角旋转",
