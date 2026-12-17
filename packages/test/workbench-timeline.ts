@@ -84,36 +84,60 @@ export async function verifyWorkbenchTimelineKeyframes(
       toggleTimeline: "Timeline",
       panel: "Timeline",
       createTimeline: "Create timeline",
-      trackObject: "Track object",
-      trackProperty: "Track property",
-      addTrack: "Add track",
-      addKeyframe: "Add keyframe",
-      deleteKeyframe: "Delete keyframe",
+      renameTimeline: "Rename timeline",
+      addButton: "Add",
+      tabProperty: "Property",
+      propPosition: "Position",
+      propRotation: "Rotation",
+      propScale: "Scale",
+      propColor: "Color",
+      propOpacity: "Opacity",
+      confirmProperty: "Add to timeline",
+      deleteKeyframe: "Delete point",
       playhead: "Playhead",
       stopPreview: "Stop preview",
-      kfTime: "Keyframe time (s)",
-      kfAxisX: "Keyframe X",
-      kfAxisY: "Keyframe Y",
-      kfColor: "Keyframe color",
-      kfOpacity: "Keyframe opacity"
+      kfAxisX: "X",
+      kfAxisY: "Y",
+      kfColor: "Color",
+      kfOpacity: "Opacity"
     }
     : {
       toggleTimeline: "时间轴",
       panel: "时间轴",
       createTimeline: "新建时间轴",
-      trackObject: "轨道对象",
-      trackProperty: "轨道属性",
-      addTrack: "添加轨道",
-      addKeyframe: "添加关键帧",
-      deleteKeyframe: "删除关键帧",
+      renameTimeline: "重命名时间轴",
+      addButton: "添加",
+      tabProperty: "属性变化",
+      propPosition: "位置",
+      propRotation: "旋转",
+      propScale: "缩放",
+      propColor: "颜色",
+      propOpacity: "透明度",
+      confirmProperty: "添加到时间轴",
+      deleteKeyframe: "删除此点",
       playhead: "播放头",
       stopPreview: "停止预览",
-      kfTime: "关键帧时刻 (秒)",
-      kfAxisX: "关键帧 X",
-      kfAxisY: "关键帧 Y",
-      kfColor: "关键帧颜色",
-      kfOpacity: "关键帧透明度"
+      kfAxisX: "X 轴",
+      kfAxisY: "Y 轴",
+      kfColor: "目标颜色",
+      kfOpacity: "目标透明度"
     };
+
+  const openPropertyPicker = async (timelineScope: ReturnType<typeof within>, nodeName: string, propName: string) => {
+    fireEvent.click(timelineScope.getByRole("button", { name: labels.addButton, exact: true }));
+    const popover = await waitFor(() => {
+      const el = document.body.querySelector<HTMLElement>(".ek-timeline-picker");
+      expect(el).toBeTruthy();
+      return el!;
+    });
+    const picker = within(popover);
+    fireEvent.click(picker.getByRole("tab", { name: labels.tabProperty }));
+    const nodeBtn = await picker.findByRole("button", { name: nodeName, exact: true });
+    fireEvent.click(nodeBtn);
+    const propBtn = await picker.findByRole("button", { name: propName, exact: true });
+    fireEvent.click(propBtn);
+    fireEvent.click(picker.getByRole("button", { name: labels.confirmProperty, exact: true }));
+  };
 
   try {
     await waitFor(() => expect(editor.getRuntime()?.getNodeTarget("door")).toBeTruthy());
@@ -127,90 +151,52 @@ export async function verifyWorkbenchTimelineKeyframes(
     fireEvent.click(timeline.getByRole("button", { name: labels.createTimeline, exact: true }));
     await waitFor(() => expect(getSceneTimelines(editor.getSnapshot())).toHaveLength(1));
 
-    const trackNodeSelect = () => timeline.getByRole<HTMLElement>("combobox", { name: labels.trackObject, exact: true });
-    const trackPropSelect = () => timeline.getByRole<HTMLElement>("combobox", { name: labels.trackProperty, exact: true });
-    const addTrackBtn = () => timeline.getByRole<HTMLButtonElement>("button", { name: labels.addTrack, exact: true });
+    // Rename timeline inline and verify undo restores the default name cleanly.
+    fireEvent.click(timeline.getByRole("button", { name: labels.renameTimeline, exact: true }));
+    const renameInput = await timeline.findByRole<HTMLInputElement>("textbox", { name: labels.renameTimeline, exact: true });
+    fireEvent.input(renameInput, { target: { value: "Door & Lamp" } });
+    fireEvent.keyDown(renameInput, { key: "Enter" });
+    await waitFor(() => expect(getSceneTimelines(editor.getSnapshot())[0]!.name).toBe("Door & Lamp"));
 
-    // Add Door tracks: position, rotation, scale
-    await selectOption(trackNodeSelect(), "door");
-    await selectOption(trackPropSelect(), "position");
-    fireEvent.click(addTrackBtn());
+    // Add Door tracks (each auto-seeds 0s & 2s keyframes and selects the 2s target point immediately!)
+    await openPropertyPicker(timeline, "Door", labels.propPosition);
     await waitFor(() => expect(getSceneTimelines(editor.getSnapshot())[0]!.tracks).toHaveLength(1));
-
-    await selectOption(trackPropSelect(), "rotation");
-    fireEvent.click(addTrackBtn());
-    await waitFor(() => expect(getSceneTimelines(editor.getSnapshot())[0]!.tracks).toHaveLength(2));
-
-    await selectOption(trackPropSelect(), "scale");
-    fireEvent.click(addTrackBtn());
-    await waitFor(() => expect(getSceneTimelines(editor.getSnapshot())[0]!.tracks).toHaveLength(3));
-
-    // Add Lamp tracks: color, opacity
-    await selectOption(trackNodeSelect(), "lamp");
-    await selectOption(trackPropSelect(), "color");
-    fireEvent.click(addTrackBtn());
-    await waitFor(() => expect(getSceneTimelines(editor.getSnapshot())[0]!.tracks).toHaveLength(4));
-
-    await selectOption(trackPropSelect(), "opacity");
-    fireEvent.click(addTrackBtn());
-    await waitFor(() => expect(getSceneTimelines(editor.getSnapshot())[0]!.tracks).toHaveLength(5));
-
-    const playhead = () => timeline.getByRole<HTMLInputElement>("slider", { name: labels.playhead, exact: true });
-    const addKfButtons = () => timeline.getAllByRole<HTMLButtonElement>("button", { name: labels.addKeyframe, exact: true });
-
-    // Add t=0 keyframes for all 5 tracks.
-    fireEvent.input(playhead(), { target: { value: "0" } });
-    fireEvent.change(playhead(), { target: { value: "0" } });
-    for (let i = 0; i < 5; i += 1) {
-      fireEvent.click(addKfButtons()[i]!);
-    }
-    await waitFor(() => expect(
-      getSceneTimelines(editor.getSnapshot())[0]!.tracks.every((t) => t.keyframes.length === 1)
-    ).toBe(true));
-
-    // Move playhead to t=2 and add & edit t=2 keyframes for all 5 tracks.
-    fireEvent.input(playhead(), { target: { value: "2" } });
-    fireEvent.change(playhead(), { target: { value: "2" } });
-
-    // Track 0: Door position X -> 4
-    fireEvent.click(addKfButtons()[0]!);
-    await waitFor(() => expect(getSceneTimelines(editor.getSnapshot())[0]!.tracks[0]!.keyframes).toHaveLength(2));
+    expect(getSceneTimelines(editor.getSnapshot())[0]!.tracks[0]!.keyframes).toHaveLength(2);
     const axisX = timeline.getByRole<HTMLInputElement>("spinbutton", { name: labels.kfAxisX, exact: true });
     fireEvent.input(axisX, { target: { value: "4" } });
     fireEvent.keyDown(axisX, { key: "Enter" });
     await waitFor(() => expect(getSceneTimelines(editor.getSnapshot())[0]!.tracks[0]!.keyframes[1]!.value).toEqual([4, 0, 0]));
 
-    // Track 1: Door rotation Y -> 90
-    fireEvent.click(addKfButtons()[1]!);
-    await waitFor(() => expect(getSceneTimelines(editor.getSnapshot())[0]!.tracks[1]!.keyframes).toHaveLength(2));
+    await openPropertyPicker(timeline, "Door", labels.propRotation);
+    await waitFor(() => expect(getSceneTimelines(editor.getSnapshot())[0]!.tracks).toHaveLength(2));
     const axisY = timeline.getByRole<HTMLInputElement>("spinbutton", { name: labels.kfAxisY, exact: true });
     fireEvent.input(axisY, { target: { value: "90" } });
     fireEvent.keyDown(axisY, { key: "Enter" });
     await waitFor(() => expect(getSceneTimelines(editor.getSnapshot())[0]!.tracks[1]!.keyframes[1]!.value).toEqual([0, 90, 0]));
 
-    // Track 2: Door scale X -> 3
-    fireEvent.click(addKfButtons()[2]!);
-    await waitFor(() => expect(getSceneTimelines(editor.getSnapshot())[0]!.tracks[2]!.keyframes).toHaveLength(2));
+    await openPropertyPicker(timeline, "Door", labels.propScale);
+    await waitFor(() => expect(getSceneTimelines(editor.getSnapshot())[0]!.tracks).toHaveLength(3));
     const scaleX = timeline.getByRole<HTMLInputElement>("spinbutton", { name: labels.kfAxisX, exact: true });
     fireEvent.input(scaleX, { target: { value: "3" } });
     fireEvent.keyDown(scaleX, { key: "Enter" });
     await waitFor(() => expect(getSceneTimelines(editor.getSnapshot())[0]!.tracks[2]!.keyframes[1]!.value).toEqual([3, 1, 1]));
 
-    // Track 3: Lamp color -> #00ff00
-    fireEvent.click(addKfButtons()[3]!);
-    await waitFor(() => expect(getSceneTimelines(editor.getSnapshot())[0]!.tracks[3]!.keyframes).toHaveLength(2));
+    // Add Lamp tracks: color, opacity
+    await openPropertyPicker(timeline, "Lamp", labels.propColor);
+    await waitFor(() => expect(getSceneTimelines(editor.getSnapshot())[0]!.tracks).toHaveLength(4));
     const colorInput = timeline.getByLabelText<HTMLInputElement>(labels.kfColor, { exact: true });
     fireEvent.input(colorInput, { target: { value: "#00ff00" } });
     fireEvent.change(colorInput, { target: { value: "#00ff00" } });
     await waitFor(() => expect(getSceneTimelines(editor.getSnapshot())[0]!.tracks[3]!.keyframes[1]!.value).toBe("#00ff00"));
 
-    // Track 4: Lamp opacity -> 0.2
-    fireEvent.click(addKfButtons()[4]!);
-    await waitFor(() => expect(getSceneTimelines(editor.getSnapshot())[0]!.tracks[4]!.keyframes).toHaveLength(2));
+    await openPropertyPicker(timeline, "Lamp", labels.propOpacity);
+    await waitFor(() => expect(getSceneTimelines(editor.getSnapshot())[0]!.tracks).toHaveLength(5));
     const opacityInput = timeline.getByRole<HTMLInputElement>("spinbutton", { name: labels.kfOpacity, exact: true });
     fireEvent.input(opacityInput, { target: { value: "0.2" } });
     fireEvent.keyDown(opacityInput, { key: "Enter" });
     await waitFor(() => expect(getSceneTimelines(editor.getSnapshot())[0]!.tracks[4]!.keyframes[1]!.value).toBeCloseTo(0.2, 5));
+
+    const playhead = () => timeline.getByRole<HTMLInputElement>("slider", { name: labels.playhead, exact: true });
 
     // Delete keyframe and verify undo restores it!
     fireEvent.click(timeline.getByRole("button", { name: labels.deleteKeyframe, exact: true }));
@@ -418,11 +404,10 @@ export async function verifyWorkbenchTimelineActionSequencing(
       toggleTimeline: "Timeline",
       panel: "Timeline",
       createTimeline: "Create timeline",
-      actionCamera: "Action camera",
-      addCameraAction: "Add camera action",
-      actionMotion: "Action motion",
-      addMotionAction: "Add motion action",
-      actionStart: "Action start (s)",
+      addButton: "Add",
+      tabCamera: "Camera",
+      tabMotion: "Motion",
+      actionStart: "Start (s)",
       playhead: "Playhead",
       stopPreview: "Stop preview",
       enterPresentation: "Presentation mode",
@@ -433,17 +418,37 @@ export async function verifyWorkbenchTimelineActionSequencing(
       toggleTimeline: "时间轴",
       panel: "时间轴",
       createTimeline: "新建时间轴",
-      actionCamera: "动作视角",
-      addCameraAction: "添加相机动作",
-      actionMotion: "动作动效",
-      addMotionAction: "添加动效动作",
-      actionStart: "开始时刻 (秒)",
+      addButton: "添加",
+      tabCamera: "切换视角",
+      tabMotion: "已有动效",
+      actionStart: "开始时间 (秒)",
       playhead: "播放头",
       stopPreview: "停止预览",
       enterPresentation: "展示模式",
       exitPresentation: "退出展示",
       playTimeline: "播放：Timeline 1"
     };
+
+  const openPickerAndPickItem = async (
+    timelineScope: ReturnType<typeof within>,
+    tabName: string,
+    itemText: string
+  ) => {
+    fireEvent.click(timelineScope.getByRole("button", { name: labels.addButton, exact: true }));
+    const popover = await waitFor(() => {
+      const el = document.body.querySelector<HTMLElement>(".ek-timeline-picker");
+      expect(el).toBeTruthy();
+      return el!;
+    });
+    const picker = within(popover);
+    fireEvent.click(picker.getByRole("tab", { name: new RegExp(tabName) }));
+    const itemBtn = await waitFor(() => {
+      const found = picker.getAllByRole("button").find((btn) => btn.textContent?.includes(itemText));
+      expect(found).toBeTruthy();
+      return found!;
+    });
+    fireEvent.click(itemBtn);
+  };
 
   const findFlowMesh = (targetEditor: Editor) => {
     let found: Mesh | null = null;
@@ -477,14 +482,12 @@ export async function verifyWorkbenchTimelineActionSequencing(
     fireEvent.click(timeline.getByRole("button", { name: labels.createTimeline, exact: true }));
     await waitFor(() => expect(getSceneTimelines(editor.getSnapshot())).toHaveLength(1));
 
-    // Schedule Camera Transition at t=0
-    await selectOption(timeline.getByRole<HTMLElement>("combobox", { name: labels.actionCamera, exact: true }), "cam-workstation");
-    fireEvent.click(timeline.getByRole("button", { name: labels.addCameraAction, exact: true }));
+    // Schedule Camera Transition at t=0 via the guided Add popover
+    await openPickerAndPickItem(timeline, labels.tabCamera, "Workstation");
     await waitFor(() => expect(getTimelineActions(getSceneTimelines(editor.getSnapshot())[0])).toHaveLength(1));
 
     // Schedule Door Open at t=1 (add at 0 then adjust start time via input)
-    await selectOption(timeline.getByRole<HTMLElement>("combobox", { name: labels.actionMotion, exact: true }), "door\0id:door-open");
-    fireEvent.click(timeline.getByRole("button", { name: labels.addMotionAction, exact: true }));
+    await openPickerAndPickItem(timeline, labels.tabMotion, "Door");
     await waitFor(() => expect(getTimelineActions(getSceneTimelines(editor.getSnapshot())[0])).toHaveLength(2));
     const doorStartInput = timeline.getByRole<HTMLInputElement>("spinbutton", { name: labels.actionStart, exact: true });
     fireEvent.input(doorStartInput, { target: { value: "1" } });
@@ -495,8 +498,7 @@ export async function verifyWorkbenchTimelineActionSequencing(
     const playhead = () => timeline.getByRole<HTMLInputElement>("slider", { name: labels.playhead, exact: true });
     fireEvent.input(playhead(), { target: { value: "2" } });
     fireEvent.change(playhead(), { target: { value: "2" } });
-    await selectOption(timeline.getByRole<HTMLElement>("combobox", { name: labels.actionMotion, exact: true }), "conveyor\0id:conveyor-flow");
-    fireEvent.click(timeline.getByRole("button", { name: labels.addMotionAction, exact: true }));
+    await openPickerAndPickItem(timeline, labels.tabMotion, "Conveyor");
     await waitFor(() => expect(getTimelineActions(getSceneTimelines(editor.getSnapshot())[0])).toHaveLength(3));
     expect(getTimelineActions(getSceneTimelines(editor.getSnapshot())[0])[2]!.startTimeSeconds).toBe(2);
 
@@ -746,9 +748,9 @@ export async function verifyWorkbenchTimelineUvMotion(
       toggleTimeline: "Timeline",
       panel: "Timeline",
       createTimeline: "Create timeline",
-      actionMotion: "Action motion",
-      addMotionAction: "Add motion action",
-      actionDuration: "Action duration (s)",
+      addButton: "Add",
+      tabMotion: "Motion",
+      actionDuration: "Duration (s)",
       playhead: "Playhead",
       stopPreview: "Stop preview",
       enterPresentation: "Presentation mode",
@@ -763,9 +765,9 @@ export async function verifyWorkbenchTimelineUvMotion(
       toggleTimeline: "时间轴",
       panel: "时间轴",
       createTimeline: "新建时间轴",
-      actionMotion: "动作动效",
-      addMotionAction: "添加动效动作",
-      actionDuration: "动作时长 (秒)",
+      addButton: "添加",
+      tabMotion: "已有动效",
+      actionDuration: "持续时长 (秒)",
       playhead: "播放头",
       stopPreview: "停止预览",
       enterPresentation: "展示模式",
@@ -776,6 +778,31 @@ export async function verifyWorkbenchTimelineUvMotion(
       coldStopTitle: "UV 动效 (ColdSlot · 停止)",
       beltTitle: "UV 动效"
     };
+
+  const pickMotionFromPopover = async (
+    timelineScope: ReturnType<typeof within>,
+    nodeName: string,
+    motionTitle: string
+  ) => {
+    fireEvent.click(timelineScope.getByRole("button", { name: labels.addButton, exact: true }));
+    const popover = await waitFor(() => {
+      const el = document.body.querySelector<HTMLElement>(".ek-timeline-picker");
+      expect(el).toBeTruthy();
+      return el!;
+    });
+    const picker = within(popover);
+    fireEvent.click(picker.getByRole("tab", { name: new RegExp(labels.tabMotion) }));
+    const itemBtn = await waitFor(() => {
+      const found = picker.getAllByRole("button").find((btn) => {
+        const strong = btn.querySelector("strong")?.textContent?.trim();
+        const subtitle = btn.querySelector(".ek-timeline-picker__item-text span")?.textContent?.trim();
+        return strong === nodeName && subtitle === motionTitle;
+      });
+      expect(found).toBeTruthy();
+      return found!;
+    });
+    fireEvent.click(itemBtn);
+  };
 
   const findSlotOverlay = (targetEditor: Editor, slotKey: string): Mesh | null => {
     let found: Mesh | null = null;
@@ -815,26 +842,21 @@ export async function verifyWorkbenchTimelineUvMotion(
     fireEvent.click(timeline.getByRole("button", { name: labels.createTimeline, exact: true }));
     await waitFor(() => expect(getSceneTimelines(editor.getSnapshot())).toHaveLength(1));
 
-    const motionSelect = () => timeline.getByRole<HTMLElement>("combobox", { name: labels.actionMotion, exact: true });
-    const addMotionBtn = () => timeline.getByRole<HTMLButtonElement>("button", { name: labels.addMotionAction, exact: true });
     const playhead = () => timeline.getByRole<HTMLInputElement>("slider", { name: labels.playhead, exact: true });
 
-    // Schedule ColdSlot & HotSlot UV motions at t=0
-    await selectOption(motionSelect(), "pipe\0id:uv-cold");
-    fireEvent.click(addMotionBtn());
+    // Schedule ColdSlot & HotSlot UV motions at t=0 via the guided Add popover
+    await pickMotionFromPopover(timeline, "Pipe", labels.coldTitle);
     await waitFor(() => expect(getTimelineActions(getSceneTimelines(editor.getSnapshot())[0])).toHaveLength(1));
     expect(timeline.getAllByText(labels.coldTitle).length).toBeGreaterThan(0);
 
-    await selectOption(motionSelect(), "pipe\0id:uv-hot");
-    fireEvent.click(addMotionBtn());
+    await pickMotionFromPopover(timeline, "Pipe", labels.hotTitle);
     await waitFor(() => expect(getTimelineActions(getSceneTimelines(editor.getSnapshot())[0])).toHaveLength(2));
     expect(timeline.getAllByText(labels.hotTitle).length).toBeGreaterThan(0);
 
     // Scrub to t=1 and schedule Belt texture UV motion with explicit duration = 1s
     fireEvent.input(playhead(), { target: { value: "1" } });
     fireEvent.change(playhead(), { target: { value: "1" } });
-    await selectOption(motionSelect(), "belt\0id:uv-belt");
-    fireEvent.click(addMotionBtn());
+    await pickMotionFromPopover(timeline, "Belt", labels.beltTitle);
     await waitFor(() => expect(getTimelineActions(getSceneTimelines(editor.getSnapshot())[0])).toHaveLength(3));
     expect(timeline.getAllByText(labels.beltTitle).length).toBeGreaterThan(0);
 
@@ -852,8 +874,7 @@ export async function verifyWorkbenchTimelineUvMotion(
     // Scrub to t=2 and schedule ColdSlot Stop action
     fireEvent.input(playhead(), { target: { value: "2" } });
     fireEvent.change(playhead(), { target: { value: "2" } });
-    await selectOption(motionSelect(), "pipe\0id:uv-cold-stop");
-    fireEvent.click(addMotionBtn());
+    await pickMotionFromPopover(timeline, "Pipe", labels.coldStopTitle);
     await waitFor(() => expect(getTimelineActions(getSceneTimelines(editor.getSnapshot())[0])).toHaveLength(4));
     expect(timeline.getAllByText(labels.coldStopTitle).length).toBeGreaterThan(0);
 
