@@ -19,6 +19,7 @@ import {
   addTimelineCameraTransitionAction,
   addTimelineNodeMotionAction,
   addTimelinePropertyTrack,
+  addTimelinePropertyTrackWithDefaults,
   AssetResolverBridge,
   attachGlbImportManifestMetadata,
   buildDataConfigProblems,
@@ -32,10 +33,15 @@ import {
   getTimelineActionNodeMotionCandidates,
   getTimelineActions,
   getTimelineCameraViewCandidates,
+  getTimelineRulerTicks,
   getTimelineTrackNodeCandidates,
+  moveTimelineActionStartTime,
+  moveTimelineKeyframeTime,
   removeTimelineAction,
   removeTimelineKeyframe,
+  resizeTimelineActionDuration,
   resolveTimelineNodeMotionAction,
+  snapTimelineTime,
   updateTimelineActionDuration,
   updateTimelineActionStartTime,
   updateTimelineCameraActionEasing,
@@ -45,6 +51,7 @@ import {
   updateTimelineKeyframeOpacity,
   updateTimelineKeyframeTime,
   updateTimelineKeyframeVectorAxis,
+  updateTimelineName,
   updateTimelineTrigger,
   type RendererLike,
   type SceneTimeline
@@ -2792,6 +2799,66 @@ describe("timeline action sequencing", () => {
     runtime.setPresentationMode?.(false);
     expect(dualMesh.material).toEqual([coldMat, hotMat]);
     expect(hotTexture.offset.x).toBeCloseTo(0, 5);
+    editor.dispose();
+  });
+
+  it("provides beginner-friendly track seeding, timeline rename, ruler ticks, and drag-move/resize helpers", () => {
+    const editor = createMultiNodeEditor();
+    editor.dispatch({
+      type: "create-camera-view",
+      view: {
+        id: "cam-front",
+        name: "Front View",
+        projection: { kind: "perspective", fov: 45 },
+        position: [0, 3, 8],
+        target: [0, 0, 0],
+        near: 0.1,
+        far: 100
+      }
+    });
+
+    const created = createDefaultSceneTimeline([]);
+    let timelines = [created];
+
+    // Rename validation
+    expect(updateTimelineName(timelines, created.id, "   ")).toBeNull();
+    const renamed = updateTimelineName(timelines, created.id, "  Startup Demo  ");
+    expect(renamed?.[0]?.name).toBe("Startup Demo");
+    timelines = renamed!;
+
+    // Auto-seeded property track creates 0s and 2s keyframes atomically
+    const seeded = addTimelinePropertyTrackWithDefaults(timelines, created.id, editor.getSnapshot(), "door", "position");
+    expect(seeded).not.toBeNull();
+    expect(seeded!.timelines[0]!.tracks).toHaveLength(1);
+    const track = seeded!.timelines[0]!.tracks[0]!;
+    expect(track.keyframes).toHaveLength(2);
+    expect(track.keyframes[0]!.id).toBe(seeded!.startKeyframeId);
+    expect(track.keyframes[0]!.timeSeconds).toBe(0);
+    expect(track.keyframes[1]!.id).toBe(seeded!.endKeyframeId);
+    expect(track.keyframes[1]!.timeSeconds).toBe(2);
+    timelines = seeded!.timelines;
+
+    // Move keyframe via numeric helper, rejecting duplicate timestamp collisions
+    expect(moveTimelineKeyframeTime(timelines, created.id, track.id, seeded!.endKeyframeId, 0)).toBeNull();
+    const movedKf = moveTimelineKeyframeTime(timelines, created.id, track.id, seeded!.endKeyframeId, 3.5);
+    expect(movedKf?.[0]?.tracks[0]?.keyframes[1]?.timeSeconds).toBe(3.5);
+    timelines = movedKf!;
+
+    // Add camera action and move/resize via numeric helpers
+    const addedCam = addTimelineCameraTransitionAction(timelines, created.id, editor.getSnapshot(), "cam-front", 0, { durationSeconds: 1 });
+    expect(addedCam).not.toBeNull();
+    const movedCam = moveTimelineActionStartTime(addedCam!.timelines, created.id, addedCam!.actionId, 1.2, editor.getSnapshot());
+    expect(movedCam?.[0]?.actions?.[0]?.startTimeSeconds).toBe(1.2);
+    const resizedCam = resizeTimelineActionDuration(movedCam!, created.id, addedCam!.actionId, 2.4);
+    expect(resizedCam?.[0]?.actions?.[0]?.durationSeconds).toBe(2.4);
+
+    // Ruler ticks and snapping stay clean and readable
+    expect(getTimelineRulerTicks(5)).toEqual([0, 1, 2, 3, 4, 5]);
+    expect(getTimelineRulerTicks(2)).toEqual([0, 0.5, 1, 1.5, 2]);
+    expect(getTimelineRulerTicks(10)).toEqual([0, 2, 4, 6, 8, 10]);
+    expect(snapTimelineTime(1.24, 5, 0.1)).toBe(1.2);
+    expect(snapTimelineTime(-0.5, 5, 0.1)).toBe(0);
+    expect(snapTimelineTime(9, 5, 0.1)).toBe(5);
     editor.dispose();
   });
 });

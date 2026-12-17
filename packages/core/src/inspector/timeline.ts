@@ -253,6 +253,60 @@ export function addTimelinePropertyTrack(
   return { timelines: next, trackId };
 }
 
+export function addTimelinePropertyTrackWithDefaults(
+  timelines: readonly SceneTimeline[],
+  timelineId: string,
+  snapshot: SceneSnapshot,
+  nodeId: string,
+  property: TimelineKeyframeProperty,
+  options: { runtime?: EditorRuntime | null; endTimeSeconds?: number } = {}
+): { timelines: SceneTimeline[]; trackId: string; startKeyframeId: string; endKeyframeId: string } | null {
+  const added = addTimelinePropertyTrack(timelines, timelineId, snapshot, nodeId, property);
+  if (!added) return null;
+  const timeline = added.timelines.find((entry) => entry.id === timelineId);
+  const track = timeline?.tracks.find((entry) => entry.id === added.trackId);
+  if (!timeline || !track) return null;
+
+  const requestedEnd = options.endTimeSeconds;
+  const endTime = requestedEnd !== undefined && isTimelineDuration(requestedEnd)
+    ? roundDisplayNumber(requestedEnd, 3)
+    : roundDisplayNumber(Math.min(2, timeline.durationSeconds), 3);
+
+  const initialValue = createDefaultTimelineKeyframeValue(snapshot, nodeId, property, options.runtime);
+  const startKeyframeId = "kf-1";
+  const endKeyframeId = "kf-2";
+
+  if (track.property === "color") {
+    const colorValue = initialValue as string;
+    track.keyframes.push(
+      { id: startKeyframeId, timeSeconds: 0, value: colorValue, easing: "linear" },
+      { id: endKeyframeId, timeSeconds: endTime, value: colorValue, easing: "linear" }
+    );
+  } else if (track.property === "opacity") {
+    const opacityValue = initialValue as number;
+    track.keyframes.push(
+      { id: startKeyframeId, timeSeconds: 0, value: opacityValue, easing: "linear" },
+      { id: endKeyframeId, timeSeconds: endTime, value: opacityValue, easing: "linear" }
+    );
+  } else {
+    const vecValue = initialValue as TimelineVectorValue;
+    track.keyframes.push(
+      { id: startKeyframeId, timeSeconds: 0, value: [vecValue[0], vecValue[1], vecValue[2]], easing: "linear" },
+      { id: endKeyframeId, timeSeconds: endTime, value: [vecValue[0], vecValue[1], vecValue[2]], easing: "linear" }
+    );
+  }
+
+  if (endTime > timeline.durationSeconds) {
+    timeline.durationSeconds = endTime;
+  }
+  return {
+    timelines: added.timelines,
+    trackId: added.trackId,
+    startKeyframeId,
+    endKeyframeId
+  };
+}
+
 export function removeTimelineTrack(
   timelines: readonly SceneTimeline[],
   timelineId: string,
@@ -444,6 +498,91 @@ export function updateTimelineDuration(
   if (!timeline) return null;
   timeline.durationSeconds = parsed;
   return next;
+}
+
+export function updateTimelineName(
+  timelines: readonly SceneTimeline[],
+  timelineId: string,
+  rawName: string
+): SceneTimeline[] | null {
+  const trimmed = rawName.trim();
+  if (trimmed.length === 0) return null;
+  const next = cloneSceneTimelines(timelines);
+  const timeline = next.find((entry) => entry.id === timelineId);
+  if (!timeline) return null;
+  timeline.name = trimmed;
+  return next;
+}
+
+export function getTimelineRulerTicks(durationSeconds: number): number[] {
+  const safeDuration = Number.isFinite(durationSeconds) && durationSeconds > 0
+    ? durationSeconds
+    : DEFAULT_TIMELINE_DURATION_SECONDS;
+  const steps = [0.1, 0.2, 0.5, 1, 2, 5, 10, 15, 30, 60];
+  let step = steps.find((candidate) => safeDuration / candidate <= 8);
+  if (!step) {
+    step = Math.ceil(safeDuration / 6);
+  }
+  const ticks: number[] = [];
+  const count = Math.floor(safeDuration / step + 1e-6);
+  for (let index = 0; index <= count; index += 1) {
+    const value = roundDisplayNumber(index * step, 3);
+    if (value <= safeDuration + 1e-6) {
+      ticks.push(value);
+    }
+  }
+  const last = ticks[ticks.length - 1] ?? 0;
+  if (safeDuration - last >= step * 0.45) {
+    ticks.push(roundDisplayNumber(safeDuration, 3));
+  }
+  return ticks;
+}
+
+export function snapTimelineTime(
+  timeSeconds: number,
+  maxSeconds: number,
+  stepSeconds = 0.1
+): number {
+  if (!Number.isFinite(timeSeconds)) return 0;
+  const safeMax = Number.isFinite(maxSeconds) && maxSeconds > 0 ? maxSeconds : 0;
+  const clamped = Math.min(Math.max(timeSeconds, 0), safeMax);
+  if (!Number.isFinite(stepSeconds) || stepSeconds <= 0) {
+    return roundDisplayNumber(clamped, 3);
+  }
+  const snapped = Math.round(clamped / stepSeconds) * stepSeconds;
+  return roundDisplayNumber(Math.min(Math.max(snapped, 0), safeMax), 3);
+}
+
+export function moveTimelineKeyframeTime(
+  timelines: readonly SceneTimeline[],
+  timelineId: string,
+  trackId: string,
+  keyframeId: string,
+  nextTimeSeconds: number
+): SceneTimeline[] | null {
+  if (!isTimelineTime(nextTimeSeconds)) return null;
+  return updateTimelineKeyframeTime(timelines, timelineId, trackId, keyframeId, String(roundDisplayNumber(nextTimeSeconds, 3)));
+}
+
+export function moveTimelineActionStartTime(
+  timelines: readonly SceneTimeline[],
+  timelineId: string,
+  actionId: string,
+  nextStartTimeSeconds: number,
+  snapshot?: Pick<SceneSnapshot, "nodes"> & Partial<Pick<SceneSnapshot, "objects" | "assets">>
+): SceneTimeline[] | null {
+  if (!isTimelineTime(nextStartTimeSeconds)) return null;
+  return updateTimelineActionStartTime(timelines, timelineId, actionId, String(roundDisplayNumber(nextStartTimeSeconds, 3)), snapshot);
+}
+
+export function resizeTimelineActionDuration(
+  timelines: readonly SceneTimeline[],
+  timelineId: string,
+  actionId: string,
+  nextDurationSeconds: number
+): SceneTimeline[] | null {
+  if (!isTimelineDuration(nextDurationSeconds)) return null;
+  return updateTimelineActionDuration(timelines, timelineId, actionId, String(roundDisplayNumber(nextDurationSeconds, 3)));
 }
 
 export function removeSceneTimeline(
